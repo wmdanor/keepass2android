@@ -52,7 +52,7 @@ using Uri = Android.Net.Uri;
 namespace keepass2android.modern
 {
   [Activity(
-      Label = "@string/app_name",
+      Label = AppNames.AppName,
       ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden,
       Theme = "@style/Kp2aTheme_BlueNoActionBar",
       WindowSoftInputMode = SoftInput.AdjustResize)]
@@ -237,6 +237,10 @@ namespace keepass2android.modern
       base.OnCreate(savedInstanceState);
       PredictiveBack.Register(this, HandleBackNavigation);
       SetContentView(Resource.Layout.modern_entry_edit);
+      if (FindViewById(Resource.Id.modern_edit_top_bar) is View editTopBar)
+        Util.InsetListener.ForTopElement(editTopBar).Apply();
+      if (FindViewById(Resource.Id.modern_edit_scroll) is View editScroll)
+        Util.InsetListener.ForBottomElement(editScroll).Apply();
       Util.SetNoPersonalizedLearning(FindViewById(Resource.Id.main_content));
 
       var db = App.Kp2a.CurrentDb;
@@ -852,7 +856,7 @@ namespace keepass2android.modern
 
     private void UpdateIconPreview(Database db)
     {
-      db.DrawableFactory.AssignDrawableTo(_iconBtn, this, db.KpDatabase, _selectedIcon, _selectedCustomIconUuid, false);
+      ModernUiWidgets.AssignVaultIcon(_iconBtn, this, db, _selectedIcon, _selectedCustomIconUuid, false);
     }
 
     private void UpdateFolderButton()

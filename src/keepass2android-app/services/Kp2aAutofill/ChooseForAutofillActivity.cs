@@ -65,8 +65,7 @@ namespace keepass2android.services.Kp2aAutofill
     {
       get
       {
-        return PreferenceManager.GetDefaultSharedPreferences(this)
-            .GetBoolean("AutoFillTotp_prefs_ShowNotification_key", true);
+        return keepass2android.modern.ModernNotificationPreferences.IsAutofillTotpNotificationEnabled(this);
       }
     }
 

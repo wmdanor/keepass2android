@@ -55,8 +55,7 @@ namespace keepass2android
       IntentFilter filter = new IntentFilter();
 
       filter.AddAction(Intents.DatabaseLocked);
-      filter.AddAction(Intent.ActionScreenOff);
-      ContextCompat.RegisterReceiver(this, _intentReceiver, filter, (int)ReceiverFlags.Exported);
+      ContextCompat.RegisterReceiver(this, _intentReceiver, filter, (int)ReceiverFlags.NotExported);
 
     }
 
@@ -73,7 +72,7 @@ namespace keepass2android
 
       if (TimeoutHelper.CheckDbChanged(this, _ioc))
       {
-        Finish();
+        TimeoutHelper.Lock(this, lockedByTimeout: TimedOutOnResume || App.Kp2a.QuickLocked);
         return;
       }
 

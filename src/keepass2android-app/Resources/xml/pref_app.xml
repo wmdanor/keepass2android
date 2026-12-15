@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 
 <PreferenceScreen
 	xmlns:android="http://schemas.android.com/apk/res/android"
@@ -16,6 +16,13 @@
 		android:key="@string/display_prefs_key"
 		android:title="@string/display_prefs"
 		app:fragment="keepass2android.settings.DisplayPreferenceFragment"
+	/>
+
+	<Preference
+		android:key="@string/modern_notifications_prefs_key"
+		android:title="@string/modern_notifications_title"
+		android:summary="@string/modern_notifications_summary"
+		app:fragment="keepass2android.settings.NotificationsPreferenceFragment"
 	/>
 
 	<Preference

@@ -211,6 +211,7 @@ namespace keepass2android
 
       UpdateOngoingNotification();
       var intent = new Intent(Intents.DatabaseLocked);
+      intent.SetPackage(LocaleManager.LocalizedAppContext.PackageName);
       if (lockWasTriggeredByTimeout)
         intent.PutExtra("ByTimeout", true);
       LocaleManager.LocalizedAppContext.SendBroadcast(intent);
@@ -399,7 +400,8 @@ namespace keepass2android
     {
       // Start or update the notification icon service to reflect the current state
       var ctx = LocaleManager.LocalizedAppContext;
-      if (DatabaseIsUnlocked || QuickLocked)
+      if ((DatabaseIsUnlocked || QuickLocked)
+          && keepass2android.modern.ModernNotificationPreferences.IsVaultStatusNotificationEnabled(ctx))
       {
         try
         {
@@ -513,6 +515,7 @@ namespace keepass2android
         }
 
       var intent = new Intent(Intents.DataUpdated);
+      intent.SetPackage(App.Context.PackageName);
       App.Context.SendBroadcast(intent);
     }
 
@@ -1754,6 +1757,9 @@ namespace keepass2android
     public const string NotificationChannelIdUnlocked = "channel_db_unlocked_5";
     public const string NotificationChannelIdQuicklocked = "channel_db_quicklocked_5";
     public const string NotificationChannelIdEntry = "channel_db_entry_5";
+    public const string NotificationChannelIdUnlockedModern = "channel_db_unlocked_modern_6";
+    public const string NotificationChannelIdQuicklockedModern = "channel_db_quicklocked_modern_6";
+    public const string NotificationChannelIdEntryModern = "channel_db_entry_modern_6";
 
     public App(IntPtr javaReference, JniHandleOwnership transfer)
         : base(javaReference, transfer)
@@ -1789,10 +1795,24 @@ namespace keepass2android
       intentFilter.AddAction(Intents.LockDatabase);
       intentFilter.AddAction(Intents.LockDatabaseByTimeout);
       intentFilter.AddAction(Intents.CloseDatabase);
-      ContextCompat.RegisterReceiver(Context, broadcastReceiver, intentFilter, (int)ReceiverFlags.Exported);
+      ContextCompat.RegisterReceiver(Context, broadcastReceiver, intentFilter, (int)ReceiverFlags.NotExported);
+
+      IntentFilter screenOffFilter = new IntentFilter();
+      screenOffFilter.AddAction(Intent.ActionScreenOff);
+      ContextCompat.RegisterReceiver(Context, _screenOffReceiver, screenOffFilter, (int)ReceiverFlags.Exported);
     }
 
     private ApplicationBroadcastReceiver broadcastReceiver = new ApplicationBroadcastReceiver();
+    private readonly AppScreenOffBroadcastReceiver _screenOffReceiver = new AppScreenOffBroadcastReceiver();
+
+    private sealed class AppScreenOffBroadcastReceiver : BroadcastReceiver
+    {
+      public override void OnReceive(Context? context, Intent? intent)
+      {
+        if (intent?.Action == Intent.ActionScreenOff)
+          Kp2a.OnScreenOff();
+      }
+    }
 
     [Lifecycle.Event.OnStop]
     [Export]
@@ -1825,44 +1845,55 @@ namespace keepass2android
       NotificationManager mNotificationManager =
           (NotificationManager)GetSystemService(Context.NotificationService);
 
-      {
-        string name = GetString(Resource.String.DbUnlockedChannel_name);
-        string desc = GetString(Resource.String.DbUnlockedChannel_desc);
-        NotificationChannel mChannel =
-            new NotificationChannel(NotificationChannelIdUnlocked, name, NotificationImportance.Min);
-        mChannel.Description = desc;
-        mChannel.EnableLights(false);
-        mChannel.EnableVibration(false);
-        mChannel.SetSound(null, null);
-        mChannel.SetShowBadge(false);
-        mNotificationManager.CreateNotificationChannel(mChannel);
-      }
+      CreateSilentChannel(mNotificationManager, NotificationChannelIdUnlocked,
+          GetString(Resource.String.DbUnlockedChannel_name),
+          GetString(Resource.String.DbUnlockedChannel_desc),
+          NotificationImportance.Min);
 
-      {
-        string name = GetString(Resource.String.DbQuicklockedChannel_name);
-        string desc = GetString(Resource.String.DbQuicklockedChannel_desc);
-        NotificationChannel mChannel =
-            new NotificationChannel(NotificationChannelIdQuicklocked, name, NotificationImportance.Min);
-        mChannel.Description = desc;
-        mChannel.EnableLights(false);
-        mChannel.EnableVibration(false);
-        mChannel.SetSound(null, null);
-        mChannel.SetShowBadge(false);
-        mNotificationManager.CreateNotificationChannel(mChannel);
-      }
+      CreateSilentChannel(mNotificationManager, NotificationChannelIdQuicklocked,
+          GetString(Resource.String.DbQuicklockedChannel_name),
+          GetString(Resource.String.DbQuicklockedChannel_desc),
+          NotificationImportance.Min);
 
+      CreateSilentChannel(mNotificationManager, NotificationChannelIdEntry,
+          GetString(Resource.String.EntryChannel_name),
+          GetString(Resource.String.EntryChannel_desc),
+          NotificationImportance.Default);
+
+      CreateSilentChannel(mNotificationManager, NotificationChannelIdUnlockedModern,
+          GetString(Resource.String.DbUnlockedChannel_name),
+          GetString(Resource.String.DbUnlockedChannel_desc),
+          NotificationImportance.Min);
+
+      CreateSilentChannel(mNotificationManager, NotificationChannelIdQuicklockedModern,
+          GetString(Resource.String.DbQuicklockedChannel_name),
+          GetString(Resource.String.DbQuicklockedChannel_desc),
+          NotificationImportance.Min);
+
+      CreateSilentChannel(mNotificationManager, NotificationChannelIdEntryModern,
+          GetString(Resource.String.EntryChannel_name),
+          GetString(Resource.String.EntryChannel_desc),
+          NotificationImportance.Low);
+    }
+
+    private static void CreateSilentChannel(
+        NotificationManager manager,
+        string id,
+        string name,
+        string description,
+        NotificationImportance importance)
+    {
+      if ((int)Build.VERSION.SdkInt < 26)
+        return;
+      NotificationChannel channel = new NotificationChannel(id, name, importance)
       {
-        string name = GetString(Resource.String.EntryChannel_name);
-        string desc = GetString(Resource.String.EntryChannel_desc);
-        NotificationChannel mChannel =
-            new NotificationChannel(NotificationChannelIdEntry, name, NotificationImportance.Default);
-        mChannel.Description = desc;
-        mChannel.EnableLights(false);
-        mChannel.EnableVibration(false);
-        mChannel.SetSound(null, null);
-        mChannel.SetShowBadge(false);
-        mNotificationManager.CreateNotificationChannel(mChannel);
-      }
+        Description = description
+      };
+      channel.EnableLights(false);
+      channel.EnableVibration(false);
+      channel.SetSound(null, null);
+      channel.SetShowBadge(false);
+      manager.CreateNotificationChannel(channel);
     }
 
 
@@ -1872,6 +1903,7 @@ namespace keepass2android
       Kp2aLog.Log("Terminating application");
       Kp2a.OnTerminate();
       Context.UnregisterReceiver(broadcastReceiver);
+      Context.UnregisterReceiver(_screenOffReceiver);
     }
 
     private void MyApp_UnhandledExceptionHandler(object sender, RaiseThrowableEventArgs e)

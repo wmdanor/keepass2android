@@ -495,8 +495,7 @@ namespace keepass2android
         _intentReceiver = new MyBroadcastReceiver(this);
         IntentFilter filter = new IntentFilter();
         filter.AddAction(Intents.DatabaseLocked);
-        filter.AddAction(Intent.ActionScreenOff);
-        ContextCompat.RegisterReceiver(this, _intentReceiver, filter, (int)ReceiverFlags.Exported);
+        ContextCompat.RegisterReceiver(this, _intentReceiver, filter, (int)ReceiverFlags.NotExported);
       }
     }
 

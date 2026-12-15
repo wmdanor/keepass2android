@@ -69,8 +69,7 @@ namespace keepass2android
       _lockCloseIntentReceiver = new LockCloseActivityBroadcastReceiver(this);
       IntentFilter filter = new IntentFilter();
       filter.AddAction(Intents.DatabaseLocked);
-      filter.AddAction(Intent.ActionScreenOff);
-      ContextCompat.RegisterReceiver(this, _lockCloseIntentReceiver, filter, (int)ReceiverFlags.Exported);
+      ContextCompat.RegisterReceiver(this, _lockCloseIntentReceiver, filter, (int)ReceiverFlags.NotExported);
     }
 
     protected override void OnDestroy()
@@ -106,7 +105,7 @@ namespace keepass2android
 
       if (TimeoutHelper.CheckDbChanged(this, _ioc))
       {
-        Finish();
+        TimeoutHelper.Lock(this, lockedByTimeout: TimedOutOnResume || App.Kp2a.QuickLocked);
         return;
       }
 

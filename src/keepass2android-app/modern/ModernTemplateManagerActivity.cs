@@ -33,7 +33,7 @@ using keepass2android.views;
 namespace keepass2android.modern
 {
   [Activity(
-      Label = "@string/modern_templates_title",
+      Label = AppNames.AppName,
       ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden,
       Theme = "@style/Kp2aTheme_BlueNoActionBar")]
   public class ModernTemplateManagerActivity : LockCloseActivity, IProgressUiProvider
@@ -71,6 +71,10 @@ namespace keepass2android.modern
       _activityDesign.ApplyTheme();
       base.OnCreate(savedInstanceState);
       SetContentView(Resource.Layout.modern_template_manager);
+      if (FindViewById(Resource.Id.modern_tmpl_mgr_top_bar) is View mgrTopBar)
+        Util.InsetListener.ForTopElement(mgrTopBar).Apply();
+      if (FindViewById(Resource.Id.tmpl_mgr_scroll) is View mgrScroll)
+        Util.InsetListener.ForBottomElement(mgrScroll).Apply();
 
       var db = App.Kp2a.CurrentDb;
       if (db == null || !App.Kp2a.DatabaseIsUnlocked)
@@ -159,7 +163,7 @@ namespace keepass2android.modern
         var customUuid = (tmpl.CustomIconUuidBytes != null && tmpl.CustomIconUuidBytes.Length == 16)
             ? new PwUuid(tmpl.CustomIconUuidBytes)
             : PwUuid.Zero;
-        db.DrawableFactory.AssignDrawableTo(iv, this, db.KpDatabase, iconId, customUuid, false);
+        ModernUiWidgets.AssignVaultIcon(iv, this, db, iconId, customUuid, false);
         iconTile.AddView(iv, new FrameLayout.LayoutParams(Dp(24), Dp(24)) { Gravity = GravityFlags.Center });
         topRow.AddView(iconTile, new LinearLayout.LayoutParams(Dp(40), Dp(40)) { MarginEnd = Dp(12) });
 

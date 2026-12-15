@@ -50,10 +50,12 @@ namespace keepass2android
       }
     }
 
+    protected bool TimedOutOnResume { get; private set; }
+
     protected override void OnResume()
     {
       base.OnResume();
-      TimeoutHelper.Resume(this);
+      TimedOutOnResume = TimeoutHelper.Resume(this);
       Kp2aLog.Log(ClassName + ".OnResume");
     }
 

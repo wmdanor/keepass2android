@@ -40,7 +40,7 @@ namespace keepass2android
       _intentReceiver = new LockCloseActivityBroadcastReceiver(this);
       IntentFilter filter = new IntentFilter();
       filter.AddAction(Intents.DatabaseLocked);
-      ContextCompat.RegisterReceiver(this, _intentReceiver, filter, (int)ReceiverFlags.Exported);
+      ContextCompat.RegisterReceiver(this, _intentReceiver, filter, (int)ReceiverFlags.NotExported);
     }
 
     protected override void OnResume()
@@ -49,7 +49,7 @@ namespace keepass2android
 
       if (TimeoutHelper.CheckDbChanged(this, _ioc))
       {
-        Finish();
+        TimeoutHelper.Lock(this, lockedByTimeout: TimedOutOnResume || App.Kp2a.QuickLocked);
         return;
       }
     }

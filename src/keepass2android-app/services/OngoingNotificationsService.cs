@@ -48,22 +48,9 @@ namespace keepass2android
     {
       base.AttachBaseContext(LocaleManager.setLocale(baseContext));
     }
-    private ScreenOffReceiver _screenOffReceiver;
-
     #region Service
     private const int QuickUnlockId = 100;
     private const int UnlockedWarningId = 200;
-
-    public override void OnCreate()
-    {
-      base.OnCreate();
-
-      _screenOffReceiver = new ScreenOffReceiver();
-      IntentFilter filter = new IntentFilter();
-      filter.AddAction(Intent.ActionScreenOff);
-      ContextCompat.RegisterReceiver(this, _screenOffReceiver, filter, (int)ReceiverFlags.Exported);
-    }
-
 
     public override StartCommandResult OnStartCommand(Intent intent, StartCommandFlags flags, int startId)
     {
@@ -96,6 +83,13 @@ namespace keepass2android
         }
       }
 
+      if (!keepass2android.modern.ModernNotificationPreferences.IsVaultStatusNotificationEnabled(this))
+      {
+        StopForeground(StopForegroundFlags.Remove);
+        CancelNotifications(this);
+        StopSelf();
+      }
+
       return StartCommandResult.NotSticky;
     }
 
@@ -117,13 +111,12 @@ namespace keepass2android
 
       Kp2aLog.Log("OngoingNotificationsService.OnDestroy");
 
-      // If the service is killed, then lock the database immediately
-      if (App.Kp2a.DatabaseIsUnlocked)
+      // If the service is killed while vault-status notifications are enabled, lock the database immediately
+      if (App.Kp2a.DatabaseIsUnlocked
+          && keepass2android.modern.ModernNotificationPreferences.IsVaultStatusNotificationEnabled(this))
       {
         App.Kp2a.Lock(false);
       }
-
-      UnregisterReceiver(_screenOffReceiver);
     }
 
     public static void CancelNotifications(Context ctx)
@@ -147,6 +140,32 @@ namespace keepass2android
 
     private Notification GetQuickUnlockNotification()
     {
+      bool isModern = keepass2android.modern.UiInterfacePreference.IsModern(this);
+      var closeIntent = new Intent(this, typeof(ApplicationBroadcastReceiver))
+          .SetAction(Intents.CloseDatabase)
+          .SetPackage(PackageName);
+      var lockPending = PendingIntent.GetBroadcast(this, 0, closeIntent,
+          Util.AddMutabilityFlag(PendingIntentFlags.UpdateCurrent, PendingIntentFlags.Immutable));
+
+      if (isModern)
+      {
+        string dbName = GetDatabaseName();
+        NotificationCompat.Builder modernBuilder =
+            new NotificationCompat.Builder(this, App.NotificationChannelIdQuicklockedModern)
+                .SetOngoing(true)
+                .SetSmallIcon(Resource.Drawable.baseline_lock_24)
+                .SetColor(ContextCompat.GetColor(this, Resource.Color.modern_accent_primary))
+                .SetShowWhen(false)
+                .SetSilent(true)
+                .SetVisibility((int)Android.App.NotificationVisibility.Private)
+                .SetPriority((int)NotificationPriority.Min)
+                .SetContentTitle(GetString(Resource.String.modern_vault_locked_title))
+                .SetContentText(string.IsNullOrEmpty(dbName) ? GetString(AppNames.AppNameResource) : dbName)
+                .SetContentIntent(GetSwitchToAppPendingIntent())
+                .AddAction(Resource.Drawable.baseline_lock_24, GetString(Resource.String.modern_lock_now), lockPending);
+        return modernBuilder.Build();
+      }
+
       int grayIconResouceId = Resource.Drawable.ic_launcher_gray;
       if ((int)Android.OS.Build.VERSION.SdkInt < 16)
         if (PreferenceManager.GetDefaultSharedPreferences(this).GetBoolean(GetString(Resource.String.QuickUnlockIconHidden_key), false))
@@ -177,9 +196,7 @@ namespace keepass2android
       // Default action is to show Kp2A
       builder.SetContentIntent(GetSwitchToAppPendingIntent());
       // Additional action to allow locking the database
-      builder.AddAction(Resource.Drawable.baseline_lock_24, GetString(Resource.String.QuickUnlock_lockButton),
-          PendingIntent.GetBroadcast(this, 0, new Intent(this, typeof(ApplicationBroadcastReceiver)).SetAction(Intents.CloseDatabase), Util.AddMutabilityFlag(PendingIntentFlags.UpdateCurrent, PendingIntentFlags.Immutable)));
-
+      builder.AddAction(Resource.Drawable.baseline_lock_24, GetString(Resource.String.QuickUnlock_lockButton), lockPending);
 
       return builder.Build();
     }
@@ -195,6 +212,35 @@ namespace keepass2android
 
     private Notification GetUnlockedNotification()
     {
+      bool isModern = keepass2android.modern.UiInterfacePreference.IsModern(this);
+      var lockIntent = new Intent(this, typeof(ApplicationBroadcastReceiver))
+          .SetAction(Intents.LockDatabase)
+          .SetPackage(PackageName);
+      var lockPending = PendingIntent.GetBroadcast(this, 0, lockIntent,
+          Util.AddMutabilityFlag(PendingIntentFlags.UpdateCurrent, PendingIntentFlags.Immutable));
+
+      if (isModern)
+      {
+        string dbName = GetDatabaseName();
+        string title = string.IsNullOrEmpty(dbName)
+            ? GetString(Resource.String.modern_vault_unlocked_short)
+            : GetString(Resource.String.modern_vault_unlocked_fmt, dbName);
+        NotificationCompat.Builder modernBuilder =
+            new NotificationCompat.Builder(this, App.NotificationChannelIdUnlockedModern)
+                .SetOngoing(true)
+                .SetSmallIcon(Resource.Drawable.baseline_lock_24)
+                .SetColor(ContextCompat.GetColor(this, Resource.Color.modern_accent_primary))
+                .SetShowWhen(false)
+                .SetSilent(true)
+                .SetVisibility((int)Android.App.NotificationVisibility.Private)
+                .SetPriority((int)NotificationPriority.Min)
+                .SetContentTitle(title)
+                .SetContentText(GetString(Resource.String.modern_vault_unlocked_sub))
+                .SetContentIntent(GetSwitchToAppPendingIntent())
+                .AddAction(Resource.Drawable.baseline_lock_24, GetString(Resource.String.modern_lock_now), lockPending);
+        return modernBuilder.Build();
+      }
+
       NotificationCompat.Builder builder =
           new NotificationCompat.Builder(this, App.NotificationChannelIdUnlocked)
               .SetOngoing(true)
@@ -221,7 +267,7 @@ namespace keepass2android
       // Default action is to show Kp2A
       builder.SetContentIntent(GetSwitchToAppPendingIntent());
       // Additional action to allow locking the database
-      builder.AddAction(Resource.Drawable.baseline_lock_24, GetString(Resource.String.menu_lock), PendingIntent.GetBroadcast(this, 0, new Intent(this, typeof(ApplicationBroadcastReceiver)).SetAction(Intents.LockDatabase), Util.AddMutabilityFlag(PendingIntentFlags.UpdateCurrent, PendingIntentFlags.Immutable)));
+      builder.AddAction(Resource.Drawable.baseline_lock_24, GetString(Resource.String.menu_lock), lockPending);
 
       return builder.Build();
     }
@@ -258,14 +304,6 @@ namespace keepass2android
       return displayString;
     }
     #endregion
-
-    class ScreenOffReceiver : BroadcastReceiver
-    {
-      public override void OnReceive(Context context, Intent intent)
-      {
-        App.Kp2a.OnScreenOff();
-      }
-    }
   }
 }
 

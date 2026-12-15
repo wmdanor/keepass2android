@@ -313,7 +313,7 @@ namespace keepass2android.modern
       int iconSize = Dp(28);
       var iconView = new ImageView(_activity);
       var iconLp = new FrameLayout.LayoutParams(iconSize, iconSize) { Gravity = GravityFlags.Center };
-      _db.DrawableFactory.AssignDrawableTo(iconView, _activity, _db.KpDatabase, _entry.IconId, _entry.CustomIconUuid, false);
+      ModernUiWidgets.AssignVaultIcon(iconView, _activity, _db, _entry.IconId, _entry.CustomIconUuid, false);
       iconTile.AddView(iconView, iconLp);
       topRow.AddView(iconTile, new LinearLayout.LayoutParams(tileSize, tileSize) { MarginEnd = Dp(12) });
 
@@ -425,7 +425,7 @@ namespace keepass2android.modern
 
       if (!string.IsNullOrEmpty(username))
       {
-        var btn = CreateSmallButton(_activity.GetString(Resource.String.copy_username), isPrimary: false);
+        var btn = CreateSmallButton(_activity.GetString(Resource.String.modern_copy_username), isPrimary: false);
         btn.Click += (s, e) => CopyWithNotice(_activity.GetString(Resource.String.entry_user_name), username, isSecret: false);
         row.AddView(btn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginEnd = Dp(8) });
         any = true;
@@ -433,7 +433,7 @@ namespace keepass2android.modern
 
       if (!string.IsNullOrEmpty(password))
       {
-        var btn = CreateSmallButton(_activity.GetString(Resource.String.copy_password), isPrimary: true);
+        var btn = CreateSmallButton(_activity.GetString(Resource.String.modern_copy_password), isPrimary: true);
         btn.Click += (s, e) => CopyWithNotice(_activity.GetString(Resource.String.entry_password), password, isSecret: true);
         row.AddView(btn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginEnd = Dp(8) });
         any = true;

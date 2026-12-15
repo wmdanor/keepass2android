@@ -581,7 +581,7 @@ namespace keepass2android
       _dataUpdatedIntentReceiver = new UpdateEntryActivityBroadcastReceiver(this);
       IntentFilter filter = new IntentFilter();
       filter.AddAction(Intents.DataUpdated);
-      ContextCompat.RegisterReceiver(this, _dataUpdatedIntentReceiver, filter, (int)ReceiverFlags.Exported);
+      ContextCompat.RegisterReceiver(this, _dataUpdatedIntentReceiver, filter, (int)ReceiverFlags.NotExported);
 
     }
 
@@ -664,12 +664,12 @@ namespace keepass2android
     }
     public void StartNotificationsService(bool activateKeyboard)
     {
-      if (PreferenceManager.GetDefaultSharedPreferences(this).GetBoolean(
-              GetString(Resource.String.CopyToClipboardNotification_key),
-              Resources.GetBoolean(Resource.Boolean.CopyToClipboardNotification_default)) == false
-          && PreferenceManager.GetDefaultSharedPreferences(this).GetBoolean(
-              GetString(Resource.String.UseKp2aKeyboard_key),
-              Resources.GetBoolean(Resource.Boolean.UseKp2aKeyboard_default)) == false)
+      bool allowEntryAccess = keepass2android.modern.ModernNotificationPreferences.IsEntryAccessNotificationEnabled(this);
+      bool allowKeyboard = keepass2android.modern.ModernNotificationPreferences.IsKeyboardNotificationEnabled(this);
+      bool allowAutofillTotp = AppTask is SelectEntryTask selectTask
+          && selectTask.ShowUserNotifications == ActivationCondition.WhenTotp
+          && keepass2android.modern.ModernNotificationPreferences.IsAutofillTotpNotificationEnabled(this);
+      if (!allowEntryAccess && !allowKeyboard && !allowAutofillTotp)
       {
         //notifications are disabled
         return;
@@ -701,6 +701,8 @@ namespace keepass2android
             var edit = PreferenceManager.GetDefaultSharedPreferences(this).Edit();
             edit.PutBoolean(GetString(Resource.String.CopyToClipboardNotification_key), false);
             edit.PutBoolean(GetString(Resource.String.UseKp2aKeyboard_key), false);
+            edit.PutBoolean(keepass2android.modern.ModernNotificationPreferences.KeyEntryAccess, false);
+            edit.PutBoolean(keepass2android.modern.ModernNotificationPreferences.KeyAutofillTotp, false);
             edit.Commit();
           })
           .SetPositiveButton(Resource.String.post_notifications_dialog_allow, (sender, args) =>
@@ -724,11 +726,16 @@ namespace keepass2android
 
     private void StartNotificationsServiceAfterPermissionsCheck(bool activateKeyboard)
     {
+      bool allowAutofillTotp = AppTask is SelectEntryTask selectTask
+          && selectTask.ShowUserNotifications == ActivationCondition.WhenTotp
+          && keepass2android.modern.ModernNotificationPreferences.IsAutofillTotpNotificationEnabled(this);
+
       Intent showNotIntent = new Intent(this, typeof(CopyToClipboardService));
       showNotIntent.SetAction(Intents.ShowNotification);
       showNotIntent.PutExtra(KeyEntry, new ElementAndDatabaseId(App.Kp2a.CurrentDb, Entry).FullId);
       AppTask.PopulatePasswordAccessServiceIntent(showNotIntent);
       showNotIntent.PutExtra(KeyActivateKeyboard, activateKeyboard);
+      showNotIntent.PutExtra(CopyToClipboardService.ExtraAllowModernAutofillTotp, allowAutofillTotp);
 
       StartService(showNotIntent);
     }

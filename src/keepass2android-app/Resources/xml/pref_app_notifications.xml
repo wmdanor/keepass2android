@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen
+	xmlns:android="http://schemas.android.com/apk/res/android"
+	xmlns:app="http://schemas.android.com/apk/res-auto"
+	android:key="@string/modern_notifications_prefs_key"
+	android:title="@string/modern_notifications_title">
+
+	<SwitchPreferenceCompat
+		android:key="@string/modern_notify_vault_status_key"
+		android:title="@string/modern_notify_vault_status_title"
+		android:summary="@string/modern_notify_vault_status_summary"
+		android:defaultValue="false"
+		app:iconSpaceReserved="false" />
+
+	<SwitchPreferenceCompat
+		android:key="@string/modern_notify_entry_access_key"
+		android:title="@string/modern_notify_entry_access_title"
+		android:summary="@string/modern_notify_entry_access_summary"
+		android:defaultValue="false"
+		app:iconSpaceReserved="false" />
+
+	<SwitchPreferenceCompat
+		android:key="@string/modern_notify_autofill_totp_key"
+		android:title="@string/modern_notify_autofill_totp_title"
+		android:summary="@string/modern_notify_autofill_totp_summary"
+		android:defaultValue="false"
+		app:iconSpaceReserved="false" />
+
+	<ListPreference
+		android:key="@string/modern_notification_timeout_key"
+		android:title="@string/modern_notification_timeout_title"
+		android:dialogTitle="@string/modern_notification_timeout_title"
+		android:entries="@array/modern_notification_timeout_options"
+		android:entryValues="@array/modern_notification_timeout_values"
+		android:defaultValue="@string/modern_notification_timeout_default"
+		app:useSimpleSummaryProvider="true"
+		app:iconSpaceReserved="false" />
+
+	<Preference
+		android:key="modern_notif_system_settings"
+		android:title="@string/modern_notif_system_settings_title"
+		android:summary="@string/modern_notif_system_settings_summary"
+		app:iconSpaceReserved="false" />
+
+</PreferenceScreen>

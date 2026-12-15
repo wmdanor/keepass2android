@@ -44,7 +44,7 @@ using Uri = Android.Net.Uri;
 namespace keepass2android.modern
 {
   [Activity(
-      Label = "@string/app_name",
+      Label = AppNames.AppName,
       ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden,
       Theme = "@style/Kp2aTheme_BlueNoActionBar")]
   public class ModernEntryActivity : LockCloseActivity, IProgressUiProvider, IEntryActivityHost
@@ -112,6 +112,10 @@ namespace keepass2android.modern
       base.OnCreate(savedInstanceState);
 
       SetContentView(Resource.Layout.modern_entry_detail);
+      if (FindViewById(Resource.Id.modern_detail_top_bar) is View detailTopBar)
+        Util.InsetListener.ForTopElement(detailTopBar).Apply();
+      if (FindViewById(Resource.Id.detail_scroll) is View detailScroll)
+        Util.InsetListener.ForBottomElement(detailScroll).Apply();
       PredictiveBack.Register(this, HandleBackNavigation);
       Util.SetNoPersonalizedLearning(FindViewById(Resource.Id.main_content));
 
@@ -189,7 +193,7 @@ namespace keepass2android.modern
       _dataUpdatedReceiver = new DataUpdatedBroadcastReceiver(this);
       var filter = new IntentFilter();
       filter.AddAction(Intents.DataUpdated);
-      ContextCompat.RegisterReceiver(this, _dataUpdatedReceiver, filter, (int)ReceiverFlags.Exported);
+      ContextCompat.RegisterReceiver(this, _dataUpdatedReceiver, filter, (int)ReceiverFlags.NotExported);
     }
 
     protected override void OnResume()
@@ -592,10 +596,12 @@ namespace keepass2android.modern
 
     public void StartNotificationsService(bool activateKeyboard)
     {
-      var prefs = PreferenceManager.GetDefaultSharedPreferences(this);
-      bool showNotif = prefs?.GetBoolean(GetString(Resource.String.CopyToClipboardNotification_key), Resources!.GetBoolean(Resource.Boolean.CopyToClipboardNotification_default)) ?? false;
-      bool useKeyboard = prefs?.GetBoolean(GetString(Resource.String.UseKp2aKeyboard_key), Resources!.GetBoolean(Resource.Boolean.UseKp2aKeyboard_default)) ?? false;
-      if (!showNotif && !(activateKeyboard && useKeyboard))
+      bool allowEntryAccess = ModernNotificationPreferences.IsEntryAccessNotificationEnabled(this);
+      bool allowAutofillTotp = AppTask is SelectEntryTask selectTask
+          && selectTask.ShowUserNotifications == ActivationCondition.WhenTotp
+          && ModernNotificationPreferences.IsAutofillTotpNotificationEnabled(this);
+      bool useKeyboard = ModernNotificationPreferences.IsKeyboardNotificationEnabled(this);
+      if (!allowEntryAccess && !allowAutofillTotp && !(activateKeyboard && useKeyboard))
         return;
 
       if (Build.VERSION.SdkInt >= BuildVersionCodes.Tiramisu
@@ -627,10 +633,16 @@ namespace keepass2android.modern
       if (db == null || Entry == null)
         return;
 
+      bool allowAutofillTotp = AppTask is SelectEntryTask selectTask
+          && selectTask.ShowUserNotifications == ActivationCondition.WhenTotp
+          && ModernNotificationPreferences.IsAutofillTotpNotificationEnabled(this);
+
       var i = new Intent(this, typeof(CopyToClipboardService));
       i.SetAction(Intents.ShowNotification);
       i.PutExtra(EntryActivity.KeyActivateKeyboard, activateKeyboard);
+      i.PutExtra(CopyToClipboardService.ExtraAllowModernAutofillTotp, allowAutofillTotp);
       i.PutExtra(EntryActivity.KeyEntry, new ElementAndDatabaseId(db, Entry).FullId);
+      AppTask?.PopulatePasswordAccessServiceIntent(i);
       if (App.Kp2a.LastOpenedEntry?.SearchUrl != null)
         i.PutExtra(SearchUrlTask.UrlToSearchKey, App.Kp2a.LastOpenedEntry.SearchUrl);
       StartService(i);

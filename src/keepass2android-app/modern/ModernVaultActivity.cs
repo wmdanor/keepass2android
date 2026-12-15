@@ -355,7 +355,28 @@ namespace keepass2android.modern
       if (FindViewById(Resource.Id.modern_bottom_nav) is View bottomNav)
         Util.InsetListener.ForBottomElement(bottomNav).Apply();
       else if (FindViewById(Resource.Id.modern_nav_rail) is View navRail)
-        Util.InsetListener.ForTopElement(navRail).Apply();
+      {
+        new Util.InsetListener(
+            navRail,
+            AndroidX.Core.View.WindowInsetsCompat.Type.SystemBars()
+                | AndroidX.Core.View.WindowInsetsCompat.Type.DisplayCutout())
+        {
+          EnablePaddingRight = false
+        }.Apply();
+        Util.InsetListener.ForBottomElement(_recyclerView).Apply();
+        Util.InsetListener.ForBottomElement(_toolsScroll).Apply();
+        if (_detailScrollView != null)
+        {
+          new Util.InsetListener(
+              _detailScrollView,
+              AndroidX.Core.View.WindowInsetsCompat.Type.SystemBars()
+                  | AndroidX.Core.View.WindowInsetsCompat.Type.DisplayCutout()
+                  | AndroidX.Core.View.WindowInsetsCompat.Type.Ime())
+          {
+            EnabledPaddingLeft = false
+          }.Apply();
+        }
+      }
     }
 
     private void SetupListeners()
@@ -797,7 +818,7 @@ namespace keepass2android.modern
     {
       _dataReceiver = new VaultDataBroadcastReceiver(this);
       var filter = new IntentFilter(Intents.DataUpdated);
-      ContextCompat.RegisterReceiver(this, _dataReceiver, filter, (int)ReceiverFlags.Exported);
+      ContextCompat.RegisterReceiver(this, _dataReceiver, filter, (int)ReceiverFlags.NotExported);
     }
 
     private sealed class VaultDataBroadcastReceiver : BroadcastReceiver
@@ -1733,9 +1754,9 @@ namespace keepass2android.modern
       const int IdDelete = 7;
 
       if (!string.IsNullOrEmpty(item.Summary.Username))
-        popup.Menu.Add(0, IdCopyUser, 0, Resource.String.copy_username);
+        popup.Menu.Add(0, IdCopyUser, 0, Resource.String.modern_copy_username);
       if (!string.IsNullOrEmpty(item.Entry.Strings.ReadSafe(PwDefs.PasswordField)))
-        popup.Menu.Add(0, IdCopyPass, 1, Resource.String.copy_password);
+        popup.Menu.Add(0, IdCopyPass, 1, Resource.String.modern_copy_password);
       if (item.Summary.HasTotp)
         popup.Menu.Add(0, IdCopyTotp, 2, "Copy 2FA Code");
       if (!string.IsNullOrWhiteSpace(item.Summary.Url))

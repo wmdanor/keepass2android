@@ -8,6 +8,7 @@
     android:orientation="vertical">
 
     <LinearLayout
+        android:id="@+id/modern_tmpl_mgr_top_bar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@color/modern_bg_nav"
@@ -63,9 +64,11 @@
         android:visibility="gone" />
 
     <ScrollView
+        android:id="@+id/tmpl_mgr_scroll"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
+        android:clipToPadding="false"
         android:fillViewport="true">
 
         <LinearLayout

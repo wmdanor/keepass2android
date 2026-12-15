@@ -37,7 +37,7 @@ using Exception = System.Exception;
 
 namespace keepass2android
 {
-  [Activity(Label = "@string/app_name",
+  [Activity(Label = AppNames.AppName,
       ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden,
       Theme = "@style/Kp2aTheme_ActionBar", MainLauncher = false, Exported = true)]
   [IntentFilter(new[] { "kp2a.action.FingerprintSetupActivity" }, Categories = new[] { Intent.CategoryDefault })]

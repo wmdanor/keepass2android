@@ -26,6 +26,7 @@ using Android.Views;
 using Android.Widget;
 using AndroidX.Core.Content;
 using AndroidX.Core.Widget;
+using KeePassLib;
 
 namespace keepass2android.modern
 {
@@ -177,6 +178,28 @@ namespace keepass2android.modern
       chip.LayoutParameters = lp;
       chip.Click += (s, e) => onClick();
       return chip;
+    }
+
+    public static void AssignVaultIcon(
+        ImageView imageView,
+        Context context,
+        Database? db,
+        PwIcon iconId,
+        PwUuid? customIconUuid,
+        bool forGroup)
+    {
+      imageView.ClearColorFilter();
+      ImageViewCompat.SetImageTintList(imageView, null);
+      if (db?.KpDatabase == null)
+        return;
+
+      db.DrawableFactory.AssignDrawableTo(imageView, context, db.KpDatabase, iconId, customIconUuid ?? PwUuid.Zero, forGroup);
+
+      bool isCustomIcon = customIconUuid != null && !customIconUuid.Equals(PwUuid.Zero);
+      if (!isCustomIcon && db.DrawableFactory.IsWhiteIconSet)
+      {
+        imageView.SetColorFilter(ColorToken(context, Resource.Color.modern_text_primary), PorterDuff.Mode.SrcIn!);
+      }
     }
   }
 }

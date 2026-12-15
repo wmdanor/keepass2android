@@ -164,4 +164,51 @@
     <string name="modern_expires_label">Item expires</string>
     <string name="modern_save_label">Save</string>
     <string name="modern_entry_icon">Select icon</string>
+    <string name="modern_copy_username">Copy Username</string>
+    <string name="modern_copy_password">Copy Password</string>
+
+    <!-- Notifications & Preferences -->
+    <string name="modern_notifications_prefs_key">modern_notifications_prefs</string>
+    <string name="modern_notifications_title">Notifications</string>
+    <string name="modern_notifications_summary">Optional vault, quick-copy, and 2FA notifications</string>
+    <string name="modern_notify_vault_status_key">modern_notify_vault_status</string>
+    <string name="modern_notify_vault_status_title">Vault status</string>
+    <string name="modern_notify_vault_status_summary">Show a quiet persistent item with a Lock button while the vault is open</string>
+    <string name="modern_notify_entry_access_key">modern_notify_entry_access</string>
+    <string name="modern_notify_entry_access_title">Item quick-copy actions</string>
+    <string name="modern_notify_entry_access_summary">Temporarily show Copy Username and Copy Password actions when opening an item</string>
+    <string name="modern_notify_autofill_totp_key">modern_notify_autofill_totp</string>
+    <string name="modern_notify_autofill_totp_title">Autofill 2FA code</string>
+    <string name="modern_notify_autofill_totp_summary">Briefly show a Copy 2FA action after autofilling a login with two-factor auth</string>
+    <string name="modern_notification_timeout_key">modern_notification_timeout_ms</string>
+    <string name="modern_notification_timeout_title">Auto-dismiss notifications</string>
+    <string name="modern_notification_timeout_default">60000</string>
+    <string-array name="modern_notification_timeout_options">
+        <item>15 seconds</item>
+        <item>30 seconds</item>
+        <item>1 minute</item>
+        <item>2 minutes</item>
+        <item>Until dismissed</item>
+    </string-array>
+    <string-array name="modern_notification_timeout_values">
+        <item>15000</item>
+        <item>30000</item>
+        <item>60000</item>
+        <item>120000</item>
+        <item>-1</item>
+    </string-array>
+    <string name="modern_notif_system_settings_title">System notification settings</string>
+    <string name="modern_notif_system_settings_summary">Manage OS permission and channels for this app</string>
+    <string name="modern_notif_system_enabled">Allowed in Android settings · Tap to manage channels</string>
+    <string name="modern_notif_system_blocked">Blocked in Android settings · Tap to enable</string>
+    <string name="modern_vault_unlocked_short">Vault unlocked</string>
+    <string name="modern_vault_unlocked_fmt">Vault unlocked · %1$s</string>
+    <string name="modern_vault_unlocked_sub">Tap to open · Lock anytime</string>
+    <string name="modern_vault_locked_title">Vault locked · Tap to unlock</string>
+    <string name="modern_lock_now">Lock</string>
+    <string name="modern_copy_user_short">Username</string>
+    <string name="modern_copy_pass_short">Password</string>
+    <string name="modern_copy_totp_short">2FA Code</string>
+    <string name="modern_entry_ready_text">Quick-copy actions ready</string>
+    <string name="modern_totp_ready_text">Tap 2FA Code to copy</string>
 </resources>

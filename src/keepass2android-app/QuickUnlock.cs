@@ -40,7 +40,7 @@ using keepass2android.Utils;
 
 namespace keepass2android
 {
-  [Activity(Label = "@string/app_name",
+  [Activity(Label = AppNames.AppName,
       ConfigurationChanges = ConfigChanges.Orientation,
       WindowSoftInputMode = SoftInput.AdjustResize,
       MainLauncher = false,
@@ -162,7 +162,7 @@ namespace keepass2android
       _intentReceiver = new QuickUnlockBroadcastReceiver(this);
       IntentFilter filter = new IntentFilter();
       filter.AddAction(Intents.DatabaseLocked);
-      ContextCompat.RegisterReceiver(this, _intentReceiver, filter, (int)ReceiverFlags.Exported);
+      ContextCompat.RegisterReceiver(this, _intentReceiver, filter, (int)ReceiverFlags.NotExported);
 
       Util.SetNoPersonalizedLearning(FindViewById<EditText>(Resource.Id.QuickUnlock_password));
 
@@ -192,8 +192,46 @@ namespace keepass2android
         FindViewById(Resource.Id.QuickUnlockBlocked).Visibility = ViewStates.Gone;
       }
 
+      WireBiometricButtonClick();
+    }
 
+    private void WireBiometricButtonClick()
+    {
+      var btn = FindViewById<ImageButton>(Resource.Id.fingerprintbtn);
+      if (btn == null)
+        return;
 
+      btn.Click += (sender, args) =>
+      {
+        if ((_biometryIdentifier != null) && ((_biometryIdentifier.HasUserInterface) || string.IsNullOrEmpty((string)btn.Tag)))
+        {
+          _biometryIdentifier.StartListening(this);
+        }
+        else
+        {
+          MaterialAlertDialogBuilder b = new MaterialAlertDialogBuilder(this);
+          b.SetTitle(Resource.String.fingerprint_prefs);
+          b.SetMessage(btn.Tag?.ToString());
+          b.SetPositiveButton(Android.Resource.String.Ok, (o, eventArgs) => ((Dialog)o).Dismiss());
+          if (_biometryIdentifier != null)
+          {
+            b.SetNegativeButton(Resource.String.disable_sensor, (senderAlert, alertArgs) =>
+            {
+              btn.SetImageResource(Resource.Drawable.ic_fingerprint_error);
+              _biometryIdentifier?.StopListening();
+              _biometryIdentifier = null;
+            });
+          }
+          else
+          {
+            b.SetNegativeButton(Resource.String.enable_sensor, (senderAlert, alertArgs) =>
+            {
+              InitFingerprintUnlock();
+            });
+          }
+          b.Show();
+        }
+      };
     }
 
     public override bool OnCreateOptionsMenu(IMenu menu)
@@ -252,13 +290,15 @@ namespace keepass2android
     {
       Kp2aLog.Log("fingerprint error: " + message);
       var btn = FindViewById<ImageButton>(Resource.Id.fingerprintbtn);
-
-      btn.SetImageResource(Resource.Drawable.ic_fingerprint_error);
-      btn.PostDelayed(() =>
+      if (btn != null)
       {
-        btn.SetImageResource(Resource.Drawable.baseline_fingerprint_24);
-
-      }, 1300);
+        btn.SetImageResource(Resource.Drawable.ic_fingerprint_error);
+        btn.PostDelayed(() =>
+        {
+          if (!IsFinishing && !IsDestroyed)
+            btn.SetImageResource(Resource.Drawable.baseline_fingerprint_24);
+        }, 1300);
+      }
       App.Kp2a.ShowMessage(this, message, MessageSeverity.Error);
     }
 
@@ -269,26 +309,34 @@ namespace keepass2android
       if (numFailedAttempts >= maxNumFailedAttempts)
       {
         FindViewById<ImageButton>(Resource.Id.fingerprintbtn).Visibility = ViewStates.Gone;
-        _biometryIdentifier.StopListening();
+        _biometryIdentifier?.StopListening();
       }
     }
 
     public void OnBiometricAuthSucceeded()
     {
       Kp2aLog.Log("OnFingerprintAuthSucceeded");
-      _biometryIdentifier.StopListening();
+      _biometryIdentifier?.StopListening();
       App.Kp2a.OnUserVerificationSucceeded();
       var btn = FindViewById<ImageButton>(Resource.Id.fingerprintbtn);
-
-      btn.SetImageResource(Resource.Drawable.ic_fingerprint_success);
+      if (btn != null)
+        btn.SetImageResource(Resource.Drawable.ic_fingerprint_success);
 
       EditText pwd = (EditText)FindViewById(Resource.Id.QuickUnlock_password);
       pwd.Text = ExpectedPasswordPart;
 
-      btn.PostDelayed(() =>
+      if (btn != null)
+      {
+        btn.PostDelayed(() =>
+        {
+          if (!IsFinishing && !IsDestroyed)
+            UnlockAndSyncAndClose();
+        }, 500);
+      }
+      else if (!IsFinishing && !IsDestroyed)
       {
         UnlockAndSyncAndClose();
-      }, 500);
+      }
 
 
     }
@@ -468,6 +516,8 @@ namespace keepass2android
       EditText pwd = (EditText)FindViewById(Resource.Id.QuickUnlock_password);
       pwd.PostDelayed(() =>
       {
+        if (IsFinishing || IsDestroyed)
+          return;
         pwd.RequestFocus();
         InputMethodManager keyboard = (InputMethodManager)GetSystemService(Context.InputMethodService);
         if (showKeyboard)
@@ -475,49 +525,6 @@ namespace keepass2android
         else
           keyboard.HideSoftInputFromWindow(pwd.WindowToken, HideSoftInputFlags.ImplicitOnly);
       }, 50);
-
-
-      var btn = FindViewById<ImageButton>(Resource.Id.fingerprintbtn);
-      btn.Click += (sender, args) =>
-      {
-        if ((_biometryIdentifier != null) && ((_biometryIdentifier.HasUserInterface) || string.IsNullOrEmpty((string)btn.Tag)))
-        {
-          _biometryIdentifier.StartListening(this);
-        }
-        else
-        {
-          MaterialAlertDialogBuilder b = new MaterialAlertDialogBuilder(this);
-          b.SetTitle(Resource.String.fingerprint_prefs);
-          b.SetMessage(btn.Tag.ToString());
-          b.SetPositiveButton(Android.Resource.String.Ok, (o, eventArgs) => ((Dialog)o).Dismiss());
-          if (_biometryIdentifier != null)
-          {
-            b.SetNegativeButton(Resource.String.disable_sensor, (senderAlert, alertArgs) =>
-                  {
-                    btn.SetImageResource(Resource.Drawable.ic_fingerprint_error);
-                    _biometryIdentifier?.StopListening();
-                    _biometryIdentifier = null;
-                  });
-          }
-          else
-          {
-            b.SetNegativeButton(Resource.String.enable_sensor, (senderAlert, alertArgs) =>
-                  {
-                    InitFingerprintUnlock();
-                  });
-          }
-          b.Show();
-        }
-
-
-      };
-
-
-
-
-
-
-
     }
 
 
@@ -529,6 +536,7 @@ namespace keepass2android
       {
         Kp2aLog.Log("FP: Stop listening");
         _biometryIdentifier.StopListening();
+        _biometryIdentifier = null;
       }
 
       base.OnPause();

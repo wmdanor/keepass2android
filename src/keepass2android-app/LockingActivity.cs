@@ -89,11 +89,13 @@ namespace keepass2android
       GC.Collect();
     }
 
+    protected bool TimedOutOnResume { get; private set; }
+
     protected override void OnResume()
     {
       base.OnResume();
 
-      TimeoutHelper.Resume(this);
+      TimedOutOnResume = TimeoutHelper.Resume(this);
       var snackbarAnchorView = SnackbarAnchorView;
       if (snackbarAnchorView != null)
       {

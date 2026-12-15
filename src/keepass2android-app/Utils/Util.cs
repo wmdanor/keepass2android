@@ -839,7 +839,8 @@ namespace keepass2android
       public void Apply()
       {
         ViewCompat.SetOnApplyWindowInsetsListener(_targetView, this);
-
+        if (_targetView.IsAttachedToWindow)
+          ViewCompat.RequestApplyInsets(_targetView);
       }
     }
 

@@ -825,7 +825,7 @@ namespace keepass2android
       _dataUpdatedIntentReceiver = new UpdateGroupBaseActivityBroadcastReceiver(this);
       IntentFilter filter = new IntentFilter();
       filter.AddAction(Intents.DataUpdated);
-      ContextCompat.RegisterReceiver(this, _dataUpdatedIntentReceiver, filter, (int)ReceiverFlags.Exported);
+      ContextCompat.RegisterReceiver(this, _dataUpdatedIntentReceiver, filter, (int)ReceiverFlags.NotExported);
 
       SetResult(KeePass.ExitNormal);
 

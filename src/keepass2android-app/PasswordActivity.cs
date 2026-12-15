@@ -67,7 +67,7 @@ using Toolbar = AndroidX.AppCompat.Widget.Toolbar;
 
 namespace keepass2android
 {
-  [Activity(Label = "@string/app_name",
+  [Activity(Label = AppNames.AppName,
       ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden,
       LaunchMode = LaunchMode.SingleInstance,
       WindowSoftInputMode = SoftInput.AdjustResize,

@@ -94,10 +94,11 @@ namespace keepass2android
 
       public int CreateNotifications(string entryName, Bitmap entryIcon)
       {
-        if (((int)Build.VERSION.SdkInt < 16) ||
-            (PreferenceManager.GetDefaultSharedPreferences(_ctx)
-                              .GetBoolean(_ctx.GetString(Resource.String.ShowSeparateNotifications_key),
-                                          _ctx.Resources.GetBoolean(Resource.Boolean.ShowSeparateNotifications_default))))
+        if (!keepass2android.modern.UiInterfacePreference.IsModern(_ctx)
+            && (((int)Build.VERSION.SdkInt < 16) ||
+                (PreferenceManager.GetDefaultSharedPreferences(_ctx)
+                                  .GetBoolean(_ctx.GetString(Resource.String.ShowSeparateNotifications_key),
+                                              _ctx.Resources.GetBoolean(Resource.Boolean.ShowSeparateNotifications_default)))))
         {
           return CreateSeparateNotifications(entryName, entryIcon);
         }
@@ -116,11 +117,19 @@ namespace keepass2android
         if ((!_hasUsername) && (!_hasPassword) && (!_hasKeyboard) && (!_hasTotp))
           return 0;
 
+        bool isModern = keepass2android.modern.UiInterfacePreference.IsModern(_ctx);
         NotificationCompat.Builder notificationBuilder;
         if (_hasKeyboard)
         {
           notificationBuilder = GetNotificationBuilder(Intents.CheckKeyboard, Resource.String.available_through_keyboard,
                                                   Resource.Drawable.ic_notify_keyboard, entryName, entryIcon);
+        }
+        else if (isModern)
+        {
+          bool totpOnly = _hasTotp && !_hasUsername && !_hasPassword;
+          int descRes = totpOnly ? Resource.String.modern_totp_ready_text : Resource.String.modern_entry_ready_text;
+          int iconRes = totpOnly ? Resource.Drawable.baseline_vpn_key_24 : Resource.Drawable.baseline_lock_24;
+          notificationBuilder = GetNotificationBuilder(null, descRes, iconRes, entryName, null);
         }
         else
         {
@@ -132,22 +141,34 @@ namespace keepass2android
 
         if (_hasUsername)
           notificationBuilder.AddAction(new NotificationCompat.Action(Resource.Drawable.baseline_account_circle_24,
-              _ctx.GetString(Resource.String.menu_copy_user),
+              _ctx.GetString(isModern ? Resource.String.modern_copy_user_short : Resource.String.menu_copy_user),
               GetPendingIntent(Intents.CopyUsername, Resource.String.menu_copy_user)));
         if (_hasPassword)
           notificationBuilder.AddAction(new NotificationCompat.Action(Resource.Drawable.baseline_vpn_key_24,
-              _ctx.GetString(Resource.String.menu_copy_pass),
+              _ctx.GetString(isModern ? Resource.String.modern_copy_pass_short : Resource.String.menu_copy_pass),
               GetPendingIntent(Intents.CopyPassword, Resource.String.menu_copy_pass)));
         if (_hasTotp)
           notificationBuilder.AddAction(new NotificationCompat.Action(Resource.Drawable.baseline_vpn_key_24,
-              _ctx.GetString(Resource.String.menu_copy_totp),
+              _ctx.GetString(isModern ? Resource.String.modern_copy_totp_short : Resource.String.menu_copy_totp),
               GetPendingIntent(Intents.CopyTotp, Resource.String.menu_copy_totp)));
 
         // Don't show on wearable devices if possible
         if ((int)Build.VERSION.SdkInt >= 20)
           notificationBuilder.SetLocalOnly(true);
 
-        notificationBuilder.SetPriority((int)Android.App.NotificationPriority.Max);
+        if (isModern)
+        {
+          notificationBuilder.SetPriority(NotificationCompat.PriorityLow);
+          notificationBuilder.SetSilent(true);
+          notificationBuilder.SetColor(ContextCompat.GetColor(_ctx, Resource.Color.modern_accent_primary));
+          long autoDismissMs = keepass2android.modern.ModernNotificationPreferences.GetAutoDismissDelayMs(_ctx);
+          if (autoDismissMs > 0)
+            notificationBuilder.SetTimeoutAfter(autoDismissMs);
+        }
+        else
+        {
+          notificationBuilder.SetPriority((int)Android.App.NotificationPriority.Max);
+        }
         var notification = notificationBuilder.Build();
         notification.DeleteIntent = CreateDeleteIntent(NotifyCombined);
         _notificationManager.Notify(NotifyCombined, notification);
@@ -204,6 +225,7 @@ namespace keepass2android
       PendingIntent CreateDeleteIntent(int requestCode)
       {
         Intent intent = new Intent(ActionNotificationCancelled);
+        intent.SetPackage(_ctx.PackageName);
         Bundle extra = new Bundle();
         extra.PutInt("requestCode", requestCode);
         intent.PutExtras(extra);
@@ -222,10 +244,7 @@ namespace keepass2android
       private NotificationCompat.Builder GetNotificationBuilder(string intentText, int descResId, int drawableResId, string entryName, Bitmap entryIcon)
       {
         String desc = _ctx.GetString(descResId);
-
-        String title = _ctx.GetString(Resource.String.app_name);
-        if (!String.IsNullOrEmpty(entryName))
-          title += " (" + entryName + ")";
+        bool isModern = keepass2android.modern.UiInterfacePreference.IsModern(_ctx);
 
         PendingIntent pending;
         if (intentText == null)
@@ -237,17 +256,31 @@ namespace keepass2android
           pending = GetPendingIntent(intentText, descResId);
         }
 
-        var builder = new NotificationCompat.Builder(_ctx, App.NotificationChannelIdEntry);
+        string channelId = isModern ? App.NotificationChannelIdEntryModern : App.NotificationChannelIdEntry;
+        string displayTitle = !string.IsNullOrEmpty(entryName)
+            ? entryName
+            : _ctx.GetString(isModern ? AppNames.AppNameResource : Resource.String.app_name);
+
+        var builder = new NotificationCompat.Builder(_ctx, channelId);
         builder.SetSmallIcon(drawableResId)
                .SetContentText(desc)
-               .SetContentTitle(entryName)
-               .SetWhen(Java.Lang.JavaSystem.CurrentTimeMillis())
-               .SetTicker(entryName + ": " + desc)
+               .SetContentTitle(displayTitle)
                .SetVisibility((int)Android.App.NotificationVisibility.Secret)
                .SetAutoCancel(true)
                .SetContentIntent(pending);
-        if (entryIcon != null)
-          builder.SetLargeIcon(entryIcon);
+        if (isModern)
+        {
+          builder.SetShowWhen(true)
+                 .SetSilent(true)
+                 .SetColor(ContextCompat.GetColor(_ctx, Resource.Color.modern_accent_primary));
+        }
+        else
+        {
+          builder.SetWhen(Java.Lang.JavaSystem.CurrentTimeMillis())
+                 .SetTicker(entryName + ": " + desc);
+          if (entryIcon != null)
+            builder.SetLargeIcon(entryIcon);
+        }
         return builder;
       }
 
@@ -255,6 +288,7 @@ namespace keepass2android
       {
         PendingIntent pending;
         Intent intent = new Intent(_ctx, typeof(CopyToClipboardBroadcastReceiver));
+        intent.SetPackage(_ctx.PackageName);
         intent.SetAction(intentText);
         pending = PendingIntent.GetBroadcast(_ctx, descResId, intent, Util.AddMutabilityFlag(PendingIntentFlags.CancelCurrent, PendingIntentFlags.Immutable));
 
@@ -264,6 +298,7 @@ namespace keepass2android
 
     }
 
+    public const string ExtraAllowModernAutofillTotp = "modern_allow_autofill_totp";
     public const int NotifyUsername = 1;
     public const int NotifyPassword = 2;
     public const int NotifyKeyboard = 3;
@@ -324,7 +359,7 @@ namespace keepass2android
         IntentFilter filter = new IntentFilter();
         filter.AddAction(Intents.DatabaseLocked);
 
-        ContextCompat.RegisterReceiver(this, _stopOnLockBroadcastReceiver, filter, (int)ReceiverFlags.Exported);
+        ContextCompat.RegisterReceiver(this, _stopOnLockBroadcastReceiver, filter, (int)ReceiverFlags.NotExported);
       }
 
       if ((intent.Action == Intents.ShowNotification) || (intent.Action == Intents.UpdateKeyboard))
@@ -372,7 +407,8 @@ namespace keepass2android
         {
           //first time opening the entry -> bring up the notifications
           bool activateKeyboard = intent.GetBooleanExtra(EntryActivity.KeyActivateKeyboard, false);
-          DisplayAccessNotifications(entry, activateKeyboard, searchUrl);
+          bool allowModernAutofillTotp = intent.GetBooleanExtra(ExtraAllowModernAutofillTotp, false);
+          DisplayAccessNotifications(entry, activateKeyboard, searchUrl, allowModernAutofillTotp);
         }
         else //UpdateKeyboard
         {
@@ -412,10 +448,18 @@ namespace keepass2android
 
     private NotificationManager _notificationManager;
     private int _numElementsToWaitFor;
+    private int _clipboardClearCount;
+    private DismissNotificationTask _dismissNotificationTask;
 
     public override void OnDestroy()
     {
       Kp2aLog.Log("CopyToClipboardService.OnDestroy");
+
+      if (_dismissNotificationTask != null)
+      {
+        _dismissNotificationTask.Cancel();
+        _dismissNotificationTask = null;
+      }
 
       // These members might never get initialized if the app timed out
       if (_stopOnLockBroadcastReceiver != null)
@@ -434,6 +478,7 @@ namespace keepass2android
         _notificationManager.Cancel(NotifyUsername);
         _notificationManager.Cancel(NotifyKeyboard);
         _notificationManager.Cancel(NotifyCombined);
+        _notificationManager.Cancel(NotifyTotp);
 
         _numElementsToWaitFor = 0;
         ClearKeyboard(true);
@@ -455,29 +500,37 @@ namespace keepass2android
 
 
 
-    public void DisplayAccessNotifications(PwEntryOutput entry, bool activateKeyboard, string searchUrl)
+    public void DisplayAccessNotifications(PwEntryOutput entry, bool activateKeyboard, string searchUrl, bool allowModernAutofillTotp = false)
     {
       var hadKeyboardData = ClearNotifications();
 
       String entryName = entry.OutputStrings.ReadSafe(PwDefs.TitleField);
-      Database db = App.Kp2a.FindDatabaseForElement(entry.Entry);
-
-      var bmp = Util.DrawableToBitmap(db.DrawableFactory.GetIconDrawable(this,
-          db.KpDatabase, entry.Entry.IconId, entry.Entry.CustomIconUuid, false));
-
-
-      if (!(((entry.Entry.CustomIconUuid != null) && (!entry.Entry.CustomIconUuid.Equals(PwUuid.Zero))))
-          && PreferenceManager.GetDefaultSharedPreferences(this).GetString("IconSetKey", PackageName) == PackageName)
+      bool isModern = keepass2android.modern.UiInterfacePreference.IsModern(this);
+      Bitmap entryIcon = null;
+      if (!isModern)
       {
-        Color drawingColor = new Color(189, 189, 189);
-        bmp = Util.ChangeImageColor(bmp, drawingColor);
+        Database db = App.Kp2a.FindDatabaseForElement(entry.Entry);
+
+        var bmp = Util.DrawableToBitmap(db.DrawableFactory.GetIconDrawable(this,
+            db.KpDatabase, entry.Entry.IconId, entry.Entry.CustomIconUuid, false));
+
+
+        if (!(((entry.Entry.CustomIconUuid != null) && (!entry.Entry.CustomIconUuid.Equals(PwUuid.Zero))))
+            && PreferenceManager.GetDefaultSharedPreferences(this).GetString("IconSetKey", PackageName) == PackageName)
+        {
+          Color drawingColor = new Color(189, 189, 189);
+          bmp = Util.ChangeImageColor(bmp, drawingColor);
+        }
+
+        entryIcon = Util.MakeLargeIcon(bmp, this);
       }
 
-      Bitmap entryIcon = Util.MakeLargeIcon(bmp, this);
-
-      ISharedPreferences prefs = PreferenceManager.GetDefaultSharedPreferences(this);
       var notBuilder = new PasswordAccessNotificationBuilder(this, _notificationManager);
-      if (prefs.GetBoolean(GetString(Resource.String.CopyToClipboardNotification_key), Resources.GetBoolean(Resource.Boolean.CopyToClipboardNotification_default)))
+      bool allowEntryAccess = keepass2android.modern.ModernNotificationPreferences.IsEntryAccessNotificationEnabled(this);
+      bool allowTotpOnly = isModern && !allowEntryAccess && allowModernAutofillTotp
+          && keepass2android.modern.ModernNotificationPreferences.IsAutofillTotpNotificationEnabled(this);
+
+      if (allowEntryAccess)
       {
 
         if (entry.OutputStrings.ReadSafe(PwDefs.PasswordField).Length > 0)
@@ -495,9 +548,16 @@ namespace keepass2android
           notBuilder.AddTotpAccess();
         }
       }
+      else if (allowTotpOnly)
+      {
+        if (entry.OutputStrings.ReadSafe(UpdateTotpTimerTask.TotpKey).Length > 0)
+        {
+          notBuilder.AddTotpAccess();
+        }
+      }
 
       bool hasKeyboardDataNow = false;
-      if (prefs.GetBoolean(GetString(Resource.String.UseKp2aKeyboard_key), Resources.GetBoolean(Resource.Boolean.UseKp2aKeyboard_default)))
+      if (keepass2android.modern.ModernNotificationPreferences.IsKeyboardNotificationEnabled(this))
       {
 
         //keyboard
@@ -521,8 +581,16 @@ namespace keepass2android
       if (_numElementsToWaitFor == 0)
       {
         Kp2aLog.Log("Stopping CopyToClipboardService, created empty notification");
-        StopSelf();
+        if (_clipboardClearCount <= 0)
+          StopSelf();
         return;
+      }
+
+      long autoDismissMs = keepass2android.modern.ModernNotificationPreferences.GetAutoDismissDelayMs(this);
+      if (autoDismissMs > 0)
+      {
+        _dismissNotificationTask = new DismissNotificationTask(this, _uiThreadCallback);
+        _timer.Schedule(_dismissNotificationTask, autoDismissMs);
       }
 
       //register receiver to get notified when notifications are discarded in which case we can shutdown the service
@@ -531,13 +599,19 @@ namespace keepass2android
         _notificationDeletedBroadcastReceiver = new NotificationDeletedBroadcastReceiver(this);
         IntentFilter deletefilter = new IntentFilter();
         deletefilter.AddAction(ActionNotificationCancelled);
-        ContextCompat.RegisterReceiver(this, _notificationDeletedBroadcastReceiver, deletefilter, (int)ReceiverFlags.Exported);
+        ContextCompat.RegisterReceiver(this, _notificationDeletedBroadcastReceiver, deletefilter, (int)ReceiverFlags.NotExported);
       }
 
     }
 
     private bool ClearNotifications()
     {
+      if (_dismissNotificationTask != null)
+      {
+        _dismissNotificationTask.Cancel();
+        _dismissNotificationTask = null;
+      }
+
       // Notification Manager
       _notificationManager = (NotificationManager)GetSystemService(NotificationService);
 
@@ -545,6 +619,7 @@ namespace keepass2android
       _notificationManager.Cancel(NotifyUsername);
       _notificationManager.Cancel(NotifyKeyboard);
       _notificationManager.Cancel(NotifyCombined);
+      _notificationManager.Cancel(NotifyTotp);
       _numElementsToWaitFor = 0;
       bool hadKeyboardData = ClearKeyboard(false); //do not broadcast if the keyboard was changed
       return hadKeyboardData;
@@ -615,16 +690,58 @@ namespace keepass2android
     public void OnWaitElementDeleted(int itemId)
     {
       Kp2aLog.Log("Wait element deleted: " + itemId);
-      _numElementsToWaitFor--;
-      if (_numElementsToWaitFor <= 0)
+      if (itemId == ClearClipboard)
+      {
+        _clipboardClearCount = Math.Max(0, _clipboardClearCount - 1);
+      }
+      else
+      {
+        _numElementsToWaitFor = Math.Max(0, _numElementsToWaitFor - 1);
+        if ((itemId == NotifyKeyboard) || (itemId == NotifyCombined))
+        {
+          //keyboard notification was deleted -> clear entries in keyboard
+          ClearKeyboard(true);
+        }
+      }
+      if (_numElementsToWaitFor <= 0 && _clipboardClearCount <= 0)
       {
         Kp2aLog.Log("Stopping CopyToClipboardService, no more elements");
         StopSelf();
       }
-      if ((itemId == NotifyKeyboard) || (itemId == NotifyCombined))
+    }
+
+    private void OnDismissNotificationsTimeout()
+    {
+      _dismissNotificationTask = null;
+      _notificationManager ??= (NotificationManager)GetSystemService(NotificationService);
+      _notificationManager.Cancel(NotifyPassword);
+      _notificationManager.Cancel(NotifyUsername);
+      _notificationManager.Cancel(NotifyKeyboard);
+      _notificationManager.Cancel(NotifyCombined);
+      _notificationManager.Cancel(NotifyTotp);
+      _numElementsToWaitFor = 0;
+      ClearKeyboard(true);
+      if (_clipboardClearCount <= 0)
       {
-        //keyboard notification was deleted -> clear entries in keyboard
-        ClearKeyboard(true);
+        Kp2aLog.Log("Stopping CopyToClipboardService after notification auto-dismiss");
+        StopSelf();
+      }
+    }
+
+    private class DismissNotificationTask : TimerTask
+    {
+      private readonly CopyToClipboardService _service;
+      private readonly Handler _handler;
+
+      public DismissNotificationTask(CopyToClipboardService service, Handler handler)
+      {
+        _service = service;
+        _handler = handler;
+      }
+
+      public override void Run()
+      {
+        _handler.Post(_service.OnDismissNotificationsTimeout);
       }
     }
 
@@ -637,7 +754,7 @@ namespace keepass2android
       Keepass2android.Kbbridge.KeyboardData.EntryId = null;
 
       if ((hadData) && broadcastClear)
-        SendBroadcast(new Intent(Intents.KeyboardCleared));
+        SendBroadcast(new Intent(Intents.KeyboardCleared).SetPackage(PackageName));
 
       return hadData;
 #else
@@ -659,7 +776,7 @@ namespace keepass2android
       _clearClipboardTask = new ClearClipboardTask(this, text, _uiThreadCallback);
       if (clipClearTime > 0)
       {
-        _numElementsToWaitFor++;
+        _clipboardClearCount++;
         _timer.Schedule(_clearClipboardTask, clipClearTime);
       }
     }
@@ -702,6 +819,8 @@ namespace keepass2android
 
       private void DoClearClipboard()
       {
+        if (_service._clearClipboardTask == this)
+          _service._clearClipboardTask = null;
         _service.OnWaitElementDeleted(CopyToClipboardService.ClearClipboard);
       }
 

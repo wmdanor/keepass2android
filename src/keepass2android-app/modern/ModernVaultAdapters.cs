@@ -164,7 +164,7 @@ namespace keepass2android.modern
         holder.Icon.Visibility = ViewStates.Visible;
         if (_db != null)
         {
-          _db.DrawableFactory.AssignDrawableTo(holder.Icon, _context, _db.KpDatabase, item.Entry.IconId, item.Entry.CustomIconUuid, false);
+          ModernUiWidgets.AssignVaultIcon(holder.Icon, _context, _db, item.Entry.IconId, item.Entry.CustomIconUuid, false);
         }
       }
 
@@ -353,22 +353,20 @@ namespace keepass2android.modern
 
       if (item.FolderGroup != null && _db != null)
       {
-        holder.Icon.ClearColorFilter();
-        _db.DrawableFactory.AssignDrawableTo(
+        ModernUiWidgets.AssignVaultIcon(
             holder.Icon,
             _context,
-            _db.KpDatabase,
+            _db,
             item.FolderGroup.IconId,
             item.FolderGroup.CustomIconUuid,
             true);
       }
       else if (_db != null && item.KeePassIconNumber >= 0 && Enum.IsDefined(typeof(PwIcon), item.KeePassIconNumber))
       {
-        holder.Icon.ClearColorFilter();
-        _db.DrawableFactory.AssignDrawableTo(
+        ModernUiWidgets.AssignVaultIcon(
             holder.Icon,
             _context,
-            _db.KpDatabase,
+            _db,
             (PwIcon)item.KeePassIconNumber,
             item.CustomIconUuid ?? PwUuid.Zero,
             false);
@@ -519,7 +517,7 @@ namespace keepass2android.modern
         fh.Counts.Text = $"{folderCount} folders · {entryCount} items";
         if (_db != null)
         {
-          _db.DrawableFactory.AssignDrawableTo(fh.Icon, _context, _db.KpDatabase, g.IconId, g.CustomIconUuid, true);
+          ModernUiWidgets.AssignVaultIcon(fh.Icon, _context, _db, g.IconId, g.CustomIconUuid, true);
         }
       }
       else if (row.Entry != null && rawHolder is EntryInFolderViewHolder eh)
@@ -541,7 +539,7 @@ namespace keepass2android.modern
         eh.Icon.Visibility = ViewStates.Visible;
         if (_db != null)
         {
-          _db.DrawableFactory.AssignDrawableTo(eh.Icon, _context, _db.KpDatabase, row.Entry.Entry.IconId, row.Entry.Entry.CustomIconUuid, false);
+          ModernUiWidgets.AssignVaultIcon(eh.Icon, _context, _db, row.Entry.Entry.IconId, row.Entry.Entry.CustomIconUuid, false);
         }
         eh.Title.Text = string.IsNullOrWhiteSpace(s.Title) ? "(Untitled)" : s.Title;
         string sub = ModernVaultFilterEngine.BuildEntrySubtitle(s, showUsername: true, maskNotes: _maskNotes);

@@ -70,6 +70,31 @@ namespace keepass2android
       public override void OnCreatePreferences(Bundle savedInstanceState, string rootKey)
       {
         SetPreferencesFromResource(_resXml, rootKey);
+        if (PreferenceScreen != null)
+          ScopeInternalPreferenceIntents(PreferenceScreen, Context?.PackageName);
+      }
+
+      private static void ScopeInternalPreferenceIntents(PreferenceGroup group, string? packageName)
+      {
+        if (string.IsNullOrEmpty(packageName))
+          return;
+        for (int i = 0; i < group.PreferenceCount; i++)
+        {
+          var pref = group.GetPreference(i);
+          var intent = pref.Intent;
+          if (intent != null && string.IsNullOrEmpty(intent.Package))
+          {
+            string? action = intent.Action;
+            if (!string.IsNullOrEmpty(action)
+                && (action.StartsWith("kp2a.action.", StringComparison.Ordinal)
+                    || action.StartsWith("keepass2android.", StringComparison.Ordinal)))
+            {
+              intent.SetPackage(packageName);
+            }
+          }
+          if (pref is PreferenceGroup nested)
+            ScopeInternalPreferenceIntents(nested, packageName);
+        }
       }
 
       public override void OnResume()
@@ -1201,10 +1226,132 @@ namespace keepass2android
       }
     }
 
+    public class NotificationsPreferenceFragment : PreferenceFragmentWithResource
+    {
+      private const int RequestCodePostNotifications = 4101;
+      private Preference? _systemSettingsPref;
+
+      public NotificationsPreferenceFragment() : base(Resource.Xml.pref_app_notifications)
+      {
+      }
+
+      public override void OnCreatePreferences(Bundle savedInstanceState, string rootKey)
+      {
+        base.OnCreatePreferences(savedInstanceState, rootKey);
+
+        var vaultStatusPref = FindPreference(GetString(Resource.String.modern_notify_vault_status_key));
+        if (vaultStatusPref != null)
+        {
+          vaultStatusPref.PreferenceChange += (sender, args) =>
+          {
+            bool enable = (bool)args.NewValue;
+            if (enable)
+              EnsurePostNotificationsPermission();
+            var ctx = Context;
+            if (ctx != null)
+            {
+              Android.Preferences.PreferenceManager.GetDefaultSharedPreferences(ctx)?.Edit()
+                  ?.PutBoolean(GetString(Resource.String.modern_notify_vault_status_key), enable)
+                  ?.Apply();
+            }
+            App.Kp2a.UpdateOngoingNotification();
+          };
+        }
+
+        WireOptInPermissionPrompt(GetString(Resource.String.modern_notify_entry_access_key));
+        WireOptInPermissionPrompt(GetString(Resource.String.modern_notify_autofill_totp_key));
+
+        _systemSettingsPref = FindPreference("modern_notif_system_settings");
+        if (_systemSettingsPref != null)
+        {
+          _systemSettingsPref.PreferenceClick += (sender, args) => OpenSystemNotificationSettings();
+        }
+      }
+
+      public override void OnResume()
+      {
+        base.OnResume();
+        UpdateSystemSettingsSummary();
+        App.Kp2a.UpdateOngoingNotification();
+      }
+
+      private void WireOptInPermissionPrompt(string key)
+      {
+        var pref = FindPreference(key);
+        if (pref == null)
+          return;
+        pref.PreferenceChange += (sender, args) =>
+        {
+          if ((bool)args.NewValue)
+            EnsurePostNotificationsPermission();
+        };
+      }
+
+      private void EnsurePostNotificationsPermission()
+      {
+        var activity = Activity;
+        if (activity == null)
+          return;
+        if (Build.VERSION.SdkInt >= BuildVersionCodes.Tiramisu
+            && AndroidX.Core.Content.ContextCompat.CheckSelfPermission(activity, Android.Manifest.Permission.PostNotifications) != Permission.Granted)
+        {
+          AndroidX.Core.App.ActivityCompat.RequestPermissions(activity, new[] { Android.Manifest.Permission.PostNotifications }, RequestCodePostNotifications);
+        }
+      }
+
+      private void UpdateSystemSettingsSummary()
+      {
+        var ctx = Context;
+        if (_systemSettingsPref == null || ctx == null)
+          return;
+        bool enabled = AndroidX.Core.App.NotificationManagerCompat.From(ctx).AreNotificationsEnabled();
+        _systemSettingsPref.Summary = GetString(enabled
+            ? Resource.String.modern_notif_system_enabled
+            : Resource.String.modern_notif_system_blocked);
+      }
+
+      private void OpenSystemNotificationSettings()
+      {
+        var activity = Activity;
+        if (activity == null)
+          return;
+        try
+        {
+          Intent intent;
+          if (Build.VERSION.SdkInt >= BuildVersionCodes.O)
+          {
+            intent = new Intent(Android.Provider.Settings.ActionAppNotificationSettings);
+            intent.PutExtra(Android.Provider.Settings.ExtraAppPackage, activity.PackageName);
+          }
+          else
+          {
+            intent = new Intent(Android.Provider.Settings.ActionApplicationDetailsSettings);
+            intent.SetData(Android.Net.Uri.Parse("package:" + activity.PackageName));
+          }
+          StartActivity(intent);
+        }
+        catch (Exception ex)
+        {
+          Kp2aLog.LogUnexpectedError(ex);
+        }
+      }
+    }
+
     public class AutofillTotpPreferenceFragment : PreferenceFragmentWithResource
     {
       public AutofillTotpPreferenceFragment() : base(Resource.Xml.pref_app_password_access_autofill_totp)
       {
+      }
+
+      public override void OnCreatePreferences(Bundle savedInstanceState, string rootKey)
+      {
+        base.OnCreatePreferences(savedInstanceState, rootKey);
+        if (Context != null && keepass2android.modern.UiInterfacePreference.IsModern(Context))
+        {
+          var showPref = FindPreference("AutoFillTotp_prefs_ShowNotification_key");
+          if (showPref != null)
+            showPref.Visible = false;
+        }
       }
     }
 
@@ -1212,6 +1359,20 @@ namespace keepass2android
     {
       public PasswordAccessPreferenceFragment() : base(Resource.Xml.pref_app_password_access)
       {
+      }
+
+      public override void OnCreatePreferences(Bundle savedInstanceState, string rootKey)
+      {
+        base.OnCreatePreferences(savedInstanceState, rootKey);
+        if (Context != null && keepass2android.modern.UiInterfacePreference.IsModern(Context))
+        {
+          foreach (int keyRes in new[] { Resource.String.CopyToClipboardNotification_key, Resource.String.ShowSeparateNotifications_key })
+          {
+            var pref = FindPreference(GetString(keyRes));
+            if (pref != null)
+              pref.Visible = false;
+          }
+        }
       }
     }
 
@@ -1437,7 +1598,7 @@ namespace keepass2android
   /// <summary>
   /// Activity to configure the application, without database settings. Does not require an unlocked database, or close when the database is locked
   /// </summary>
-  [Activity(Label = "@string/app_name", Theme = "@style/Kp2aTheme_BlueActionBar", ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden)]
+  [Activity(Label = AppNames.AppName, Theme = "@style/Kp2aTheme_BlueActionBar", ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden)]
   public class AppSettingsActivity : LockingActivity, PreferenceFragmentCompat.IOnPreferenceStartFragmentCallback, FragmentManager.IOnBackStackChangedListener
   {
     private ActivityDesign _design;

@@ -37,7 +37,7 @@ using keepass2android.views;
 namespace keepass2android.modern
 {
   [Activity(
-      Label = "@string/modern_template_editor_title",
+      Label = AppNames.AppName,
       ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden,
       Theme = "@style/Kp2aTheme_BlueNoActionBar",
       WindowSoftInputMode = SoftInput.AdjustResize)]
@@ -59,8 +59,8 @@ namespace keepass2android.modern
 
     private static readonly string[] TypeDisplayLabels =
     {
-      "Text (Inline)",
-      "Protected Text",
+      "Text",
+      "Protected",
       "Multiline",
       "Protected Multiline",
       "URL",
@@ -140,6 +140,12 @@ namespace keepass2android.modern
       _activityDesign.ApplyTheme();
       base.OnCreate(savedInstanceState);
       SetContentView(Resource.Layout.modern_template_editor);
+      var tmplTopBar = FindViewById(Resource.Id.modern_tmpl_edit_top_bar);
+      if (tmplTopBar != null)
+        Util.InsetListener.ForTopElement(tmplTopBar).Apply();
+      var tmplScroll = FindViewById(Resource.Id.tmpl_editor_scroll);
+      if (tmplScroll != null)
+        Util.InsetListener.ForBottomElement(tmplScroll).Apply();
       Util.SetNoPersonalizedLearning(FindViewById(Resource.Id.main_content));
 
       var db = App.Kp2a.CurrentDb;
@@ -317,7 +323,7 @@ namespace keepass2android.modern
 
     private void UpdateIconView(Database db)
     {
-      db.DrawableFactory.AssignDrawableTo(_iconBtn, this, db.KpDatabase, _selectedIcon, _selectedCustomIconUuid, false);
+      ModernUiWidgets.AssignVaultIcon(_iconBtn, this, db, _selectedIcon, _selectedCustomIconUuid, false);
     }
 
     private void SyncRowsFromUi()

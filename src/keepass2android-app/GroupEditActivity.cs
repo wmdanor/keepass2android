@@ -98,7 +98,10 @@ namespace keepass2android
       };
       _selectedIconId = (int)PwIcon.FolderOpen;
 
-      iconButton.SetImageDrawable(App.Kp2a.CurrentDb.DrawableFactory.GetIconDrawable(this, App.Kp2a.CurrentDb.KpDatabase, (PwIcon)_selectedIconId, null, true));
+      if (keepass2android.modern.UiInterfacePreference.IsModern(this))
+        keepass2android.modern.ModernUiWidgets.AssignVaultIcon(iconButton, this, App.Kp2a.CurrentDb, (PwIcon)_selectedIconId, null, true);
+      else
+        iconButton.SetImageDrawable(App.Kp2a.CurrentDb.DrawableFactory.GetIconDrawable(this, App.Kp2a.CurrentDb.KpDatabase, (PwIcon)_selectedIconId, null, true));
 
       Button okButton = (Button)FindViewById(Resource.Id.ok);
       okButton.Click += (sender, e) =>
@@ -135,7 +138,10 @@ namespace keepass2android
         _selectedCustomIconId = _groupToEdit.CustomIconUuid;
         TextView nameField = (TextView)FindViewById(Resource.Id.group_name);
         nameField.Text = _groupToEdit.Name;
-        App.Kp2a.CurrentDb.DrawableFactory.AssignDrawableTo(iconButton, this, App.Kp2a.CurrentDb.KpDatabase, _groupToEdit.IconId, _groupToEdit.CustomIconUuid, false);
+        if (keepass2android.modern.UiInterfacePreference.IsModern(this))
+          keepass2android.modern.ModernUiWidgets.AssignVaultIcon(iconButton, this, App.Kp2a.CurrentDb, _groupToEdit.IconId, _groupToEdit.CustomIconUuid, true);
+        else
+          App.Kp2a.CurrentDb.DrawableFactory.AssignDrawableTo(iconButton, this, App.Kp2a.CurrentDb.KpDatabase, _groupToEdit.IconId, _groupToEdit.CustomIconUuid, false);
         SetTitle(Resource.String.edit_group_title);
       }
       else
@@ -169,7 +175,10 @@ namespace keepass2android
             _selectedCustomIconId = PwUuid.Zero;
 
           ImageButton currIconButton = (ImageButton)FindViewById(Resource.Id.icon_button);
-          App.Kp2a.CurrentDb.DrawableFactory.AssignDrawableTo(currIconButton, this, App.Kp2a.CurrentDb.KpDatabase, (PwIcon)_selectedIconId, _selectedCustomIconId, false);
+          if (keepass2android.modern.UiInterfacePreference.IsModern(this))
+            keepass2android.modern.ModernUiWidgets.AssignVaultIcon(currIconButton, this, App.Kp2a.CurrentDb, (PwIcon)_selectedIconId, _selectedCustomIconId, true);
+          else
+            App.Kp2a.CurrentDb.DrawableFactory.AssignDrawableTo(currIconButton, this, App.Kp2a.CurrentDb.KpDatabase, (PwIcon)_selectedIconId, _selectedCustomIconId, false);
           break;
       }
     }

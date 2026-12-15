@@ -42,7 +42,9 @@ namespace keepass2android
 
       private static Intent BuildBroadcastIntent(Context ctx)
       {
-        return new Intent(ctx, typeof(ApplicationBroadcastReceiver)).SetAction(Intents.LockDatabaseByTimeout);
+        return new Intent(ctx, typeof(ApplicationBroadcastReceiver))
+            .SetPackage(ctx.PackageName)
+            .SetAction(Intents.LockDatabaseByTimeout);
       }
 
       public static void LeavingApp(Context ctx)
@@ -84,12 +86,9 @@ namespace keepass2android
       }
 
 
-      public static void CheckIfTimedOutWithoutAlarm(Context ctx)
+      public static bool CheckIfTimedOutWithoutAlarm(Context ctx)
       {
-        if (DateTime.Now > App.Kp2a.TimeoutTime)
-        {
-          ctx.SendBroadcast(BuildBroadcastIntent(ctx));
-        }
+        return App.Kp2a.LockIfTimedOut();
       }
     }
 
@@ -102,13 +101,15 @@ namespace keepass2android
 
     }
 
-    public static void Resume(Activity act)
+    public static bool Resume(Activity act)
     {
       if (App.Kp2a.CurrentDb != null)
       {
-        Timeout.CheckIfTimedOutWithoutAlarm(act);
+        bool timedOut = Timeout.CheckIfTimedOutWithoutAlarm(act);
         Timeout.ResumingApp(act);
+        return timedOut;
       }
+      return false;
     }
 
     public static void ResumingApp()

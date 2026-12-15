@@ -36,7 +36,7 @@ namespace keepass2android.services
   [Service(ForegroundServiceType = ForegroundService.TypeDataSync)]
   public class BackgroundSyncService : Service, IProgressUiProvider, IProgressUi
   {
-    private const string ChannelId = "BackgroundSyncServiceChannel";
+    private const string ChannelId = "BackgroundSyncServiceChannel_v2";
     private const int NotificationId = 1;
     private const string Tag = "BackgroundSyncService";
     private CancellationTokenSource _cts;
@@ -91,13 +91,19 @@ namespace keepass2android.services
       PendingIntent pendingIntent = PendingIntent.GetActivity(this, 0, notificationIntent,
           PendingIntentFlags.Immutable);
 
+      bool isModern = keepass2android.modern.UiInterfacePreference.IsModern(this);
       NotificationCompat.Builder builder = new NotificationCompat.Builder(this, ChannelId)
-          .SetSmallIcon(Resource.Drawable.ic_launcher_gray)
+          .SetSmallIcon(isModern ? Resource.Drawable.baseline_sync_24 : Resource.Drawable.ic_launcher_gray)
+          .SetShowWhen(false)
           .SetPriority(NotificationCompat.PriorityLow)
           .SetSilent(true)
           .SetContentIntent(pendingIntent)
           .SetProgress(100, 0, true)
           .SetOngoing(true);
+      if (isModern)
+      {
+        builder.SetColor(AndroidX.Core.Content.ContextCompat.GetColor(this, Resource.Color.modern_accent_primary));
+      }
       if (!string.IsNullOrEmpty(_message))
       {
         builder.SetContentTitle(_message);
@@ -116,7 +122,9 @@ namespace keepass2android.services
       {
         var channelName = GetString(Resource.String.BackgroundSyncChannel_name);
         var channelDescription = GetString(Resource.String.BackgroundSyncChannel_desc);
-        var channelImportance = NotificationImportance.Default;
+        var channelImportance = keepass2android.modern.UiInterfacePreference.IsModern(this)
+            ? NotificationImportance.Low
+            : NotificationImportance.Default;
         var channel = new NotificationChannel(ChannelId, channelName, channelImportance)
         {
           Description = channelDescription

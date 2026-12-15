@@ -9,6 +9,7 @@
 
     <!-- Top Pinned Editor Bar -->
     <LinearLayout
+        android:id="@+id/modern_edit_top_bar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@color/modern_bg_nav"
@@ -71,6 +72,7 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
+        android:clipToPadding="false"
         android:fillViewport="true">
 
         <LinearLayout
