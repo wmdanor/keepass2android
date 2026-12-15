@@ -1,0 +1,153 @@
+name: Modern UI Personal Build
+
+on:
+  push:
+    branches:
+      - modern-ui
+  pull_request:
+    branches:
+      - modern-ui
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-arm64:
+    name: Build & Publish Personal arm64 APKs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+
+      - name: Setup .NET 9 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('src/**/*.csproj', 'src/**/packages.config') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platforms;android-26
+            platforms;android-35
+            platforms;android-36
+            build-tools;35.0.0
+            ndk;28.2.13676358
+
+      - name: Install .NET Android workload
+        run: dotnet workload install android
+
+      - name: Run Modern Core & KDBX compatibility unit tests
+        run: ./scripts/dev/test.sh
+
+      - name: Prepare personal APK signing keystore
+        env:
+          PERSONAL_KEYSTORE_BASE64: ${{ secrets.PERSONAL_KEYSTORE_BASE64 }}
+          PERSONAL_KEYSTORE_PASS: ${{ secrets.PERSONAL_KEYSTORE_PASS }}
+          PERSONAL_KEY_PASS: ${{ secrets.PERSONAL_KEY_PASS }}
+        run: |
+          if [ -n "$PERSONAL_KEYSTORE_BASE64" ] && [ -n "$PERSONAL_KEYSTORE_PASS" ]; then
+            printf '%s' "$PERSONAL_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/personal.keystore"
+            chmod 600 "$RUNNER_TEMP/personal.keystore"
+            {
+              echo "KeyStore=$RUNNER_TEMP/personal.keystore"
+              echo "MyAndroidSigningStorePass=$PERSONAL_KEYSTORE_PASS"
+              echo "MyAndroidSigningKeyPass=${PERSONAL_KEY_PASS:-$PERSONAL_KEYSTORE_PASS}"
+            } >> "$GITHUB_ENV"
+            echo "Using persistent personal signing keystore from GitHub Actions secrets."
+          else
+            EPHEMERAL_PASS="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+            export EPHEMERAL_PASS
+            keytool -genkeypair \
+              -storetype PKCS12 \
+              -keystore "$RUNNER_TEMP/ephemeral.keystore" \
+              -alias kp2a \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=KP2A Modern CI Ephemeral, O=Personal, C=US" \
+              -storepass:env EPHEMERAL_PASS \
+              -keypass:env EPHEMERAL_PASS >/dev/null 2>&1
+            chmod 600 "$RUNNER_TEMP/ephemeral.keystore"
+            {
+              echo "KeyStore=$RUNNER_TEMP/ephemeral.keystore"
+              echo "MyAndroidSigningStorePass=$EPHEMERAL_PASS"
+              echo "MyAndroidSigningKeyPass=$EPHEMERAL_PASS"
+            } >> "$GITHUB_ENV"
+            unset EPHEMERAL_PASS
+            echo "::notice::PERSONAL_KEYSTORE_BASE64 secret not set; signed with an ephemeral keystore."
+          fi
+
+      - name: Build signed arm64 Release APKs
+        run: |
+          mkdir -p dist
+          ./scripts/dev/build.sh Net Release apk true None false
+          cp -f src/keepass2android-app/bin/Release/net9.0-android/publish/keepass2android.modern-Signed.apk dist/kp2a-modern-arm64.apk
+          ./scripts/dev/build.sh NoNet Release apk true None false
+          cp -f src/keepass2android-app/bin/Release/net9.0-android/publish/keepass2android.modern_nonet-Signed.apk dist/kp2a-modern-offline-arm64.apk
+          ls -lh dist/*.apk
+
+      - name: Upload APK build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kp2a-modern-arm64-apks
+          path: dist/*.apk
+
+      - name: Publish rolling modern-ui-latest pre-release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/modern-ui'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf 'Personal `modern-ui` `arm64-v8a` build at commit `%s`.\n\n' "$GITHUB_SHA" > "$RUNNER_TEMP/release-notes.md"
+          cat >> "$RUNNER_TEMP/release-notes.md" <<'EOF'
+          ### Which APK should I install?
+          - **`kp2a-modern-arm64.apk` (Recommended — Standard `Net` edition, `keepass2android.modern`)**:
+            Full-featured build supporting local files, SAF/Syncthing, cloud/WebDAV/SFTP/Drive/OneDrive sync, and camera TOTP QR scanning.
+          - **`kp2a-modern-offline-arm64.apk` (Offline `NoNet` edition, `keepass2android.modern_nonet`)**:
+            Zero-internet-permission variant enforced by Android OS; opens local/SAF/Syncthing vaults only and omits the camera QR scanner.
+
+          Both APKs install cleanly side-by-side alongside official Keepass2Android without Google Play Billing or donation reminders, and upgrade in-place when signed with your `PERSONAL_KEYSTORE_BASE64` secret.
+
+          **Android 13+ tip:** If Autofill is grayed out as a "Restricted setting", open *Android Settings -> Apps -> KP2A Modern -> ⋮ -> Allow restricted settings*.
+          EOF
+
+          if gh release view modern-ui-latest -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/modern-ui-latest" -f sha="$GITHUB_SHA" -F force=true >/dev/null || true
+            gh release upload modern-ui-latest dist/*.apk --clobber -R "$GITHUB_REPOSITORY"
+            gh release edit modern-ui-latest -R "$GITHUB_REPOSITORY" \
+              --prerelease \
+              --title "KP2A Modern UI (Latest arm64 Build)" \
+              --notes-file "$RUNNER_TEMP/release-notes.md"
+          else
+            gh release create modern-ui-latest dist/*.apk -R "$GITHUB_REPOSITORY" \
+              --prerelease \
+              --target "$GITHUB_SHA" \
+              --title "KP2A Modern UI (Latest arm64 Build)" \
+              --notes-file "$RUNNER_TEMP/release-notes.md"
+          fi
