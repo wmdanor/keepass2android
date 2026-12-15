@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item
+        android:id="@+id/menu_modern_settings"
+        android:title="@string/menu_app_settings"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/menu_switch_to_classic"
+        android:title="@string/switch_to_classic_ui"
+        app:showAsAction="never" />
+</menu>

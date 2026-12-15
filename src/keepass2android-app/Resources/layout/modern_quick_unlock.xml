@@ -1,0 +1,286 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/modern_bg_canvas"
+    android:fitsSystemWindows="false"
+    android:orientation="vertical">
+
+    <keepass2android.MeasuringLinearLayout
+        android:id="@+id/relative_layout"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/modern_bg_canvas"
+        android:orientation="vertical">
+
+        <androidx.coordinatorlayout.widget.CoordinatorLayout
+            android:id="@+id/main_content"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:background="@color/modern_bg_canvas"
+            android:fitsSystemWindows="false">
+
+            <com.google.android.material.appbar.AppBarLayout
+                android:id="@+id/appbar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@color/modern_bg_nav"
+                app:elevation="0dp">
+
+                <com.google.android.material.appbar.CollapsingToolbarLayout
+                    android:id="@+id/collapsing_toolbar"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    app:collapsedTitleTextColor="@color/modern_text_primary"
+                    app:expandedTitleTextColor="@color/modern_text_primary"
+                    app:titleEnabled="false">
+
+                    <ImageView
+                        android:id="@+id/backdrop"
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:importantForAccessibility="no"
+                        android:visibility="gone" />
+
+                    <androidx.appcompat.widget.Toolbar
+                        android:id="@+id/toolbar"
+                        android:layout_width="match_parent"
+                        android:layout_height="?attr/actionBarSize"
+                        android:background="@color/modern_bg_nav"
+                        app:navigationIconTint="@color/modern_text_primary"
+                        app:titleTextColor="@color/modern_text_primary" />
+                </com.google.android.material.appbar.CollapsingToolbarLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:background="@color/modern_divider" />
+            </com.google.android.material.appbar.AppBarLayout>
+
+            <androidx.core.widget.NestedScrollView
+                android:id="@+id/scrollview"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                app:layout_behavior="@string/appbar_scrolling_view_behavior">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingStart="@dimen/modern_auth_horizontal_margin"
+                    android:paddingTop="24dp"
+                    android:paddingEnd="@dimen/modern_auth_horizontal_margin"
+                    android:paddingBottom="24dp">
+
+                    <LinearLayout
+                        android:id="@+id/QuickUnlockForm"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/modern_card_bg"
+                        android:orientation="vertical"
+                        android:padding="@dimen/modern_card_padding">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <FrameLayout
+                                android:layout_width="44dp"
+                                android:layout_height="44dp"
+                                android:background="@drawable/modern_icon_tile_bg">
+
+                                <ImageView
+                                    android:layout_width="24dp"
+                                    android:layout_height="24dp"
+                                    android:layout_gravity="center"
+                                    android:importantForAccessibility="no"
+                                    android:src="@drawable/baseline_fingerprint_24"
+                                    app:tint="@color/modern_accent_primary" />
+                            </FrameLayout>
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="14dp"
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/QuickUnlock_prefs"
+                                    android:textAppearance="@style/TextAppearance.Kp2a.ModernItemTitle"
+                                    android:textSize="18sp" />
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:text="@string/modern_quick_unlock_subtitle"
+                                    android:textAppearance="@style/TextAppearance.Kp2a.ModernItemSubtitle" />
+                            </LinearLayout>
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/filename_label"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="14dp"
+                            android:background="@drawable/modern_search_bar_bg"
+                            android:ellipsize="middle"
+                            android:maxLines="2"
+                            android:paddingStart="12dp"
+                            android:paddingTop="8dp"
+                            android:paddingEnd="12dp"
+                            android:paddingBottom="8dp"
+                            android:textAppearance="@style/TextAppearance.Kp2a.ModernItemSubtitle"
+                            android:textColor="@color/modern_text_primary"
+                            android:textSize="12sp" />
+
+                        <TextView
+                            android:id="@+id/QuickUnlock_label"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="16dp"
+                            android:text="@string/QuickUnlock_label"
+                            android:textAppearance="@style/TextAppearance.Kp2a.ModernFieldLabel"
+                            android:textSize="13sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:background="@drawable/modern_search_bar_bg"
+                            android:gravity="center_vertical"
+                            android:minHeight="52dp"
+                            android:orientation="horizontal"
+                            android:paddingStart="14dp"
+                            android:paddingEnd="8dp">
+
+                            <EditText
+                                android:id="@+id/QuickUnlock_password"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:background="@android:color/transparent"
+                                android:ems="4"
+                                android:focusable="true"
+                                android:focusableInTouchMode="true"
+                                android:fontFamily="monospace"
+                                android:imeOptions="actionDone|flagNoPersonalizedLearning"
+                                android:inputType="textPassword"
+                                android:letterSpacing="0.18"
+                                android:minHeight="44dp"
+                                android:singleLine="true"
+                                android:textColor="@color/modern_text_primary"
+                                android:textColorHint="@color/modern_text_hint"
+                                android:textSize="20sp" />
+
+                            <ImageButton
+                                android:id="@+id/fingerprintbtn"
+                                android:layout_width="44dp"
+                                android:layout_height="44dp"
+                                android:background="?attr/selectableItemBackgroundBorderless"
+                                android:contentDescription="@string/fingerprint_prefs"
+                                android:padding="8dp"
+                                android:scaleType="centerInside"
+                                android:src="@drawable/baseline_fingerprint_24"
+                                app:tint="@color/modern_accent_primary" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/QuickUnlockBlocked"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/modern_danger_banner_bg"
+                        android:orientation="vertical"
+                        android:padding="18dp"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:id="@+id/quick_unlock_blocked_title"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center"
+                            android:paddingBottom="8dp"
+                            android:text="@string/password_based_quick_unlock_not_available"
+                            android:textColor="@color/modern_danger"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/alert_message"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:paddingBottom="12dp"
+                            android:text="@string/password_based_quick_unlock_not_available_text"
+                            android:textColor="@color/modern_text_primary"
+                            android:textSize="14sp" />
+
+                        <Button
+                            android:id="@+id/QuickUnlock_buttonEnableLock"
+                            style="@style/Widget.Kp2a.ModernPrimaryButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_gravity="center"
+                            android:text="@string/enable_screen_lock" />
+
+                        <Button
+                            android:id="@+id/QuickUnlock_buttonCloseDb"
+                            style="@style/Widget.Kp2a.ModernOutlinedButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_gravity="center"
+                            android:layout_marginTop="8dp"
+                            android:text="@string/QuickUnlock_lockButton" />
+                    </LinearLayout>
+
+                    <View
+                        android:id="@+id/spacing"
+                        android:layout_width="match_parent"
+                        android:layout_height="120dp"
+                        android:background="@android:color/transparent" />
+                </LinearLayout>
+            </androidx.core.widget.NestedScrollView>
+        </androidx.coordinatorlayout.widget.CoordinatorLayout>
+
+        <View
+            android:id="@+id/divider2"
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/modern_divider" />
+
+        <RelativeLayout
+            android:id="@+id/bottom_bar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@color/modern_bg_nav"
+            android:paddingStart="16dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="10dp">
+
+            <Button
+                android:id="@+id/QuickUnlock_buttonLock"
+                style="@style/Widget.Kp2a.ModernOutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_alignParentLeft="true"
+                android:text="@string/QuickUnlock_lockButton" />
+
+            <Button
+                android:id="@+id/QuickUnlock_button"
+                style="@style/Widget.Kp2a.ModernPrimaryButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_alignParentRight="true"
+                android:text="@string/QuickUnlock_button" />
+        </RelativeLayout>
+    </keepass2android.MeasuringLinearLayout>
+</LinearLayout>

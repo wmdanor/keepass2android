@@ -1,4 +1,4 @@
-﻿/*
+/*
 This file is part of Keepass2Android, Copyright 2013 Philipp Crocoll. This file is based on Keepassdroid, Copyright Brian Pellin.
 
   Keepass2Android is free software: you can redistribute it and/or modify
@@ -646,6 +646,8 @@ namespace keepass2android
       behavior.OnNestedFling(FindViewById<CoordinatorLayout>(Resource.Id.main_content), appbarLayout, null, 0, 200, true);
     }
 
+    private bool _isModernUi;
+
     protected override void OnCreate(Bundle savedInstanceState)
     {
       _activityDesign.ApplyTheme();
@@ -665,7 +667,8 @@ namespace keepass2android
       _prefs = PreferenceManager.GetDefaultSharedPreferences(this);
       _rememberKeyfile = _prefs.GetBoolean(GetString(Resource.String.keyfile_key), Resources.GetBoolean(Resource.Boolean.keyfile_default));
 
-      SetContentView(Resource.Layout.password);
+      _isModernUi = keepass2android.modern.UiInterfacePreference.IsModern(this);
+      SetContentView(_isModernUi ? Resource.Layout.modern_password : Resource.Layout.password);
 
       InitializeToolbar();
 
@@ -755,6 +758,11 @@ namespace keepass2android
       }
 
       Util.SetNoPersonalizedLearning(FindViewById<EditText>(Resource.Id.password_edit));
+      Util.SetNoPersonalizedLearning(FindViewById<EditText>(Resource.Id.pass_otpsecret));
+      foreach (int otpId in _otpTextViewIds)
+      {
+        Util.SetNoPersonalizedLearning(FindViewById<EditText>(otpId));
+      }
 
 
     }
@@ -1204,7 +1212,9 @@ namespace keepass2android
             MakePasswordMaskedOrVisible();
           };
       Android.Graphics.PorterDuff.Mode mMode = Android.Graphics.PorterDuff.Mode.SrcAtop;
-      Color color = new Color(224, 224, 224);
+      Color color = _isModernUi
+          ? new Color(ContextCompat.GetColor(this, Resource.Color.modern_text_secondary))
+          : new Color(224, 224, 224);
       btnTogglePassword.SetColorFilter(color, mMode);
     }
 
@@ -2156,11 +2166,26 @@ private void errorMessage(CharSequence text)
       }
     }
 
+    public override bool OnCreateOptionsMenu(IMenu menu)
+    {
+      if (_isModernUi)
+      {
+        MenuInflater.Inflate(Resource.Menu.modern_unlock_menu, menu);
+      }
+      return base.OnCreateOptionsMenu(menu);
+    }
+
     public override bool OnOptionsItemSelected(IMenuItem item)
     {
       switch (item.ItemId)
       {
-
+        case Resource.Id.menu_modern_settings:
+          AppSettingsActivity.Launch(this);
+          return true;
+        case Resource.Id.menu_switch_to_classic:
+          keepass2android.modern.UiInterfacePreference.SetModern(this, false);
+          Recreate();
+          return true;
         case Android.Resource.Id.Home:
           _drawerLayout.OpenDrawer(GravityCompat.Start);
           return true;

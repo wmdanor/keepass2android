@@ -129,13 +129,18 @@ namespace keepass2android
     {
 
       int newTheme = NightModePreference;
-      if (newTheme != _currentThemeId
-          || DynamicColorsPref() != _dynamicColors
-          || keepass2android.modern.UiInterfacePreference.IsModern(_activity) != _isModernUi)
+      if (newTheme != _currentThemeId || DynamicColorsPref() != _dynamicColors)
       {
-        Kp2aLog.Log("recreating due to theme or UI interface change.");
+        Kp2aLog.Log("recreating due to theme change.");
         _activity.Recreate();
         _activity.Finish(); //withouth this, we'll have two GroupActivities on the backstack afterwards
+        return;
+      }
+
+      if (keepass2android.modern.UiInterfacePreference.IsModern(_activity) != _isModernUi)
+      {
+        Kp2aLog.Log("recreating due to UI interface change.");
+        _activity.Recreate();
         return;
       }
 

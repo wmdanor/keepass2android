@@ -24,5 +24,9 @@
         <item name="colorOutlineVariant">@color/modern_divider</item>
         <item name="colorError">@color/modern_danger</item>
         <item name="colorErrorContainer">@color/modern_danger_soft</item>
+        <item name="android:textColorPrimary">@color/modern_text_primary</item>
+        <item name="android:textColorSecondary">@color/modern_text_secondary</item>
+        <item name="colorControlNormal">@color/modern_text_primary</item>
+        <item name="actionMenuTextColor">@color/modern_text_primary</item>
     </style>
 </resources>

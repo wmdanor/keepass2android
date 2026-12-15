@@ -1,4 +1,4 @@
-﻿/*
+/*
 This file is part of Keepass2Android, Copyright 2013 Philipp Crocoll. 
 
   Keepass2Android is free software: you can redistribute it and/or modify
@@ -55,6 +55,7 @@ namespace keepass2android
 
     private int numFailedAttempts = 0;
     private int maxNumFailedAttempts = int.MaxValue;
+    private bool _isModernUi;
 
     public QuickUnlock()
     {
@@ -80,7 +81,8 @@ namespace keepass2android
         return;
       }
 
-      SetContentView(Resource.Layout.QuickUnlock);
+      _isModernUi = keepass2android.modern.UiInterfacePreference.IsModern(this);
+      SetContentView(_isModernUi ? Resource.Layout.modern_quick_unlock : Resource.Layout.QuickUnlock);
 
       Util.InsetListener.ForBottomElement(FindViewById(Resource.Id.bottom_bar)).Apply();
       Util.InsetListener.ForTopElement(FindViewById(Resource.Id.appbar)).Apply();
@@ -192,6 +194,31 @@ namespace keepass2android
 
 
 
+    }
+
+    public override bool OnCreateOptionsMenu(IMenu menu)
+    {
+      if (_isModernUi)
+      {
+        MenuInflater.Inflate(Resource.Menu.modern_unlock_menu, menu);
+      }
+      return base.OnCreateOptionsMenu(menu);
+    }
+
+    public override bool OnOptionsItemSelected(IMenuItem item)
+    {
+      if (item.ItemId == Resource.Id.menu_modern_settings)
+      {
+        AppSettingsActivity.Launch(this);
+        return true;
+      }
+      if (item.ItemId == Resource.Id.menu_switch_to_classic)
+      {
+        keepass2android.modern.UiInterfacePreference.SetModern(this, false);
+        Recreate();
+        return true;
+      }
+      return base.OnOptionsItemSelected(item);
     }
 
     private bool QuickUnlockFromDatabaseEnabled =>

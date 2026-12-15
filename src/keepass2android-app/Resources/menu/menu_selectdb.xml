@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <!--
  This file is part of Keepass2Android, Copyright 2020 Philipp Crocoll. 
 
@@ -37,7 +37,8 @@
       android:title="@string/menu_app_settings"
       app:showAsAction="ifRoom"
     />
-  
-
-
+  <item android:id="@+id/menu_switch_ui_mode"
+      android:title="@string/switch_to_classic_ui"
+      app:showAsAction="never"
+    />
 </menu>

@@ -55,6 +55,13 @@ namespace keepass2android
   public class SelectCurrentDbActivity : LifecycleAwareActivity
   {
     private int ReqCodeOpenNewDb = 1;
+    private ActivityDesign? _design;
+    private bool _isModernUi;
+
+    public SelectCurrentDbActivity()
+    {
+      _design = new ActivityDesign(this);
+    }
 
     private static bool IsValidIoc(AutoExecItem item)
     {
@@ -75,14 +82,24 @@ namespace keepass2android
 
     public class OpenDatabaseAdapter : BaseAdapter
     {
+      private class ModernDbViewHolder : Object
+      {
+        public int Position;
+        public ImageView Icon = null!;
+        public TextView Title = null!;
+        public TextView Subtitle = null!;
+        public TextView Badge = null!;
+      }
 
       private readonly SelectCurrentDbActivity _context;
+      private readonly bool _isModern;
       internal List<Database> _displayedDatabases;
       internal List<AutoExecItem> _autoExecItems;
 
       public OpenDatabaseAdapter(SelectCurrentDbActivity context)
       {
         _context = context;
+        _isModern = context._isModernUi;
         Update();
 
       }
@@ -107,10 +124,14 @@ namespace keepass2android
 
       public override View GetView(int position, View convertView, ViewGroup parent)
       {
+        if (_isModern)
+        {
+          return GetModernView(position, convertView, parent);
+        }
 
         Button btn;
 
-        if (convertView == null)
+        if (convertView == null || !(convertView is Button))
         {
           // if it's not recycled, initialize some attributes
 
@@ -130,13 +151,7 @@ namespace keepass2android
           {
             int pos;
             int.TryParse(((Button)sender).Tag.ToString(), out pos);
-            if (pos < _displayedDatabases.Count)
-              _context.OnDatabaseSelected(_displayedDatabases[pos]);
-            else if (pos < _displayedDatabases.Count + _autoExecItems.Count)
-              _context.OnAutoExecItemSelected(_autoExecItems[pos - _displayedDatabases.Count]);
-            else
-              _context.OnOpenOther();
-
+            HandleItemClick(pos);
           };
         }
         else
@@ -177,6 +192,80 @@ namespace keepass2android
         btn.SetCompoundDrawablesWithIntrinsicBounds(null, drawable, null, null);
 
         return btn;
+      }
+
+      private View GetModernView(int position, View? convertView, ViewGroup parent)
+      {
+        View row;
+        ModernDbViewHolder holder;
+        if (convertView?.Tag is ModernDbViewHolder existingHolder)
+        {
+          row = convertView;
+          holder = existingHolder;
+        }
+        else
+        {
+          row = _context.LayoutInflater.Inflate(Resource.Layout.modern_db_card_item, parent, false)!;
+          holder = new ModernDbViewHolder
+          {
+            Icon = row.FindViewById<ImageView>(Resource.Id.modern_db_icon)!,
+            Title = row.FindViewById<TextView>(Resource.Id.modern_db_title)!,
+            Subtitle = row.FindViewById<TextView>(Resource.Id.modern_db_subtitle)!,
+            Badge = row.FindViewById<TextView>(Resource.Id.modern_db_badge)!
+          };
+          row.Tag = holder;
+          row.Click += (sender, args) =>
+          {
+            if (((View?)sender)?.Tag is ModernDbViewHolder clickedHolder)
+              HandleItemClick(clickedHolder.Position);
+          };
+        }
+
+        holder.Position = position;
+
+        if (position < _displayedDatabases.Count)
+        {
+          var db = _displayedDatabases[position];
+          holder.Icon.SetImageDrawable(App.Kp2a.GetStorageIcon(Util.GetProtocolId(db.Ioc)));
+          holder.Icon.ClearColorFilter();
+          string name = string.IsNullOrWhiteSpace(db.KpDatabase.Name)
+              ? _context.GetString(Resource.String.app_name)
+              : db.KpDatabase.Name;
+          holder.Title.Text = name;
+          holder.Subtitle.Text = App.Kp2a.GetFileStorage(db.Ioc).GetDisplayName(db.Ioc);
+          holder.Badge.Visibility = ViewStates.Visible;
+          holder.Badge.Text = db == App.Kp2a.CurrentDb ? "ACTIVE" : "OPEN";
+        }
+        else if (position < _displayedDatabases.Count + _autoExecItems.Count)
+        {
+          var item = _autoExecItems[position - _displayedDatabases.Count];
+          holder.Icon.SetImageDrawable(App.Kp2a.GetResourceDrawable("baseline_file_open_24"));
+          holder.Icon.SetColorFilter(new Color(ContextCompat.GetColor(_context, Resource.Color.modern_accent_primary)));
+          holder.Title.Text = item.Entry.Strings.ReadSafe(PwDefs.TitleField);
+          holder.Subtitle.Text = "KeeAutoExec";
+          holder.Badge.Visibility = ViewStates.Visible;
+          holder.Badge.Text = "AUTO";
+        }
+        else
+        {
+          holder.Icon.SetImageDrawable(App.Kp2a.GetResourceDrawable("baseline_file_open_24"));
+          holder.Icon.SetColorFilter(new Color(ContextCompat.GetColor(_context, Resource.Color.modern_accent_primary)));
+          holder.Title.Text = _context.GetString(Resource.String.start_open_file);
+          holder.Subtitle.Text = _context.GetString(Resource.String.open_other_db);
+          holder.Badge.Visibility = ViewStates.Gone;
+        }
+
+        return row;
+      }
+
+      private void HandleItemClick(int pos)
+      {
+        if (pos < _displayedDatabases.Count)
+          _context.OnDatabaseSelected(_displayedDatabases[pos]);
+        else if (pos < _displayedDatabases.Count + _autoExecItems.Count)
+          _context.OnAutoExecItemSelected(_autoExecItems[pos - _displayedDatabases.Count]);
+        else
+          _context.OnOpenOther();
       }
 
       public override int Count
@@ -233,6 +322,8 @@ namespace keepass2android
       MenuInflater inflater = MenuInflater;
       inflater.Inflate(Resource.Menu.menu_selectdb, menu);
       Util.PrepareDonateOptionMenu(menu, this);
+      var switchItem = menu.FindItem(Resource.Id.menu_switch_ui_mode);
+      switchItem?.SetTitle(_isModernUi ? Resource.String.switch_to_classic_ui : Resource.String.switch_to_modern_ui);
       return base.OnCreateOptionsMenu(menu);
     }
 
@@ -255,6 +346,10 @@ namespace keepass2android
         case Resource.Id.menu_app_settings:
           DatabaseSettingsActivity.Launch(this);
           return true;
+        case Resource.Id.menu_switch_ui_mode:
+          keepass2android.modern.UiInterfacePreference.SetModern(this, !_isModernUi);
+          Recreate();
+          return true;
         default:
           break;
       }
@@ -263,9 +358,12 @@ namespace keepass2android
 
     protected override void OnCreate(Bundle savedInstanceState)
     {
+      _design ??= new ActivityDesign(this);
+      _design.ApplyTheme();
       base.OnCreate(savedInstanceState);
       PredictiveBack.Register(this, HandlePredictiveBackPressed);
-      SetContentView(Resource.Layout.open_db_selection);
+      _isModernUi = keepass2android.modern.UiInterfacePreference.IsModern(this);
+      SetContentView(_isModernUi ? Resource.Layout.modern_select_current_db : Resource.Layout.open_db_selection);
 
       var toolbar = FindViewById<AndroidX.AppCompat.Widget.Toolbar>(Resource.Id.mytoolbar);
 
@@ -541,6 +639,7 @@ namespace keepass2android
     {
       _isForeground = true;
       base.OnResume();
+      _design?.ReapplyTheme();
       if (!IsFinishing && !LaunchingOther && !_waitingForSharedFileChoice)
       {
         if (App.Kp2a.OpenDatabases.Any() == false)
