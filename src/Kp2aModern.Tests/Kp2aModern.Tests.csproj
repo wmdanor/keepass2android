@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\keepass2android-app\Wordlist.cs" Link="Core\Wordlist.cs" />
+    <Compile Include="..\keepass2android-app\modern\Core\ModernTemplateSchema.cs" Link="Core\ModernTemplateSchema.cs" />
+    <Compile Include="..\keepass2android-app\modern\Core\CustomFieldOrderHelper.cs" Link="Core\CustomFieldOrderHelper.cs" />
+    <Compile Include="..\keepass2android-app\modern\Core\PasswordHealthEvaluator.cs" Link="Core\PasswordHealthEvaluator.cs" />
+    <Compile Include="..\keepass2android-app\modern\Core\PassphraseGeneratorEngine.cs" Link="Core\PassphraseGeneratorEngine.cs" />
+    <Compile Include="..\keepass2android-app\modern\Core\OtpUriHelper.cs" Link="Core\OtpUriHelper.cs" />
+    <Compile Include="..\keepass2android-app\modern\Core\ModernVaultFilterEngine.cs" Link="Core\ModernVaultFilterEngine.cs" />
+  </ItemGroup>
+
+</Project>

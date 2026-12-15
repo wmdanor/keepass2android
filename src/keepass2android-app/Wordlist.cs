@@ -20,7 +20,7 @@ namespace keepass2android
 {
   public class Wordlist
   {
-    List<string> words = new List<string>{
+    private static readonly List<string> s_words = new List<string>{
             "abacus",
             "abdomen",
             "abdominal",
@@ -7799,10 +7799,12 @@ namespace keepass2android
             "zoom"
         };
 
+    public static IReadOnlyList<string> DefaultWords => s_words;
+
     public string GetWord(Random random)
     {
 
-      return words[random.Next(words.Count)];
+      return s_words[random.Next(s_words.Count)];
     }
   }
 }

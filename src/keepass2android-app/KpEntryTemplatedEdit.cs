@@ -60,10 +60,10 @@ namespace keepass2android
 
     public static bool IsTemplated(Database db, PwEntry entry)
     {
-      if (entry.Strings.Exists(EtmTemplateUuid))
+      if (db != null && entry != null && entry.Strings.Exists(EtmTemplateUuid))
       {
-        byte[] uuidBytes = MemUtil.HexStringToByteArray(entry.Strings.ReadSafe(EtmTemplateUuid));
-        if (uuidBytes != null)
+        if (keepass2android.modern.Core.ModernTemplateSchema.TryParseTemplateUuidBytes(
+                entry.Strings.ReadSafe(EtmTemplateUuid), out byte[] uuidBytes))
         {
           PwUuid templateUuid = new PwUuid(uuidBytes);
           return db.EntriesById.ContainsKey(templateUuid);
@@ -75,7 +75,9 @@ namespace keepass2android
     public KpEntryTemplatedEdit(Database db, PwEntry entry)
     {
       _entry = entry;
-      PwUuid templateUuid = new PwUuid(MemUtil.HexStringToByteArray(entry.Strings.ReadSafe(EtmTemplateUuid)));
+      keepass2android.modern.Core.ModernTemplateSchema.TryParseTemplateUuidBytes(
+          entry.Strings.ReadSafe(EtmTemplateUuid), out byte[] uuidBytes);
+      PwUuid templateUuid = new PwUuid(uuidBytes);
       _templateEntry = db.EntriesById[templateUuid];
     }
 
@@ -122,10 +124,14 @@ namespace keepass2android
 
     public override bool IsVisible(string fieldKey)
     {
-      if (fieldKey == EtmTemplateUuid)
+      if (fieldKey == EtmTemplateUuid || (fieldKey != null && fieldKey.StartsWith("_etm_")))
         return false;
       if (fieldKey == PwDefs.TitleField)
         return true;
+
+      string fieldType = _templateEntry.Strings.ReadSafe("_etm_type_" + fieldKey);
+      if (fieldType == "Divider" || fieldType == "@confirm")
+        return false;
 
       if ((fieldKey.StartsWith("@") || (PwDefs.IsStandardField(fieldKey))))
       {
@@ -173,6 +179,12 @@ namespace keepass2android
 
     public override string GetTitle(string key)
     {
+      if (_templateEntry != null && !string.IsNullOrEmpty(key))
+      {
+        string customTitle = _templateEntry.Strings.ReadSafe(EtmTitle + key);
+        if (!string.IsNullOrEmpty(customTitle) && !customTitle.StartsWith("@"))
+          return customTitle;
+      }
       return key;
     }
 

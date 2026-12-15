@@ -1,0 +1,492 @@
+// This file is part of Keepass2Android, Copyright 2026 Keepass2Android Modern UI Contributors.
+//
+//   Keepass2Android is free software: you can redistribute it and/or modify
+//   it under the terms of the GNU General Public License as published by
+//   the Free Software Foundation, either version 3 of the License, or
+//   (at your option) any later version.
+//
+//   Keepass2Android is distributed in the hope that it will be useful,
+//   but WITHOUT ANY WARRANTY; without even the implied warranty of
+//   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//   GNU General Public License for more details.
+//
+//   You should have received a copy of the GNU General Public License
+//   along with Keepass2Android.  If not, see <http://www.gnu.org/licenses/>.
+
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using KeePassLib;
+using KeePassLib.Security;
+using KeePassLib.Utility;
+using Kp2aPasskey.Core;
+
+namespace keepass2android.modern.Core
+{
+  /// <summary>
+  /// Bridges Keepass2Android's PwDatabase / PwEntry / PwGroup / Database cache model
+  /// with ModernTemplateSchema, CustomFieldOrderHelper, PasswordHealthEvaluator, and ModernVaultFilterEngine.
+  /// </summary>
+  public static class ModernTemplateDbAdapter
+  {
+    public static PwGroup? GetRecycleBinGroup(Database? db)
+    {
+      if (db?.KpDatabase == null || !db.KpDatabase.RecycleBinEnabled)
+        return null;
+
+      var binUuid = db.KpDatabase.RecycleBinUuid;
+      if (binUuid == null || binUuid.Equals(PwUuid.Zero))
+        return null;
+
+      db.GroupsById.TryGetValue(binUuid, out var binGroup);
+      return binGroup ?? db.Root?.FindGroup(binUuid, true);
+    }
+
+    public static PwGroup? GetEntryTemplatesGroup(Database? db)
+    {
+      if (db?.KpDatabase == null)
+        return null;
+
+      var tmplUuid = db.KpDatabase.EntryTemplatesGroup;
+      if (tmplUuid == null || tmplUuid.Equals(PwUuid.Zero))
+        return null;
+
+      db.GroupsById.TryGetValue(tmplUuid, out var tmplGroup);
+      tmplGroup ??= db.Root?.FindGroup(tmplUuid, true);
+      if (tmplGroup != null && IsRecycled(db, tmplGroup))
+        return null;
+
+      return tmplGroup;
+    }
+
+    public static bool IsRecycled(Database? db, PwGroup? group)
+    {
+      if (db == null || group == null)
+        return false;
+
+      var bin = GetRecycleBinGroup(db);
+      if (bin == null)
+        return false;
+
+      return group == bin || group.IsContainedIn(bin);
+    }
+
+    public static bool IsRecycled(Database? db, PwEntry? entry)
+    {
+      if (db == null || entry == null)
+        return false;
+
+      var bin = GetRecycleBinGroup(db);
+      if (bin == null)
+        return false;
+
+      return entry.IsContainedIn(bin);
+    }
+
+    public static Dictionary<string, ModernStringValue> ToAttributeDictionary(PwEntry entry)
+    {
+      var dict = new Dictionary<string, ModernStringValue>(StringComparer.Ordinal);
+      foreach (var key in entry.Strings.GetKeys())
+      {
+        if (string.IsNullOrEmpty(key))
+          continue;
+
+        var ps = entry.Strings.Get(key);
+        dict[key] = new ModernStringValue
+        {
+          Value = ps?.ReadString() ?? string.Empty,
+          IsProtected = ps?.IsProtected ?? false
+        };
+      }
+      return dict;
+    }
+
+    public static bool IsTemplateEntry(Database? db, PwEntry? entry)
+    {
+      if (db == null || entry == null || IsRecycled(db, entry))
+        return false;
+
+      if (entry.Strings.Exists(ModernTemplateSchema.TemplateMarkerKey))
+        return ModernTemplateSchema.IsTemplateMarkerValue(entry.Strings.ReadSafe(ModernTemplateSchema.TemplateMarkerKey));
+
+      var templatesGroup = GetEntryTemplatesGroup(db);
+      return templatesGroup != null && entry.IsContainedIn(templatesGroup);
+    }
+
+    public static PwEntry? FindTemplateEntry(Database? db, PwEntry? entry)
+    {
+      if (db == null || entry == null || !entry.Strings.Exists(ModernTemplateSchema.TemplateUuidKey))
+        return null;
+
+      string rawLink = entry.Strings.ReadSafe(ModernTemplateSchema.TemplateUuidKey);
+      if (!ModernTemplateSchema.TryParseTemplateUuidBytes(rawLink, out byte[] bytes))
+        return null;
+
+      var uuid = new PwUuid(bytes);
+      if (!db.EntriesById.TryGetValue(uuid, out var def) || def == null)
+        return null;
+
+      if (def.Strings.Exists(ModernTemplateSchema.TemplateMarkerKey))
+      {
+        if (ModernTemplateSchema.IsTemplateMarkerValue(def.Strings.ReadSafe(ModernTemplateSchema.TemplateMarkerKey)))
+          return def;
+      }
+
+      var templatesGroup = GetEntryTemplatesGroup(db);
+      if (templatesGroup != null && def.IsContainedIn(templatesGroup))
+        return def;
+
+      return null;
+    }
+
+    public static List<ModernTemplateInfo> GetTemplates(Database? db)
+    {
+      if (db == null)
+        return ModernTemplateSchema.BuiltInTemplates();
+
+      var dbTemplates = new List<ModernTemplateInfo>();
+      foreach (var entry in db.EntriesById.Values)
+      {
+        if (entry == null || !IsTemplateEntry(db, entry))
+          continue;
+
+        string name = entry.Strings.ReadSafe(PwDefs.TitleField);
+        if (string.IsNullOrWhiteSpace(name))
+          name = "Untitled template";
+
+        var attrs = ToAttributeDictionary(entry);
+        var info = new ModernTemplateInfo
+        {
+          Id = entry.Uuid.ToHexString().ToUpperInvariant(),
+          EntryUuidBytes = entry.Uuid.UuidBytes,
+          Name = name,
+          IconNumber = (int)entry.IconId,
+          CustomIconUuidBytes = (entry.CustomIconUuid != null && !entry.CustomIconUuid.Equals(PwUuid.Zero))
+              ? entry.CustomIconUuid.UuidBytes
+              : null,
+          IsBuiltIn = false,
+          Fields = ModernTemplateSchema.ParseTemplateSchema(attrs)
+        };
+        dbTemplates.Add(info);
+      }
+
+      return ModernTemplateSchema.MergeTemplates(dbTemplates);
+    }
+
+    public static ModernTemplateDefinitionEdit? GetTemplateEdit(Database? db, string? templateId)
+    {
+      if (string.IsNullOrWhiteSpace(templateId))
+        return null;
+
+      string trimmed = templateId.Trim();
+      if (trimmed.StartsWith(ModernTemplateSchema.BuiltInPrefix, StringComparison.Ordinal))
+      {
+        var builtIn = ModernTemplateSchema.FindBuiltInById(trimmed);
+        if (builtIn == null)
+          return null;
+
+        // If already materialized by name in DB, return that live template's details
+        if (db != null)
+        {
+          var liveMatch = GetTemplates(db).FirstOrDefault(t =>
+              !t.IsBuiltIn && string.Equals(t.Name, builtIn.Name, StringComparison.OrdinalIgnoreCase));
+          if (liveMatch != null && liveMatch.EntryUuidBytes != null)
+            return GetTemplateEdit(db, ModernTemplateSchema.ToUppercaseHexUuid(liveMatch.EntryUuidBytes));
+        }
+
+        return new ModernTemplateDefinitionEdit
+        {
+          Name = builtIn.Name,
+          IconNumber = builtIn.IconNumber,
+          CustomIconUuidBytes = builtIn.CustomIconUuidBytes,
+          Notes = string.Empty,
+          Fields = builtIn.Fields.Select(CloneField).ToList()
+        };
+      }
+
+      if (db == null || !ModernTemplateSchema.TryParseTemplateUuidBytes(trimmed, out byte[] bytes))
+        return null;
+
+      var uuid = new PwUuid(bytes);
+      if (!db.EntriesById.TryGetValue(uuid, out var entry) || entry == null || !IsTemplateEntry(db, entry))
+        return null;
+
+      var attrs = ToAttributeDictionary(entry);
+      return new ModernTemplateDefinitionEdit
+      {
+        Name = entry.Strings.ReadSafe(PwDefs.TitleField),
+        IconNumber = (int)entry.IconId,
+        CustomIconUuidBytes = (entry.CustomIconUuid != null && !entry.CustomIconUuid.Equals(PwUuid.Zero))
+            ? entry.CustomIconUuid.UuidBytes
+            : null,
+        Notes = entry.Strings.ReadSafe(PwDefs.NotesField),
+        Fields = ModernTemplateSchema.ParseTemplateSchema(attrs)
+      };
+    }
+
+    public static PwGroup EnsureTemplatesGroup(Database db, IKp2aApp app, string groupName = "Templates")
+    {
+      var existing = GetEntryTemplatesGroup(db);
+      if (existing != null)
+        return existing;
+
+      var bin = GetRecycleBinGroup(db);
+      foreach (var child in db.Root.Groups)
+      {
+        if (child == null || child == bin || IsRecycled(db, child))
+          continue;
+
+        if (string.Equals(child.Name, groupName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(child.Name, "Templates", StringComparison.OrdinalIgnoreCase))
+        {
+          db.KpDatabase.EntryTemplatesGroup = child.Uuid;
+          db.KpDatabase.EntryTemplatesGroupChanged = DateTime.UtcNow;
+          app.DirtyGroups.Add(db.Root);
+          return child;
+        }
+      }
+
+      var templateGroup = new PwGroup(true, true, groupName, PwIcon.Folder)
+      {
+        EnableSearching = false,
+        EnableAutoType = false
+      };
+
+      db.Root.AddGroup(templateGroup, true);
+      db.KpDatabase.EntryTemplatesGroup = templateGroup.Uuid;
+      db.KpDatabase.EntryTemplatesGroupChanged = DateTime.UtcNow;
+
+      // Register in Database caches and mark Root dirty so UI immediately sees the group
+      db.GroupsById[templateGroup.Uuid] = templateGroup;
+      db.Elements.Add(templateGroup);
+      app.DirtyGroups.Add(db.Root);
+      app.DirtyGroups.Add(templateGroup);
+
+      return templateGroup;
+    }
+
+    public static bool WriteTemplateEntry(
+        Database db,
+        PwEntry entry,
+        ModernTemplateDefinitionEdit edit,
+        out string? error)
+    {
+      if (!ModernTemplateSchema.TryValidateTemplateEdit(edit, out var normalized, out error))
+        return false;
+
+      entry.Strings.Set(PwDefs.TitleField, new ProtectedString(db.KpDatabase.MemoryProtection.ProtectTitle, edit.Name.Trim()));
+      entry.Strings.Set(PwDefs.NotesField, new ProtectedString(db.KpDatabase.MemoryProtection.ProtectNotes, edit.Notes ?? string.Empty));
+      entry.IconId = Enum.IsDefined(typeof(PwIcon), edit.IconNumber) ? (PwIcon)edit.IconNumber : PwIcon.Key;
+      entry.CustomIconUuid = (edit.CustomIconUuidBytes != null && edit.CustomIconUuidBytes.Length == 16)
+          ? new PwUuid(edit.CustomIconUuidBytes)
+          : PwUuid.Zero;
+
+      // Remove stale template and non-reserved custom keys before rewriting
+      var existingKeys = entry.Strings.GetKeys().ToList();
+      foreach (string k in existingKeys)
+      {
+        if (k == PwDefs.TitleField || k == PwDefs.NotesField)
+          continue;
+
+        if (k.StartsWith(ModernTemplateSchema.TemplatePrefix, StringComparison.Ordinal)
+            || (!k.StartsWith("_", StringComparison.Ordinal)
+                && !ModernTemplateSchema.IsTotpAttributeKey(k)
+                && !ModernTemplateSchema.IsPasskeyAttributeKey(k)))
+        {
+          entry.Strings.Remove(k);
+        }
+      }
+
+      entry.Strings.Set(ModernTemplateSchema.TemplateMarkerKey, new ProtectedString(false, "1"));
+
+      int position = 0;
+      foreach (var field in normalized)
+      {
+        entry.Strings.Set(ModernTemplateSchema.TemplatePositionPrefix + field.Key,
+            new ProtectedString(false, position.ToString()));
+        entry.Strings.Set(ModernTemplateSchema.TemplateTitlePrefix + field.Key,
+            new ProtectedString(false, field.Label));
+        entry.Strings.Set(ModernTemplateSchema.TemplateTypePrefix + field.Key,
+            new ProtectedString(false, ModernTemplateSchema.FormatFieldType(field.FieldType)));
+        position++;
+
+        if (field.FieldType != ModernFieldType.Divider
+            && !ModernTemplateSchema.IsSpecialTemplateFieldKey(field.Key)
+            && !string.IsNullOrEmpty(field.DefaultValue)
+            && field.Key != PwDefs.NotesField)
+        {
+          bool protect = field.IsProtected;
+          if (field.Key == PwDefs.UserNameField) protect = db.KpDatabase.MemoryProtection.ProtectUserName;
+          else if (field.Key == PwDefs.PasswordField) protect = db.KpDatabase.MemoryProtection.ProtectPassword;
+          else if (field.Key == PwDefs.UrlField) protect = db.KpDatabase.MemoryProtection.ProtectUrl;
+
+          entry.Strings.Set(field.Key, new ProtectedString(protect, field.DefaultValue));
+        }
+      }
+
+      entry.Touch(true, false);
+      return true;
+    }
+
+    public static PwEntry? CreateTemplateEntryInMemory(
+        Database db,
+        IKp2aApp app,
+        ModernTemplateDefinitionEdit edit,
+        out string? error)
+    {
+      var entry = new PwEntry(true, true);
+      if (!WriteTemplateEntry(db, entry, edit, out error))
+        return null;
+
+      var group = EnsureTemplatesGroup(db, app);
+      group.AddEntry(entry, true);
+      db.EntriesById[entry.Uuid] = entry;
+      db.Elements.Add(entry);
+      app.DirtyGroups.Add(group);
+      return entry;
+    }
+
+    /// <summary>
+    /// Lazily materializes one of KeePassXC's built-in templates into the database's Templates group
+    /// without persisting yet (call SaveDb / AddEntry / UpdateEntry afterward).
+    /// </summary>
+    public static PwEntry? MaterializeBuiltInTemplateInMemory(
+        Database db,
+        IKp2aApp app,
+        string builtInId,
+        out string? error)
+    {
+      error = null;
+      var builtIn = ModernTemplateSchema.FindBuiltInById(builtInId);
+      if (builtIn == null)
+      {
+        error = "Built-in template not found.";
+        return null;
+      }
+
+      // Reuse existing DB template with same name if present
+      foreach (var candidate in db.EntriesById.Values)
+      {
+        if (candidate != null && IsTemplateEntry(db, candidate)
+            && string.Equals(candidate.Strings.ReadSafe(PwDefs.TitleField), builtIn.Name, StringComparison.OrdinalIgnoreCase))
+        {
+          return candidate;
+        }
+      }
+
+      var edit = new ModernTemplateDefinitionEdit
+      {
+        Name = builtIn.Name,
+        IconNumber = builtIn.IconNumber,
+        CustomIconUuidBytes = builtIn.CustomIconUuidBytes,
+        Notes = string.Empty,
+        Fields = builtIn.Fields.Select(CloneField).ToList()
+      };
+
+      return CreateTemplateEntryInMemory(db, app, edit, out error);
+    }
+
+    public static ModernTemplateDefinitionEdit? BuildTemplateEditFromEntry(Database db, PwEntry? entry)
+    {
+      if (db == null || entry == null || IsRecycled(db, entry))
+        return null;
+
+      if (IsTemplateEntry(db, entry))
+        return GetTemplateEdit(db, entry.Uuid.ToHexString());
+
+      var attrs = ToAttributeDictionary(entry);
+      var templateDef = FindTemplateEntry(db, entry);
+      var schema = templateDef != null ? ModernTemplateSchema.ParseTemplateSchema(ToAttributeDictionary(templateDef)) : null;
+      string? customOrder = entry.CustomData.Get(ModernTemplateSchema.CustomFieldOrderKey);
+
+      return ModernTemplateSchema.BuildTemplateEditFromEntry(
+          entry.Strings.ReadSafe(PwDefs.TitleField),
+          (int)entry.IconId,
+          (entry.CustomIconUuid != null && !entry.CustomIconUuid.Equals(PwUuid.Zero)) ? entry.CustomIconUuid.UuidBytes : null,
+          attrs,
+          schema,
+          customOrder);
+    }
+
+    public static void SetCustomFieldOrder(PwEntry entry, IReadOnlyList<string> orderedCustomKeys)
+    {
+      string? serialized = CustomFieldOrderHelper.SerializeOrder(orderedCustomKeys);
+      if (string.IsNullOrEmpty(serialized))
+      {
+        entry.CustomData.Remove(ModernTemplateSchema.CustomFieldOrderKey);
+      }
+      else
+      {
+        entry.CustomData.Set(ModernTemplateSchema.CustomFieldOrderKey, serialized);
+      }
+    }
+
+    public static ModernVaultEntrySummary BuildEntrySummary(
+        Database db,
+        PwEntry entry,
+        bool evaluatePasswordStrength = false)
+    {
+      var attrs = ToAttributeDictionary(entry);
+      var templateEntry = FindTemplateEntry(db, entry);
+      bool isTemplateDef = IsTemplateEntry(db, entry);
+      bool isRecycled = IsRecycled(db, entry);
+      bool isExpired = entry.Expires && entry.ExpiryTime.ToUniversalTime() <= DateTime.UtcNow;
+
+      bool hasTotp = entry.Strings.GetKeys().Any(ModernTemplateSchema.IsTotpAttributeKey);
+      bool hasPasskey = !string.IsNullOrEmpty(PasskeyStorage.GetCredentialIdField(entry));
+
+      var passwordQuality = PasswordQuality.Empty;
+      if (evaluatePasswordStrength && !isTemplateDef && !isRecycled)
+      {
+        string pwd = entry.Strings.ReadSafe(PwDefs.PasswordField);
+        if (!string.IsNullOrEmpty(pwd))
+        {
+          passwordQuality = PasswordHealthEvaluator.EvaluateCached(pwd).Quality;
+        }
+      }
+
+      string? templateId = templateEntry != null ? templateEntry.Uuid.ToHexString().ToUpperInvariant() : null;
+      string? templateName = templateEntry?.Strings.ReadSafe(PwDefs.TitleField);
+
+      return new ModernVaultEntrySummary
+      {
+        UuidHex = entry.Uuid.ToHexString().ToUpperInvariant(),
+        GroupUuidHex = entry.ParentGroup != null ? entry.ParentGroup.Uuid.ToHexString().ToUpperInvariant() : string.Empty,
+        GroupName = entry.ParentGroup?.Name ?? string.Empty,
+        Title = entry.Strings.ReadSafe(PwDefs.TitleField),
+        Username = entry.Strings.ReadSafe(PwDefs.UserNameField),
+        Url = entry.Strings.ReadSafe(PwDefs.UrlField),
+        Notes = entry.Strings.ReadSafe(PwDefs.NotesField),
+        TemplateId = templateId,
+        TemplateName = templateName,
+        IsTemplateDefinition = isTemplateDef,
+        IsRecycled = isRecycled,
+        IsExpired = isExpired,
+        HasTotp = hasTotp,
+        HasPasskey = hasPasskey,
+        HasAttachments = entry.Binaries.UCount > 0,
+        PasswordQuality = passwordQuality,
+        Tags = new List<string>(entry.Tags),
+        Attributes = attrs,
+        CreationTimeUtc = entry.CreationTime.ToUniversalTime(),
+        LastModificationTimeUtc = entry.LastModificationTime.ToUniversalTime()
+      };
+    }
+
+    private static ModernTemplateField CloneField(ModernTemplateField src)
+    {
+      return new ModernTemplateField
+      {
+        Key = src.Key,
+        Label = src.Label,
+        FieldType = src.FieldType,
+        IsProtected = src.IsProtected,
+        IsCustom = src.IsCustom,
+        Position = src.Position,
+        DefaultValue = src.DefaultValue
+      };
+    }
+  }
+}
