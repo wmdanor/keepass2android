@@ -99,7 +99,7 @@ namespace keepass2android
 
   [Activity(Label = "@string/app_name", ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden,
       Theme = "@style/Kp2aTheme_ActionBar")]
-  public class EntryActivity : LockCloseActivity, IProgressUiProvider
+  public class EntryActivity : LockCloseActivity, IProgressUiProvider, IEntryActivityHost
   {
     public const String KeyEntry = "entry";
     public const String KeyRefreshPos = "refresh_pos";
@@ -109,6 +109,9 @@ namespace keepass2android
 
     public const int requestCodeBinaryFilename = 42376;
     public const int requestCodeSelFileStorageForWriteAttachment = 42377;
+
+    public Activity HostActivity => this;
+    public PwEntry DisplayedEntry => Entry;
 
     protected override View? SnackbarAnchorView => FindViewById(Resource.Id.main_content);
 
@@ -153,7 +156,10 @@ namespace keepass2android
 
     public static Intent GetLaunchIntent(Context ctx, Database db, PwEntry pw, int pos, AppTask appTask)
     {
-      Intent i = new Intent(ctx, typeof(EntryActivity));
+      var targetActivity = keepass2android.modern.UiInterfacePreference.IsModern(ctx)
+          ? typeof(keepass2android.modern.ModernEntryActivity)
+          : typeof(EntryActivity);
+      Intent i = new Intent(ctx, targetActivity);
       i.PutExtra(KeyEntry, new ElementAndDatabaseId(db, pw).FullId);
       i.PutExtra(KeyRefreshPos, pos);
       i.PutExtra(KeyEntryHistoryIndex, -1);
@@ -163,7 +169,20 @@ namespace keepass2android
 
     public static void Launch(Activity act, PwEntry pw, int pos, AppTask appTask, ActivityFlags? flags = null, int historyIndex = -1)
     {
-      Intent i = new Intent(act, typeof(EntryActivity));
+      LaunchInternal(act, pw, pos, appTask, flags, historyIndex, forceClassic: false);
+    }
+
+    public static void LaunchClassic(Activity act, PwEntry pw, int pos, AppTask appTask, ActivityFlags? flags = null, int historyIndex = -1)
+    {
+      LaunchInternal(act, pw, pos, appTask, flags, historyIndex, forceClassic: true);
+    }
+
+    private static void LaunchInternal(Activity act, PwEntry pw, int pos, AppTask appTask, ActivityFlags? flags, int historyIndex, bool forceClassic)
+    {
+      var targetActivity = (!forceClassic && keepass2android.modern.UiInterfacePreference.IsModern(act))
+          ? typeof(keepass2android.modern.ModernEntryActivity)
+          : typeof(EntryActivity);
+      Intent i = new Intent(act, targetActivity);
 
       var db = App.Kp2a.FindDatabaseForElement(pw);
       i.PutExtra(KeyEntry, new ElementAndDatabaseId(db, pw).FullId);
@@ -643,7 +662,7 @@ namespace keepass2android
 
       base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
     }
-    internal void StartNotificationsService(bool activateKeyboard)
+    public void StartNotificationsService(bool activateKeyboard)
     {
       if (PreferenceManager.GetDefaultSharedPreferences(this).GetBoolean(
               GetString(Resource.String.CopyToClipboardNotification_key),
@@ -1594,7 +1613,7 @@ namespace keepass2android
 
 
 
-    internal void AddUrlToEntry(string url, Action<EntryActivity> finishAction)
+    public void AddUrlToEntry(string url, Action<IEntryActivityHost> finishAction)
     {
       PwEntry initialEntry = Entry.CloneDeep();
 
@@ -1621,7 +1640,8 @@ namespace keepass2android
       ActionOnOperationFinished closeOrShowError = new ActionInContextInstanceOnOperationFinished(ContextInstanceId, App.Kp2a, (success, message, context) =>
       {
         OnOperationFinishedHandler.DisplayMessage(this, message, true);
-        finishAction(context as EntryActivity);
+        if (context is IEntryActivityHost host)
+          finishAction(host);
       });
 
 
@@ -1635,7 +1655,7 @@ namespace keepass2android
     /// <summary>
     /// Adds the contents of the file at the given uri as attachment, saves the database and then calls finishAction
     /// </summary>
-    internal void AddBinaryToEntry(string name, Android.Net.Uri uri, Action<EntryActivity> finishAction)
+    public void AddBinaryToEntry(string name, Android.Net.Uri uri, Action<IEntryActivityHost> finishAction)
     {
       byte[] data;
       try
@@ -1664,8 +1684,8 @@ namespace keepass2android
       ActionOnOperationFinished closeOrShowError = new ActionInContextInstanceOnOperationFinished(ContextInstanceId, App.Kp2a, (success, message, context) =>
       {
         OnOperationFinishedHandler.DisplayMessage(this, message, true);
-        if (success)
-          finishAction(context as EntryActivity);
+        if (success && context is IEntryActivityHost host)
+          finishAction(host);
       });
 
       OperationWithFinishHandler runnable = new UpdateEntry(App.Kp2a, initialEntry, newEntry, closeOrShowError);

@@ -80,4 +80,30 @@
     <string name="more_options">More options</string>
     <string name="modern_database_settings">Database Settings</string>
     <string name="modern_password_copied">Password copied to clipboard</string>
+
+    <string name="modern_restore_version">Restore Version</string>
+    <string name="modern_delete_version">Delete Snapshot</string>
+    <string name="modern_history_banner">Historical snapshot from %1$s (read-only)</string>
+    <string name="modern_expired_banner">Expired on %1$s</string>
+    <string name="modern_expires_on">Expires %1$s</string>
+    <string name="modern_copy_totp">Copy 2FA</string>
+    <string name="modern_open_url">Open URL</string>
+    <string name="modern_view_attachment">Open</string>
+    <string name="modern_export_attachment">Export…</string>
+    <string name="modern_metadata">Metadata</string>
+    <string name="modern_created_label">Created</string>
+    <string name="modern_modified_label">Modified</string>
+    <string name="modern_accessed_label">Accessed</string>
+    <string name="modern_uuid_label">Entry UUID</string>
+    <string name="modern_additional_urls">Additional URLs</string>
+    <string name="modern_open_full_view">Open Full View</string>
+    <string name="modern_reveal_all">Reveal All Secrets</string>
+    <string name="modern_hide_all">Hide All Secrets</string>
+    <string name="modern_totp_code">One-Time Password (2FA)</string>
+    <string name="modern_totp_qr_title">2FA Setup QR Code</string>
+    <string name="modern_passkey_rp">Relying Party</string>
+    <string name="modern_passkey_cred_id">Credential ID</string>
+    <string name="modern_passkey_backup_flags">Passkey Flags</string>
+    <string name="modern_no_history">No previous versions saved</string>
+    <string name="modern_fields_section">Item Details</string>
 </resources>

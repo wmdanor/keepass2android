@@ -96,7 +96,7 @@ namespace keepass2android.modern
     private ExtraHealthFilterMode _extraHealthMode = ExtraHealthFilterMode.None;
     private PwGroup? _currentFolder;
     private PwUuid? _selectedDetailUuid;
-    private bool _detailSecretRevealed;
+    private ModernEntryDetailRenderer? _tabletDetailRenderer;
     private BroadcastReceiver? _dataReceiver;
 
     private NavigationBarView? _navBar;
@@ -555,17 +555,20 @@ namespace keepass2android.modern
 
       App.Kp2a.MessagePresenter = new ChainedSnackbarPresenter(FindViewById(Resource.Id.main_content));
       RebuildVaultData();
+      _tabletDetailRenderer?.ResumeLiveUpdates();
     }
 
     protected override void OnPause()
     {
       App.Kp2a.MessagePresenter = new NonePresenter();
-      _detailSecretRevealed = false;
+      _tabletDetailRenderer?.ScrubSensitiveState();
       base.OnPause();
     }
 
     protected override void OnDestroy()
     {
+      _tabletDetailRenderer?.ScrubSensitiveState();
+      _tabletDetailRenderer = null;
       if (_dataReceiver != null)
       {
         try { UnregisterReceiver(_dataReceiver); } catch { }
@@ -1273,7 +1276,6 @@ namespace keepass2android.modern
       if (isTabletTwoPane)
       {
         _selectedDetailUuid = item.Entry.Uuid;
-        _detailSecretRevealed = false;
         _entryAdapter.SetActiveEntry(_selectedDetailUuid);
         PopulateTabletSummaryDetailPane(item.Entry);
         return;
@@ -1295,6 +1297,8 @@ namespace keepass2android.modern
       else
       {
         _selectedDetailUuid = null;
+        _tabletDetailRenderer?.ScrubSensitiveState();
+        _tabletDetailRenderer = null;
         if (_detailEmptyView != null) _detailEmptyView.Visibility = ViewStates.Visible;
         if (_detailScrollView != null) _detailScrollView.Visibility = ViewStates.Gone;
       }
@@ -1311,82 +1315,22 @@ namespace keepass2android.modern
 
       _detailEmptyView.Visibility = ViewStates.Gone;
       _detailScrollView.Visibility = ViewStates.Visible;
-      _detailHost.RemoveAllViews();
 
-      var card = new LinearLayout(this) { Orientation = Orientation.Vertical };
-      card.SetBackgroundResource(Resource.Drawable.modern_card_bg);
-      int pad = (int)Util.convertDpToPixel(18, this);
-      card.SetPadding(pad, pad, pad, pad);
-
-      var title = new TextView(this) { Text = entry.Strings.ReadSafe(PwDefs.TitleField), TextSize = 20f };
-      title.SetTypeface(null, TypefaceStyle.Bold);
-      title.SetTextColor(new Color(ContextCompat.GetColor(this, Resource.Color.modern_text_primary)));
-      card.AddView(title);
-
-      AddDetailFieldRow(card, "Username", entry.Strings.ReadSafe(PwDefs.UserNameField), isSecret: false);
-      AddDetailFieldRow(card, "Password", entry.Strings.ReadSafe(PwDefs.PasswordField), isSecret: true);
-      AddDetailFieldRow(card, "URL", entry.Strings.ReadSafe(PwDefs.UrlField), isSecret: false);
-      AddDetailFieldRow(card, "Notes", entry.Strings.ReadSafe(PwDefs.NotesField), isSecret: false);
-
-      var openFullBtn = new Button(this) { Text = "Open Full Item View" };
-      openFullBtn.SetBackgroundColor(new Color(ContextCompat.GetColor(this, Resource.Color.modern_accent_primary)));
-      openFullBtn.SetTextColor(new Color(ContextCompat.GetColor(this, Resource.Color.modern_on_accent)));
-      var btnLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
-      {
-        TopMargin = (int)Util.convertDpToPixel(14, this)
-      };
-      openFullBtn.Click += (s, e) => EntryActivity.Launch(this, entry, 0, AppTask);
-      card.AddView(openFullBtn, btnLp);
-
-      _detailHost.AddView(card);
-    }
-
-    private void AddDetailFieldRow(LinearLayout parent, string label, string value, bool isSecret)
-    {
-      if (string.IsNullOrWhiteSpace(value))
-        return;
-
-      int top = (int)Util.convertDpToPixel(12, this);
-      var lbl = new TextView(this) { Text = label, TextSize = 12f };
-      lbl.SetTypeface(null, TypefaceStyle.Bold);
-      lbl.SetTextColor(new Color(ContextCompat.GetColor(this, Resource.Color.modern_text_secondary)));
-      parent.AddView(lbl, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { TopMargin = top });
-
-      var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-      row.SetGravity(GravityFlags.CenterVertical);
-
-      var valView = new TextView(this)
-      {
-        Text = (isSecret && !_detailSecretRevealed) ? "••••••••••••" : value,
-        TextSize = 14f,
-        Typeface = Typeface.Monospace
-      };
-      valView.SetTextIsSelectable(!isSecret || _detailSecretRevealed);
-      valView.SetTextColor(new Color(ContextCompat.GetColor(this, Resource.Color.modern_text_primary)));
-      row.AddView(valView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
-
-      if (isSecret)
-      {
-        var revBtn = new Button(this) { Text = _detailSecretRevealed ? GetString(Resource.String.modern_hide) : GetString(Resource.String.modern_reveal) };
-        revBtn.Click += (s, e) =>
-        {
-          _detailSecretRevealed = !_detailSecretRevealed;
-          valView.Text = _detailSecretRevealed ? value : "••••••••••••";
-          valView.SetTextIsSelectable(_detailSecretRevealed);
-          revBtn.Text = _detailSecretRevealed ? GetString(Resource.String.modern_hide) : GetString(Resource.String.modern_reveal);
-        };
-        row.AddView(revBtn);
-      }
-
-      var copyBtn = new Button(this) { Text = GetString(Resource.String.modern_copy) };
-      copyBtn.Click += (s, e) =>
-      {
-        CopyToClipboardService.CopyValueToClipboardWithTimeout(this, value, isSecret);
-        App.Kp2a.ShowMessage(this, $"{label} copied", MessageSeverity.Info);
-      };
-      row.AddView(copyBtn);
-
-      parent.AddView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+      _tabletDetailRenderer?.ScrubSensitiveState();
+      _tabletDetailRenderer = new ModernEntryDetailRenderer(
+          this,
+          db,
+          entry,
+          historyParentEntry: null,
+          historyIndex: -1,
+          isEmbeddedPane: true,
+          onEditClicked: db.CanWrite ? () => EntryEditActivity.Launch(this, entry, AppTask) : null,
+          onOpenFullViewClicked: () => EntryActivity.Launch(this, entry, 0, AppTask),
+          onOpenHistoryVersion: idx => EntryActivity.Launch(this, entry, -1, new NullTask(), null, idx),
+          onExportAttachmentClicked: _ => EntryActivity.Launch(this, entry, 0, AppTask),
+          onViewAttachmentClicked: _ => EntryActivity.Launch(this, entry, 0, AppTask),
+          onSaveAsTemplateClicked: null);
+      _tabletDetailRenderer.Render(_detailHost);
     }
 
     private void ShowEntryContextMenu(ModernEntryRowItem item, View anchor)

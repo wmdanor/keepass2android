@@ -220,7 +220,7 @@ namespace keepass2android
       GroupActivity.Launch(act, this, new ActivityLaunchModeRequestCode(0));
     }
 
-    public virtual void AfterAddNewEntry(EntryEditActivity entryEditActivity, PwEntry newEntry)
+    public virtual void AfterAddNewEntry(Activity entryEditActivity, PwEntry newEntry)
     {
     }
 
@@ -369,17 +369,18 @@ namespace keepass2android
 
     }
 
-    public virtual void CompleteOnCreateEntryActivity(EntryActivity activity, Thread notifyPluginsOnOpenThread)
+    public virtual void CompleteOnCreateEntryActivity(IEntryActivityHost host, Thread notifyPluginsOnOpenThread)
     {
       //this default implementation is executed when we're opening an entry manually, i.e. without search/autofill.
       //We only activate the keyboard if this is enabled in "silent mode"
+      var activity = host.HostActivity;
       ISharedPreferences prefs = PreferenceManager.GetDefaultSharedPreferences(activity);
       bool activateKeyboard = prefs.GetBoolean("kp2a_switch_rooted", false) &&
                               !prefs.GetBoolean(
                                   activity.GetString(Resource.String
                                       .OpenKp2aKeyboardAutomaticallyOnlyAfterSearch_key), false);
 
-      activity.StartNotificationsService(activateKeyboard);
+      host.StartNotificationsService(activateKeyboard);
     }
 
     public virtual void PopulatePasswordAccessServiceIntent(Intent intent)
@@ -542,28 +543,29 @@ namespace keepass2android
       intent.PutExtra(UrlToSearchKey, UrlToSearchFor);
     }
 
-    public override void CompleteOnCreateEntryActivity(EntryActivity activity, Thread notifyPluginsOnOpenThread)
+    public override void CompleteOnCreateEntryActivity(IEntryActivityHost host, Thread notifyPluginsOnOpenThread)
     {
       if (App.Kp2a.LastOpenedEntry != null)
         App.Kp2a.LastOpenedEntry.SearchUrl = UrlToSearchFor;
 
 
       //if the database is readonly (or no URL exists), don't offer to modify the URL
-      if ((App.Kp2a.CurrentDb.CanWrite == false) || (String.IsNullOrEmpty(UrlToSearchFor) || keepass2android.ShareUrlResults.GetSearchResultsForUrl(UrlToSearchFor).Entries.Any(e => e == activity.Entry)))
+      if ((App.Kp2a.CurrentDb.CanWrite == false) || (String.IsNullOrEmpty(UrlToSearchFor) || keepass2android.ShareUrlResults.GetSearchResultsForUrl(UrlToSearchFor).Entries.Any(e => e == host.DisplayedEntry)))
       {
-        base.CompleteOnCreateEntryActivity(activity, notifyPluginsOnOpenThread);
+        base.CompleteOnCreateEntryActivity(host, notifyPluginsOnOpenThread);
         return;
       }
 
-      AskAddUrlThenCompleteCreate(activity, UrlToSearchFor, notifyPluginsOnOpenThread);
+      AskAddUrlThenCompleteCreate(host, UrlToSearchFor, notifyPluginsOnOpenThread);
     }
 
 
     /// <summary>
     /// brings up a dialog asking the user whether he wants to add the given URL to the entry for automatic finding
     /// </summary>
-    public void AskAddUrlThenCompleteCreate(EntryActivity activity, string url, Thread notifyPluginsOnOpenThread)
+    public void AskAddUrlThenCompleteCreate(IEntryActivityHost host, string url, Thread notifyPluginsOnOpenThread)
     {
+      var activity = host.HostActivity;
       MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(activity);
       builder.SetTitle(activity.GetString(Resource.String.AddUrlToEntryDialog_title));
 
@@ -571,13 +573,13 @@ namespace keepass2android
 
       builder.SetPositiveButton(activity.GetString(Resource.String.yes), (dlgSender, dlgEvt) =>
       {
-        activity.AddUrlToEntry(url, (EntryActivity thenActiveActivity) => base.CompleteOnCreateEntryActivity(thenActiveActivity, notifyPluginsOnOpenThread
+        host.AddUrlToEntry(url, (IEntryActivityHost thenActiveHost) => base.CompleteOnCreateEntryActivity(thenActiveHost, notifyPluginsOnOpenThread
 ));
       });
 
       builder.SetNegativeButton(activity.GetString(Resource.String.no), (dlgSender, dlgEvt) =>
       {
-        base.CompleteOnCreateEntryActivity(activity, notifyPluginsOnOpenThread);
+        base.CompleteOnCreateEntryActivity(host, notifyPluginsOnOpenThread);
       });
 
       Dialog dialog = builder.Create();
@@ -660,14 +662,15 @@ namespace keepass2android
       groupBaseActivity.ShowAttachFileInfo(FileName);
     }
 
-    public override void AfterAddNewEntry(EntryEditActivity entryEditActivity, PwEntry newEntry)
+    public override void AfterAddNewEntry(Activity entryEditActivity, PwEntry newEntry)
     {
       EntryActivity.Launch(entryEditActivity, newEntry, -1, this, ActivityFlags.ForwardResult);
-      //no need to call Finish here, that's done in EntryEditActivity ("closeOrShowError")
+      //no need to call Finish here, that's done in EntryEditActivity/ModernEntryEditActivity ("closeOrShowError")
     }
 
-    public override void CompleteOnCreateEntryActivity(EntryActivity activity, Thread notifyPluginsOnOpenThread)
+    public override void CompleteOnCreateEntryActivity(IEntryActivityHost host, Thread notifyPluginsOnOpenThread)
     {
+      var activity = host.HostActivity;
       if (!App.Kp2a.CurrentDb.CanWrite)
       {
         App.Kp2a.ShowMessage(activity, activity.GetString(Resource.String.FileReadOnlyMessagePre), MessageSeverity.Error);
@@ -698,18 +701,19 @@ namespace keepass2android
       dialog.GetButton((int)DialogButtonType.Positive).Click += (sender, args) =>
       {
         string name = nameEdit.Text.Trim();
-        if (name.Length == 0 || activity.Entry.Binaries.Get(name) != null)
+        if (name.Length == 0 || host.DisplayedEntry.Binaries.Get(name) != null)
         {
           nameEdit.Error = activity.GetString(name.Length == 0 ? Resource.String.attach_file_name_hint : Resource.String.attach_file_name_exists);
           return;
         }
-        activity.AddBinaryToEntry(name, Android.Net.Uri.Parse(FileUri), thenActiveActivity =>
+        host.AddBinaryToEntry(name, Android.Net.Uri.Parse(FileUri), thenActiveHost =>
         {
           dialog.Dismiss();
-          App.Kp2a.ShowMessage(thenActiveActivity,
-            thenActiveActivity.GetString(Resource.String.attach_file_done, name, thenActiveActivity.Entry.Strings.ReadSafe(PwDefs.TitleField)),
+          var thenAct = thenActiveHost.HostActivity;
+          App.Kp2a.ShowMessage(thenAct,
+            thenAct.GetString(Resource.String.attach_file_done, name, thenActiveHost.DisplayedEntry.Strings.ReadSafe(PwDefs.TitleField)),
             MessageSeverity.Info);
-          thenActiveActivity.CloseAfterTaskComplete();
+          thenActiveHost.CloseAfterTaskComplete();
         });
       };
     }
@@ -770,13 +774,14 @@ namespace keepass2android
       }
     }
 
-    public override void CompleteOnCreateEntryActivity(EntryActivity activity, Thread notifyPluginsOnOpenThread)
+    public override void CompleteOnCreateEntryActivity(IEntryActivityHost host, Thread notifyPluginsOnOpenThread)
     {
+      var activity = host.HostActivity;
       Context ctx = activity;
       if (ctx == null)
         ctx = LocaleManager.LocalizedAppContext;
 
-      var pwEntryOutput = new PwEntryOutput(activity.Entry, App.Kp2a.CurrentDb);
+      var pwEntryOutput = new PwEntryOutput(host.DisplayedEntry, App.Kp2a.CurrentDb);
       var totpPluginAdapter = new Kp2aTotp().TryGetAdapter(pwEntryOutput);
       bool isTotpEntry = totpPluginAdapter != null;
 
@@ -787,7 +792,7 @@ namespace keepass2android
           || activateKeyboard)
       {
         //show the notifications
-        activity.StartNotificationsService(activateKeyboard);
+        host.StartNotificationsService(activateKeyboard);
       }
       else
       {
@@ -797,7 +802,7 @@ namespace keepass2android
 
       if (CopyTotpToClipboard && isTotpEntry)
       {
-        DoCopyTotpToClipboard(activity, pwEntryOutput, totpPluginAdapter);
+        DoCopyTotpToClipboard(host, pwEntryOutput, totpPluginAdapter);
       }
 
       if (CloseAfterCreate)
@@ -805,13 +810,14 @@ namespace keepass2android
         //give plugins and TOTP time to do their work:
         notifyPluginsOnOpenThread.Join(TimeSpan.FromSeconds(1));
         //close
-        activity.CloseAfterTaskComplete();
+        host.CloseAfterTaskComplete();
       }
     }
 
-    private static void DoCopyTotpToClipboard(EntryActivity activity, PwEntryOutput pwEntryOutput,
+    private static void DoCopyTotpToClipboard(IEntryActivityHost host, PwEntryOutput pwEntryOutput,
         ITotpPluginAdapter? totpPluginAdapter)
     {
+      var activity = host.HostActivity;
       Dictionary<string, string> entryFields = pwEntryOutput.OutputStrings.ToDictionary(pair => StrUtil.SafeXmlString(pair.Key), pair => pair.Value.ReadString());
       var totpData = totpPluginAdapter.GetTotpData(entryFields, activity, true);
       if (totpData.IsTotpEntry)
@@ -1020,18 +1026,18 @@ namespace keepass2android
 
     }
 
-    public override void AfterAddNewEntry(EntryEditActivity entryEditActivity, PwEntry newEntry)
+    public override void AfterAddNewEntry(Activity entryEditActivity, PwEntry newEntry)
     {
       EntryActivity.Launch(entryEditActivity, newEntry, -1,
           new SelectEntryTask() { ShowUserNotifications = this.ShowUserNotifications, ActivateKeyboard = ActivationCondition.Never },
           ActivityFlags.ForwardResult);
-      //no need to call Finish here, that's done in EntryEditActivity ("closeOrShowError")	
+      //no need to call Finish here, that's done in EntryEditActivity/ModernEntryEditActivity ("closeOrShowError")	
     }
 
-    public override void CompleteOnCreateEntryActivity(EntryActivity activity, Thread notifyPluginsOnOpenThread)
+    public override void CompleteOnCreateEntryActivity(IEntryActivityHost host, Thread notifyPluginsOnOpenThread)
     {
       //if the user selects an entry before creating the new one, we're not closing the app
-      base.CompleteOnCreateEntryActivity(activity, notifyPluginsOnOpenThread);
+      base.CompleteOnCreateEntryActivity(host, notifyPluginsOnOpenThread);
     }
   }
 
