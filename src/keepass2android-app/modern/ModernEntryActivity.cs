@@ -387,7 +387,7 @@ namespace keepass2android.modern
 
     private void HandleSaveAsTemplate()
     {
-      App.Kp2a.ShowMessage(this, GetString(Resource.String.modern_save_as_template), MessageSeverity.Info);
+      ModernTemplateEditorActivity.LaunchFromEntry(this, _historyParentEntry ?? Entry);
     }
 
     private void RestoreFromHistory()

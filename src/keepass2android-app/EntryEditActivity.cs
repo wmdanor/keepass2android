@@ -1,4 +1,4 @@
-﻿/*
+/*
 This file is part of Keepass2Android, Copyright 2013 Philipp Crocoll. This file is based on Keepassdroid, Copyright Brian Pellin.
 
   Keepass2Android is free software: you can redistribute it and/or modify
@@ -619,6 +619,17 @@ namespace keepass2android
 
     public static void Launch(Activity act, PwEntry pw, AppTask appTask)
     {
+      if (keepass2android.modern.UiInterfacePreference.IsModern(act))
+      {
+        keepass2android.modern.ModernEntryEditActivity.LaunchEdit(act, pw, appTask);
+        return;
+      }
+
+      LaunchClassic(act, pw, appTask);
+    }
+
+    public static void LaunchClassic(Activity act, PwEntry pw, AppTask appTask)
+    {
       Intent i = new Intent(act, typeof(EntryEditActivity));
 
       i.PutExtra(KeyEntry, pw.Uuid.ToHexString());
@@ -629,6 +640,17 @@ namespace keepass2android
     }
 
     public static void Launch(Activity act, PwGroup pw, PwUuid templateUuid, AppTask appTask)
+    {
+      if (keepass2android.modern.UiInterfacePreference.IsModern(act))
+      {
+        keepass2android.modern.ModernEntryEditActivity.LaunchNew(act, pw, templateUuid, appTask);
+        return;
+      }
+
+      LaunchClassic(act, pw, templateUuid, appTask);
+    }
+
+    public static void LaunchClassic(Activity act, PwGroup pw, PwUuid templateUuid, AppTask appTask)
     {
       Intent i = new Intent(act, typeof(EntryEditActivity));
 

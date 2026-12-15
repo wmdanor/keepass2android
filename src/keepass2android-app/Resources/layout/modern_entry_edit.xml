@@ -1,0 +1,814 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/main_content"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/modern_bg_canvas"
+    android:orientation="vertical">
+
+    <!-- Top Pinned Editor Bar -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/modern_bg_nav"
+        android:gravity="center_vertical"
+        android:minHeight="56dp"
+        android:orientation="horizontal"
+        android:paddingStart="6dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="6dp">
+
+        <ImageButton
+            android:id="@+id/btn_edit_cancel"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/cancel"
+            android:padding="10dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/baseline_arrow_back_24"
+            app:tint="@color/modern_text_primary" />
+
+        <TextView
+            android:id="@+id/modern_edit_toolbar_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="@string/add_entry"
+            android:textAppearance="@style/TextAppearance.Kp2a.ModernItemTitle"
+            android:textSize="18sp" />
+
+        <Button
+            android:id="@+id/btn_edit_save"
+            style="@style/Widget.Kp2a.ModernPrimaryButton"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:minHeight="38dp"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:text="@string/modern_save_label"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/modern_divider" />
+
+    <keepass2android.views.BackgroundOperationContainer
+        android:id="@+id/background_ops_container"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:visibility="gone" />
+
+    <ScrollView
+        android:id="@+id/modern_edit_scroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fillViewport="true">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <!-- Header Card: Icon, Title, Folder, Template -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:background="@drawable/modern_card_bg"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <ImageButton
+                        android:id="@+id/modern_edit_icon_btn"
+                        android:layout_width="52dp"
+                        android:layout_height="52dp"
+                        android:background="@drawable/modern_icon_tile_bg"
+                        android:contentDescription="@string/modern_entry_icon"
+                        android:padding="10dp"
+                        android:scaleType="fitCenter" />
+
+                    <EditText
+                        android:id="@+id/modern_edit_title"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="12dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/modern_search_bar_bg"
+                        android:hint="@string/entry_title"
+                        android:imeOptions="flagNoPersonalizedLearning"
+                        android:inputType="textCapSentences"
+                        android:minHeight="46dp"
+                        android:padding="10dp"
+                        android:textColor="@color/modern_text_primary"
+                        android:textColorHint="@color/modern_text_hint"
+                        android:textSize="16sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/modern_edit_folder_btn"
+                        style="@style/Widget.Kp2a.ModernOutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:minHeight="38dp"
+                        android:text="@string/modern_entry_folder_label"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/modern_edit_template_btn"
+                        style="@style/Widget.Kp2a.ModernOutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:minHeight="38dp"
+                        android:text="@string/modern_login_standard"
+                        android:textSize="12sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Primary & Template Fields Card -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:background="@drawable/modern_card_bg"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="8dp"
+                    android:text="@string/modern_fields_section"
+                    android:textAllCaps="true"
+                    android:textColor="@color/modern_accent_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:id="@+id/modern_edit_fields_container"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+
+                <!-- Inline Password & Passphrase Generator Drawer -->
+                <LinearLayout
+                    android:id="@+id/modern_generator_drawer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/modern_search_bar_bg"
+                    android:orientation="vertical"
+                    android:padding="12dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="8dp"
+                        android:text="@string/modern_inline_generator"
+                        android:textColor="@color/modern_accent_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <RadioGroup
+                        android:id="@+id/gen_mode_group"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+
+                        <RadioButton
+                            android:id="@+id/gen_mode_random"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:checked="true"
+                            android:text="@string/modern_gen_mode_random"
+                            android:textColor="@color/modern_text_primary"
+                            android:textSize="13sp" />
+
+                        <RadioButton
+                            android:id="@+id/gen_mode_passphrase"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="@string/modern_gen_mode_passphrase"
+                            android:textColor="@color/modern_text_primary"
+                            android:textSize="13sp" />
+                    </RadioGroup>
+
+                    <TextView
+                        android:id="@+id/gen_preview_text"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/modern_card_bg"
+                        android:padding="10dp"
+                        android:textColor="@color/modern_text_primary"
+                        android:textSize="14sp"
+                        android:typeface="monospace" />
+
+                    <TextView
+                        android:id="@+id/gen_strength_text"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:textColor="@color/modern_on_accent_soft"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <!-- Random controls -->
+                    <LinearLayout
+                        android:id="@+id/gen_random_controls"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/gen_length_label"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:textColor="@color/modern_text_secondary"
+                            android:textSize="12sp" />
+
+                        <SeekBar
+                            android:id="@+id/gen_length_seek"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:max="56"
+                            android:progress="12" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal">
+
+                            <CheckBox
+                                android:id="@+id/gen_cb_lower"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:checked="true"
+                                android:text="@string/modern_gen_lower"
+                                android:textColor="@color/modern_text_primary"
+                                android:textSize="12sp" />
+
+                            <CheckBox
+                                android:id="@+id/gen_cb_upper"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:checked="true"
+                                android:text="@string/modern_gen_upper"
+                                android:textColor="@color/modern_text_primary"
+                                android:textSize="12sp" />
+
+                            <CheckBox
+                                android:id="@+id/gen_cb_digits"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:checked="true"
+                                android:text="@string/modern_gen_digits"
+                                android:textColor="@color/modern_text_primary"
+                                android:textSize="12sp" />
+
+                            <CheckBox
+                                android:id="@+id/gen_cb_symbols"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:checked="true"
+                                android:text="@string/modern_gen_symbols"
+                                android:textColor="@color/modern_text_primary"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <CheckBox
+                            android:id="@+id/gen_cb_no_ambiguous"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/modern_gen_no_ambiguous"
+                            android:textColor="@color/modern_text_secondary"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+
+                    <!-- Passphrase controls -->
+                    <LinearLayout
+                        android:id="@+id/gen_passphrase_controls"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:id="@+id/gen_words_label"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:textColor="@color/modern_text_secondary"
+                            android:textSize="12sp" />
+
+                        <SeekBar
+                            android:id="@+id/gen_words_seek"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:max="9"
+                            android:progress="3" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal">
+
+                            <CheckBox
+                                android:id="@+id/gen_cb_capitalize"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:checked="true"
+                                android:text="@string/modern_gen_capitalize"
+                                android:textColor="@color/modern_text_primary"
+                                android:textSize="12sp" />
+
+                            <CheckBox
+                                android:id="@+id/gen_cb_include_number"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:checked="true"
+                                android:text="@string/modern_gen_include_number"
+                                android:textColor="@color/modern_text_primary"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btn_gen_regenerate"
+                            style="@style/Widget.Kp2a.ModernOutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="38dp"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:minHeight="38dp"
+                            android:text="@string/modern_gen_regenerate"
+                            android:textSize="12sp" />
+
+                        <Button
+                            android:id="@+id/btn_gen_apply"
+                            style="@style/Widget.Kp2a.ModernPrimaryButton"
+                            android:layout_width="0dp"
+                            android:layout_height="38dp"
+                            android:layout_marginStart="6dp"
+                            android:layout_weight="1"
+                            android:minHeight="38dp"
+                            android:text="@string/modern_gen_use_password"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- 2FA / TOTP Configuration Card -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:background="@drawable/modern_card_bg"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/modern_totp_code"
+                    android:textAllCaps="true"
+                    android:textColor="@color/modern_accent_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/modern_totp_status_text"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:textColor="@color/modern_text_secondary"
+                    android:textSize="13sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btn_toggle_totp_drawer"
+                        style="@style/Widget.Kp2a.ModernOutlinedButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="8dp"
+                        android:minHeight="38dp"
+                        android:text="@string/modern_configure_totp"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btn_remove_totp"
+                        style="@style/Widget.Kp2a.ModernOutlinedButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="38dp"
+                        android:minHeight="38dp"
+                        android:text="@string/modern_remove_totp"
+                        android:textColor="@color/modern_danger"
+                        android:textSize="12sp"
+                        android:visibility="gone" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/modern_totp_drawer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/modern_search_bar_bg"
+                    android:orientation="vertical"
+                    android:padding="12dp"
+                    android:visibility="gone">
+
+                    <EditText
+                        android:id="@+id/modern_totp_secret_input"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/modern_card_bg"
+                        android:hint="@string/modern_totp_input_hint"
+                        android:imeOptions="flagNoPersonalizedLearning"
+                        android:inputType="textVisiblePassword|textNoSuggestions"
+                        android:minHeight="44dp"
+                        android:padding="10dp"
+                        android:textColor="@color/modern_text_primary"
+                        android:textColorHint="@color/modern_text_hint"
+                        android:textSize="13sp"
+                        android:typeface="monospace" />
+
+                    <RadioGroup
+                        android:id="@+id/modern_totp_encoding_group"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:orientation="horizontal">
+
+                        <RadioButton
+                            android:id="@+id/modern_totp_enc_rfc"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:checked="true"
+                            android:text="RFC 6238"
+                            android:textColor="@color/modern_text_primary"
+                            android:textSize="12sp" />
+
+                        <RadioButton
+                            android:id="@+id/modern_totp_enc_steam"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Steam"
+                            android:textColor="@color/modern_text_primary"
+                            android:textSize="12sp" />
+
+                        <RadioButton
+                            android:id="@+id/modern_totp_enc_custom"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Custom"
+                            android:textColor="@color/modern_text_primary"
+                            android:textSize="12sp" />
+                    </RadioGroup>
+
+                    <LinearLayout
+                        android:id="@+id/modern_totp_custom_group"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:orientation="horizontal"
+                        android:visibility="gone">
+
+                        <EditText
+                            android:id="@+id/modern_totp_digits"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/modern_card_bg"
+                            android:hint="Digits (6)"
+                            android:imeOptions="flagNoPersonalizedLearning"
+                            android:inputType="number"
+                            android:padding="8dp"
+                            android:text="6"
+                            android:textColor="@color/modern_text_primary"
+                            android:textSize="13sp" />
+
+                        <EditText
+                            android:id="@+id/modern_totp_period"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/modern_card_bg"
+                            android:hint="Period (30s)"
+                            android:imeOptions="flagNoPersonalizedLearning"
+                            android:inputType="number"
+                            android:padding="8dp"
+                            android:text="30"
+                            android:textColor="@color/modern_text_primary"
+                            android:textSize="13sp" />
+
+                        <Spinner
+                            android:id="@+id/modern_totp_alg_spinner"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btn_totp_scan_qr"
+                            style="@style/Widget.Kp2a.ModernOutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="38dp"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:minHeight="38dp"
+                            android:text="@string/modern_scan_qr_code"
+                            android:textSize="12sp" />
+
+                        <Button
+                            android:id="@+id/btn_totp_apply"
+                            style="@style/Widget.Kp2a.ModernPrimaryButton"
+                            android:layout_width="0dp"
+                            android:layout_height="38dp"
+                            android:layout_marginStart="6dp"
+                            android:layout_weight="1"
+                            android:minHeight="38dp"
+                            android:text="@string/modern_save_label"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Custom Fields & Additional URLs Card -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:background="@drawable/modern_card_bg"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="8dp"
+                    android:text="@string/modern_custom_fields"
+                    android:textAllCaps="true"
+                    android:textColor="@color/modern_accent_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:id="@+id/modern_edit_custom_fields_container"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btn_add_custom_field"
+                        style="@style/Widget.Kp2a.ModernOutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:minHeight="40dp"
+                        android:text="@string/modern_add_custom_field"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btn_add_additional_url"
+                        style="@style/Widget.Kp2a.ModernOutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:minHeight="40dp"
+                        android:text="@string/modern_add_additional_url"
+                        android:textSize="12sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Notes Card -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:background="@drawable/modern_card_bg"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="8dp"
+                    android:text="@string/modern_notes"
+                    android:textAllCaps="true"
+                    android:textColor="@color/modern_accent_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <EditText
+                    android:id="@+id/modern_edit_notes"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/modern_search_bar_bg"
+                    android:gravity="top|start"
+                    android:hint="@string/modern_notes"
+                    android:imeOptions="flagNoPersonalizedLearning"
+                    android:inputType="textMultiLine|textCapSentences"
+                    android:minLines="3"
+                    android:padding="10dp"
+                    android:textColor="@color/modern_text_primary"
+                    android:textColorHint="@color/modern_text_hint"
+                    android:textSize="14sp" />
+            </LinearLayout>
+
+            <!-- Tags, Override URL & Expiry Card -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:background="@drawable/modern_card_bg"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <LinearLayout
+                    android:id="@+id/modern_edit_tags_container"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="4dp"
+                        android:text="@string/entry_tags"
+                        android:textColor="@color/modern_text_secondary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <EditText
+                        android:id="@+id/modern_edit_tags"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/modern_search_bar_bg"
+                        android:hint="@string/entry_tags"
+                        android:imeOptions="flagNoPersonalizedLearning"
+                        android:inputType="text"
+                        android:minHeight="42dp"
+                        android:padding="10dp"
+                        android:textColor="@color/modern_text_primary"
+                        android:textColorHint="@color/modern_text_hint"
+                        android:textSize="14sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/modern_edit_override_container"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="4dp"
+                        android:text="@string/entry_override_url"
+                        android:textColor="@color/modern_text_secondary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <EditText
+                        android:id="@+id/modern_edit_override_url"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/modern_search_bar_bg"
+                        android:hint="@string/entry_override_url"
+                        android:imeOptions="flagNoPersonalizedLearning"
+                        android:inputType="textUri"
+                        android:minHeight="42dp"
+                        android:padding="10dp"
+                        android:textColor="@color/modern_text_primary"
+                        android:textColorHint="@color/modern_text_hint"
+                        android:textSize="14sp" />
+                </LinearLayout>
+
+                <CheckBox
+                    android:id="@+id/modern_edit_expires_cb"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/modern_expires_label"
+                    android:textColor="@color/modern_text_primary"
+                    android:textSize="14sp" />
+
+                <Button
+                    android:id="@+id/modern_edit_expiry_btn"
+                    style="@style/Widget.Kp2a.ModernOutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:layout_marginTop="4dp"
+                    android:minHeight="40dp"
+                    android:textSize="13sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <!-- Attachments Card -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="20dp"
+                android:background="@drawable/modern_card_bg"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="8dp"
+                    android:text="@string/modern_attachments"
+                    android:textAllCaps="true"
+                    android:textColor="@color/modern_accent_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:id="@+id/modern_edit_binaries_container"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+
+                <Button
+                    android:id="@+id/btn_modern_attach_file"
+                    style="@style/Widget.Kp2a.ModernOutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:layout_marginTop="8dp"
+                    android:minHeight="40dp"
+                    android:text="@string/modern_attach_file"
+                    android:textSize="12sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

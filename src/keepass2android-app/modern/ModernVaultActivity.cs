@@ -1329,7 +1329,7 @@ namespace keepass2android.modern
           onOpenHistoryVersion: idx => EntryActivity.Launch(this, entry, -1, new NullTask(), null, idx),
           onExportAttachmentClicked: _ => EntryActivity.Launch(this, entry, 0, AppTask),
           onViewAttachmentClicked: _ => EntryActivity.Launch(this, entry, 0, AppTask),
-          onSaveAsTemplateClicked: null);
+          onSaveAsTemplateClicked: db.CanWrite ? () => ModernTemplateEditorActivity.LaunchFromEntry(this, entry) : null);
       _tabletDetailRenderer.Render(_detailHost);
     }
 
@@ -1479,11 +1479,7 @@ namespace keepass2android.modern
               }
               else if (chosen.IsBuiltIn)
               {
-                var mat = ModernTemplateDbAdapter.MaterializeBuiltInTemplateInMemory(db, App.Kp2a, chosen.Id, out string? err);
-                if (mat != null)
-                  EntryEditActivity.Launch(this, targetGroup, mat.Uuid, AppTask);
-                else
-                  App.Kp2a.ShowMessage(this, err ?? "Failed to create template", MessageSeverity.Error);
+                ModernEntryEditActivity.LaunchForBuiltInTemplate(this, targetGroup, chosen.Id, AppTask);
               }
             }
             else
@@ -1500,27 +1496,7 @@ namespace keepass2android.modern
       if (db == null)
         return;
 
-      var templates = ModernTemplateDbAdapter.GetTemplates(db);
-      var labels = templates.Select(t => $"{t.Name} ({t.Fields.Count} fields)").ToArray();
-      new MaterialAlertDialogBuilder(this)
-          .SetTitle(Resource.String.modern_templates_title)
-          .SetItems(labels, (s, args) =>
-          {
-            var chosen = templates[args.Which];
-            if (!db.CanWrite)
-              return;
-            PwGroup targetGroup = _currentFolder ?? db.Root;
-            if (chosen.EntryUuidBytes != null)
-              EntryEditActivity.Launch(this, targetGroup, new PwUuid(chosen.EntryUuidBytes), new NullTask());
-            else if (chosen.IsBuiltIn)
-            {
-              var mat = ModernTemplateDbAdapter.MaterializeBuiltInTemplateInMemory(db, App.Kp2a, chosen.Id, out _);
-              if (mat != null)
-                EntryEditActivity.Launch(this, targetGroup, mat.Uuid, new NullTask());
-            }
-          })
-          .SetNegativeButton(Android.Resource.String.Cancel, (s, e) => { })
-          .Show();
+      ModernTemplateManagerActivity.Launch(this, _currentFolder);
     }
 
     private void ShowVaultSwitcherDialog()
