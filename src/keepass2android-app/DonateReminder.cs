@@ -209,6 +209,9 @@ namespace keepass2android
 
     public static void ShowDonateReminderIfAppropriate(Activity context)
     {
+      if (!Util.HasDonationOption)
+        return;
+
       ISharedPreferences prefs = PreferenceManager.GetDefaultSharedPreferences(context);
       if (prefs.GetBoolean(context.GetString(Resource.String.NoDonationReminder_key), false))
         return;

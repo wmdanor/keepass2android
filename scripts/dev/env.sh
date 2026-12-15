@@ -15,7 +15,15 @@ if [[ -d "$HOME/.local/bin" ]]; then
     esac
 fi
 
-export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-/opt/android-sdk}"
+if [[ -z "${ANDROID_SDK_ROOT:-}" ]]; then
+    for candidate in "${ANDROID_HOME:-}" "$HOME/Android/Sdk" "/opt/android-sdk" "/usr/local/lib/android/sdk"; do
+        if [[ -n "$candidate" && -d "$candidate" ]]; then
+            export ANDROID_SDK_ROOT="$candidate"
+            break
+        fi
+    done
+    export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-/opt/android-sdk}"
+fi
 export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
 
 if [[ -z "${ANDROID_NDK_ROOT:-}" ]]; then
@@ -28,8 +36,22 @@ if [[ -z "${ANDROID_NDK_ROOT:-}" ]]; then
         fi
     fi
 fi
+if [[ -n "${ANDROID_NDK_ROOT:-}" ]]; then
+    export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_ROOT}"
+fi
 
-if [[ -d "/usr/lib/jvm/java-17-openjdk-amd64" ]]; then
-    export JAVA_HOME="/usr/lib/jvm/java-17-openjdk-amd64"
-    export PATH="$JAVA_HOME/bin:$PATH"
+if [[ -z "${JAVA_HOME:-}" || ! -d "${JAVA_HOME:-}" || "$JAVA_HOME" != *17* ]]; then
+    for jdk in "/usr/lib/jvm/java-17-openjdk-amd64" "/usr/lib/jvm/java-17-openjdk" "/usr/lib/jvm/temurin-17-jdk-amd64"; do
+        if [[ -d "$jdk" ]]; then
+            export JAVA_HOME="$jdk"
+            break
+        fi
+    done
+fi
+
+if [[ -n "${JAVA_HOME:-}" && -d "$JAVA_HOME/bin" ]]; then
+    case ":$PATH:" in
+        "$JAVA_HOME/bin:"*|*":$JAVA_HOME/bin:"*) ;;
+        *) export PATH="$JAVA_HOME/bin:$PATH" ;;
+    esac
 fi

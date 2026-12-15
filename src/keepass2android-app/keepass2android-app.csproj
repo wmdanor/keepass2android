@@ -1,8 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <RuntimeIdentifiers Condition="'$(RuntimeIdentifier)' == ''">android-arm;android-arm64;android-x86;android-x64</RuntimeIdentifiers>
+    <AndroidAllAbis Condition="'$(AndroidAllAbis)' == ''">false</AndroidAllAbis>
+    <RuntimeIdentifiers Condition="'$(RuntimeIdentifier)' == '' And '$(AndroidAllAbis)' != 'true'">android-arm64</RuntimeIdentifiers>
+    <RuntimeIdentifiers Condition="'$(RuntimeIdentifier)' == '' And '$(AndroidAllAbis)' == 'true'">android-arm;android-arm64;android-x86;android-x64</RuntimeIdentifiers>
     <_AndroidBuildRuntimeIdentifiersInParallel Condition="'$(_AndroidBuildRuntimeIdentifiersInParallel)' == ''">false</_AndroidBuildRuntimeIdentifiersInParallel>
-  </PropertyGroup>  
+  </PropertyGroup>
   <PropertyGroup>
     <TargetFramework>net9.0-android</TargetFramework>
     <SupportedOSPlatformVersion>21</SupportedOSPlatformVersion>
@@ -15,17 +17,16 @@
     <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DefineConstants Condition="'$(Flavor)'=='NoNet'">NO_QR_SCANNER;EXCLUDE_JAVAFILESTORAGE;NoNet</DefineConstants>
-    <ModernSideBySide Condition="'$(ModernSideBySide)'==''">false</ModernSideBySide>
+    <ModernSideBySide Condition="'$(ModernSideBySide)'==''">true</ModernSideBySide>
     <ApplicationId Condition="'$(ModernSideBySide)'=='true' And '$(Flavor)'!='NoNet'">keepass2android.modern</ApplicationId>
     <ApplicationId Condition="'$(ModernSideBySide)'=='true' And '$(Flavor)'=='NoNet'">keepass2android.modern_nonet</ApplicationId>
     <DefineConstants Condition="'$(ModernSideBySide)'=='true'">$(DefineConstants);MODERN_SIDE_BY_SIDE</DefineConstants>
     <!-- DonationMode controls where the donate menu option and the donate link in the changelog lead to
          (does not affect the fullscreen donate reminder):
-           None:    donate menu option and changelog link are hidden
+           None:    donate menu option and changelog link are hidden (default for personal fork)
            Web:     they open the donation web page (for builds distributed outside of Google Play)
-           Billing: they open the in-app donation screen using Google Play Billing (for the Google Play build)
-         Defaults to Web, so it also applies to Visual Studio builds; pass e.g. -p:DonationMode=None to change. -->
-    <DonationMode Condition="'$(DonationMode)'==''">Web</DonationMode>
+           Billing: they open the in-app donation screen using Google Play Billing (for the Google Play build) -->
+    <DonationMode Condition="'$(DonationMode)'==''">None</DonationMode>
     <DefineConstants Condition="'$(DonationMode)'=='Web'">$(DefineConstants);DONATION_WEB</DefineConstants>
     <DefineConstants Condition="'$(DonationMode)'=='Billing'">$(DefineConstants);DONATION_BILLING</DefineConstants>
   </PropertyGroup>
@@ -740,16 +741,16 @@
     <Folder Include="Resources\drawable-xxhdpi\" />
     <Folder Include="Resources\drawable-xxxhdpi\" />
   </ItemGroup>
-  <ItemGroup>
+  <ItemGroup Condition="'$(AndroidAllAbis)' == 'true' Or ('$(RuntimeIdentifier)' == '' And '$(RuntimeIdentifiers)' == 'android-arm64') Or '$(RuntimeIdentifier)' == 'android-arm64'">
     <AndroidNativeLibrary Include="..\java\argon2\libs\arm64-v8a\libargon2.so" Link="arm64-v8a\libargon2.so" />
   </ItemGroup>
-  <ItemGroup>
+  <ItemGroup Condition="'$(AndroidAllAbis)' == 'true' Or '$(RuntimeIdentifier)' == 'android-arm'">
     <AndroidNativeLibrary Include="..\java\argon2\libs\armeabi-v7a\libargon2.so" Link="armeabi-v7a\libargon2.so" />
   </ItemGroup>
-  <ItemGroup>
+  <ItemGroup Condition="'$(AndroidAllAbis)' == 'true' Or '$(RuntimeIdentifier)' == 'android-x86'">
     <AndroidNativeLibrary Include="..\java\argon2\libs\x86\libargon2.so" Link="x86\libargon2.so" />
   </ItemGroup>
-  <ItemGroup>
+  <ItemGroup Condition="'$(AndroidAllAbis)' == 'true' Or '$(RuntimeIdentifier)' == 'android-x64'">
     <AndroidNativeLibrary Include="..\java\argon2\libs\x86_64\libargon2.so" Link="x86_64\libargon2.so" />
   </ItemGroup>
   <ItemGroup>

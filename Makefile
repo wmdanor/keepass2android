@@ -100,14 +100,20 @@ else
   $(warning Configuration environment variable not set.)
 endif
 
+DonationMode ?= None
+ModernSideBySide ?= true
+AndroidAllAbis ?= false
+
 #append DonationMode=None|Web|Billing to the 'make' call to select where the donate menu option leads to:
-#  None: hidden, Web: donation web page (default), Billing: in-app donation via Google Play Billing (Google Play build only)
-ifneq ($(DonationMode),)
-  DOTNET_PARAM += -p:DonationMode="$(DonationMode)"
+#  None: hidden (default), Web: donation web page, Billing: in-app donation via Google Play Billing
+DOTNET_PARAM += -p:DonationMode="$(DonationMode)" -p:ModernSideBySide="$(ModernSideBySide)"
+
+ifeq ($(AndroidAllAbis),true)
+  DOTNET_PARAM += -p:AndroidAllAbis=true
 endif
 
-ifeq ($(ModernSideBySide),true)
-  DOTNET_PARAM += -p:ModernSideBySide=true
+ifneq ($(RuntimeIdentifier),)
+  DOTNET_PARAM += -p:RuntimeIdentifier="$(RuntimeIdentifier)"
 endif
 
 DELETE_MANIFEST_LINK :=
@@ -296,15 +302,14 @@ $(OUTPUT_PluginQR): $(INPUT_PluginQR)
 
 ##### Nuget Dependencies
 
-nuget: stamp.nuget_$(Flavor)
-stamp.nuget_$(Flavor): src/KeePass.sln $(wildcard src/*/*.csproj) $(wildcard src/*/packages.config)
-ifeq ($(shell $(WHICH) nuget),)
-	$(error "nuget" command not found. Check it is in your PATH)
-endif
+nuget: stamp.nuget_$(Flavor)_$(ModernSideBySide)_$(DonationMode)
+stamp.nuget_$(Flavor)_$(ModernSideBySide)_$(DonationMode): src/KeePass.sln $(wildcard src/*/*.csproj) $(wildcard src/*/packages.config)
 	$(RMFILE) stamp.nuget_*
+ifneq ($(shell $(WHICH) nuget),)
 	nuget restore src/KeePass.sln
+endif
 	$(DOTNET) restore src/KeePass.sln $(DOTNET_PARAM) -p:RestorePackagesConfig=true
-	@echo "" > stamp.nuget_$(Flavor)
+	@echo "" > stamp.nuget_$(Flavor)_$(ModernSideBySide)_$(DonationMode)
 
 manifestlink:
 	$(info Creating hardlink for manifest of Flavor: $(Flavor))

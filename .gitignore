@@ -179,3 +179,8 @@ src/java/Keepass2AndroidPluginSDK2/build/generated/mockable-Google-Inc.-Google-A
 *.dtbcache.json
 /src/keepass2android-app/AndroidManifest.xml
 .claude/
+*.keystore
+*.jks
+keystore.env
+/dist/
+/stamp.nuget_*

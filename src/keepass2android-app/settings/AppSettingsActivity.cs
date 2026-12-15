@@ -483,7 +483,7 @@ namespace keepass2android
       {
         ISharedPreferences prefs = PreferenceManager.GetDefaultSharedPreferences(ctx);
 
-        if (!prefs.GetBoolean("DismissedDonateReminder", false))
+        if (!Util.HasDonationOption || !prefs.GetBoolean("DismissedDonateReminder", false))
         {
           screen.RemovePreference(preference);
         }
