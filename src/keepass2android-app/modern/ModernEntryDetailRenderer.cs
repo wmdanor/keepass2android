@@ -442,7 +442,7 @@ namespace keepass2android.modern
       var totpCheck = new Kp2aTotp().TryGetTotpData(new PwEntryOutput(_entry, _db));
       if (totpCheck != null && totpCheck.IsTotpEntry)
       {
-        var btn = CreateSmallButton(_activity.GetString(Resource.String.modern_copy_totp), isPrimary: false);
+        var btn = ModernUiWidgets.CreateButton(_activity, _activity.GetString(Resource.String.modern_copy_totp), ModernButtonVariant.Tonal, textSizeSp: 12f, minHeightDp: 34, horizPadDp: 12);
         btn.Click += (s, e) =>
         {
           var current = new Kp2aTotp().TryGetTotpData(new PwEntryOutput(_entry, _db));
@@ -506,6 +506,8 @@ namespace keepass2android.modern
         Indeterminate = false,
         Max = 30
       };
+      _totpProgressBar.ProgressTintList = Android.Content.Res.ColorStateList.ValueOf(ColorToken(Resource.Color.modern_totp_accent));
+      _totpProgressBar.ProgressBackgroundTintList = Android.Content.Res.ColorStateList.ValueOf(ColorToken(Resource.Color.modern_divider));
       card.AddView(_totpProgressBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Dp(6)) { BottomMargin = Dp(10) });
 
       var actionsRow = new LinearLayout(_activity) { Orientation = Orientation.Horizontal };
@@ -1007,9 +1009,22 @@ namespace keepass2android.modern
 
           if (_onOpenHistoryVersion != null)
           {
+            var outValue = new Android.Util.TypedValue();
+            if (_activity.Theme?.ResolveAttribute(Android.Resource.Attribute.SelectableItemBackground, outValue, true) == true)
+              row.SetBackgroundResource(outValue.ResourceId);
             row.Clickable = true;
             row.Focusable = true;
             row.Click += (s, e) => _onOpenHistoryVersion.Invoke(historyIdx);
+
+            var chevron = new ImageView(_activity);
+            chevron.SetImageResource(Resource.Drawable.baseline_keyboard_arrow_right_24);
+            chevron.SetColorFilter(ColorToken(Resource.Color.modern_text_hint), Android.Graphics.PorterDuff.Mode.SrcIn);
+            var chevLp = new LinearLayout.LayoutParams(Dp(20), Dp(20))
+            {
+              MarginStart = Dp(8),
+              Gravity = GravityFlags.CenterVertical
+            };
+            row.AddView(chevron, chevLp);
           }
 
           card.AddView(row);
@@ -1236,31 +1251,14 @@ namespace keepass2android.modern
       return pill;
     }
 
-    private Button CreateSmallButton(string text, bool isPrimary)
-    {
-      var btn = new Button(_activity)
-      {
-        Text = text,
-        TextSize = 12f
-      };
-      btn.SetAllCaps(false);
-      btn.SetMinHeight(Dp(34));
-      btn.SetMinimumHeight(Dp(34));
-      btn.SetMinWidth(0);
-      btn.SetMinimumWidth(0);
-      btn.SetPadding(Dp(10), Dp(4), Dp(10), Dp(4));
-      if (isPrimary)
-      {
-        btn.SetBackgroundColor(ColorToken(Resource.Color.modern_accent_primary));
-        btn.SetTextColor(ColorToken(Resource.Color.modern_on_accent));
-      }
-      else
-      {
-        btn.SetBackgroundResource(Resource.Drawable.modern_pill_bg);
-        btn.SetTextColor(ColorToken(Resource.Color.modern_on_accent_soft));
-      }
-      return btn;
-    }
+    private Button CreateSmallButton(string text, bool isPrimary) =>
+        ModernUiWidgets.CreateButton(
+            _activity,
+            text,
+            isPrimary ? ModernButtonVariant.Primary : ModernButtonVariant.Outlined,
+            textSizeSp: 12f,
+            minHeightDp: 34,
+            horizPadDp: 12);
 
     private LinearLayout.LayoutParams CardLayoutParams() =>
         new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)

@@ -180,10 +180,11 @@ namespace keepass2android
 
     public void ApplyDialogTheme()
     {
-
       _activity.SetTheme(Resource.Style.Kp2aTheme_Dialog);
-
-
+      if (keepass2android.modern.UiInterfacePreference.IsModern(_activity) && !DynamicColorsPref())
+      {
+        _activity.Theme.ApplyStyle(Resource.Style.ThemeOverlay_Kp2a_ModernPalette, true);
+      }
     }
 
 

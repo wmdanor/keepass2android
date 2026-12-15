@@ -190,9 +190,9 @@ namespace keepass2android.modern
         if (db.CanWrite)
         {
           var actionsRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-          actionsRow.SetPadding(0, Dp(10), 0, 0);
+          actionsRow.SetPadding(0, Dp(12), 0, 0);
 
-          var useBtn = CreatePillBtn(GetString(Resource.String.modern_use_template), primary: true);
+          var useBtn = ModernUiWidgets.CreateButton(this, GetString(Resource.String.modern_use_template), ModernButtonVariant.Primary, textSizeSp: 12f, minHeightDp: 36, horizPadDp: 12);
           useBtn.Click += (s, e) =>
           {
             if (tmpl.EntryUuidBytes != null)
@@ -202,11 +202,11 @@ namespace keepass2android.modern
           };
           actionsRow.AddView(useBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginEnd = Dp(8) });
 
-          var editBtn = CreatePillBtn(GetString(tmpl.IsBuiltIn ? Resource.String.modern_customize_template : Resource.String.menu_edit), primary: false);
+          var editBtn = ModernUiWidgets.CreateButton(this, GetString(tmpl.IsBuiltIn ? Resource.String.modern_customize_template : Resource.String.menu_edit), ModernButtonVariant.Tonal, textSizeSp: 12f, minHeightDp: 36, horizPadDp: 12);
           editBtn.Click += (s, e) => ModernTemplateEditorActivity.LaunchEdit(this, tmpl.Id, duplicate: false);
           actionsRow.AddView(editBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginEnd = Dp(8) });
 
-          var dupBtn = CreatePillBtn(GetString(Resource.String.modern_duplicate_template), primary: false);
+          var dupBtn = ModernUiWidgets.CreateButton(this, GetString(Resource.String.modern_duplicate_template), ModernButtonVariant.Outlined, textSizeSp: 12f, minHeightDp: 36, horizPadDp: 12);
           dupBtn.Click += (s, e) => ModernTemplateEditorActivity.LaunchEdit(this, tmpl.Id, duplicate: true);
           actionsRow.AddView(dupBtn);
 
@@ -218,26 +218,6 @@ namespace keepass2android.modern
           BottomMargin = Dp(10)
         });
       }
-    }
-
-    private Button CreatePillBtn(string text, bool primary)
-    {
-      var btn = new Button(this) { Text = text, TextSize = 12f };
-      btn.SetAllCaps(false);
-      btn.SetMinHeight(Dp(34));
-      btn.SetMinimumHeight(Dp(34));
-      btn.SetPadding(Dp(12), Dp(4), Dp(12), Dp(4));
-      if (primary)
-      {
-        btn.SetBackgroundColor(ColorToken(Resource.Color.modern_accent_primary));
-        btn.SetTextColor(ColorToken(Resource.Color.modern_on_accent));
-      }
-      else
-      {
-        btn.SetBackgroundResource(Resource.Drawable.modern_pill_bg);
-        btn.SetTextColor(ColorToken(Resource.Color.modern_on_accent_soft));
-      }
-      return btn;
     }
 
     private Color ColorToken(int res) => new Color(ContextCompat.GetColor(this, res));

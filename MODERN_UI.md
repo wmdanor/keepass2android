@@ -80,12 +80,12 @@ On a Linux workstation with `.NET 9 SDK` (`dotnet workload install android`), `O
 - **Database Switcher (`SelectCurrentDbActivity`)**: Modern vault cards with recent database metadata, open/create actions, and dark/light surface styling.
 - **Master Unlock (`PasswordActivity`) & QuickUnlock (`QuickUnlock`)**: Clean card-framed unlock forms preserving every Classic keyfile, YubiKey, Biometric, and QuickUnlock capability with keyboard learning disabled (`flagNoPersonalizedLearning`).
 - **Vault Home (`ModernVaultActivity`)**:
-  - **Phones (`modern_vault.xml`)**: Pinned top vault switcher pill + sync/lock/overflow bar, live search bar with syntax help (`?`), and 4-tab `BottomNavigationView`:
-    - **Items**: Favorites + active vault entries + inline sort/filter chips
-    - **Categories**: Passwords, Logins, TOTP / 2FA, Passkeys, Attachments, Expiring Soon, Weak Passwords, Trash, Tags, and Template categories
-    - **Folders**: Hierarchical folder drill-down + breadcrumbs
-    - **Tools**: Live Random & Diceware Passphrase generator (`PassphraseGeneratorEngine` + `Wordlist.DefaultWords`), Vault Password Health metrics (`PasswordHealthEvaluator`), and Template Manager / Settings shortcuts
+  - **Phones (`modern_vault.xml`)**: Pinned top vault switcher pill + sync/lock/overflow bar, live search bar with syntax help (`?`), and unified 3-tab `BottomNavigationView`:
+    - **Items**: Flat vault entry feed with a visible horizontal **Quick Filter Chip bar** (`All`, `Favorites`, `Logins`, `2FA`, `Passkeys`, and active vault templates). **Double-tapping `Items`** focuses search and opens the soft keyboard; single re-tap scrolls to top.
+    - **Browse**: Self-contained organization directory combining **Item Types & Templates** (`Favorites`, `Logins`, `2FA`, `Passkeys`, Templates, `Manage Templates…`), **Folders** (excluding internal `EntryTemplatesGroup` and `RecycleBin`), **Tags**, and **Watchtower & Trash** (`Weak`, `Reused`, `Expired`, `Expiring Within 30 Days`, `Recycle Bin`). All drill-downs stay inside **Browse**, **re-tapping `Browse`** immediately pops back to Browse root, and context-aware `+` adapts to the active folder or template.
+    - **Tools**: Live Random & Diceware Passphrase generator (`PassphraseGeneratorEngine` + `Wordlist.DefaultWords`), clickable Vault Password Health metrics (`PasswordHealthEvaluator` drilling cleanly into Browse), and Template / Settings shortcuts.
   - **Tablets / Foldables (`layout-sw600dp/modern_vault.xml`)**: `NavigationRailView` + `380dp` master list pane + live right-hand detail pane driven by shared `ModernEntryDetailRenderer`.
+  - See [docs/CROSS_PLATFORM_UX_DECISIONS.md](docs/CROSS_PLATFORM_UX_DECISIONS.md) for the shared Android ↔ desktop (`wmdanor/keepassxc`) navigation and KDBX UX specification.
 - **Entry Detail (`ModernEntryActivity` + `ModernEntryDetailRenderer`)**:
   - Card-grouped Header, Quick Actions (`Copy Username`, `Copy Password`, `Copy 2FA`, `Open URL`), Live TOTP card with 1-second countdown + `QRCoder` setup QR modal, Passkey (`KPEX_PASSKEY_*`) card, template/ordered custom fields card, Additional URLs (`KP2A_URL_*`), plain-text Notes card, Attachments (image preview + SAF `ActionCreateDocument` export), and Entry History snapshots (`Restore Version` / `Delete Snapshot`).
 - **Entry Editor (`ModernEntryEditActivity`)**:

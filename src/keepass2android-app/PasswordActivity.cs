@@ -1120,8 +1120,15 @@ namespace keepass2android
     private void InitializeOtpSecretSpinner()
     {
       Spinner spinner = FindViewById<Spinner>(Resource.Id.otpsecret_format_spinner);
-      ArrayAdapter<String> spinnerArrayAdapter = new ArrayAdapter<String>(this, Android.Resource.Layout.SimpleSpinnerDropDownItem, EncodingUtil.Formats);
-      spinner.Adapter = spinnerArrayAdapter;
+      if (keepass2android.modern.UiInterfacePreference.IsModern(this))
+      {
+        keepass2android.modern.ModernUiWidgets.StyleSpinner(this, spinner, EncodingUtil.Formats);
+      }
+      else
+      {
+        ArrayAdapter<String> spinnerArrayAdapter = new ArrayAdapter<String>(this, Android.Resource.Layout.SimpleSpinnerDropDownItem, EncodingUtil.Formats);
+        spinner.Adapter = spinnerArrayAdapter;
+      }
     }
 
     private bool GetIocFromOtpIntent(Bundle savedInstanceState, Intent i)
@@ -1256,7 +1263,18 @@ namespace keepass2android
         else if (KeyProviderTypes.Contains(KeyProviders.ChallengeXC))
           spinnerPos = 6;
 
-        passwordModeSpinner.SetSelection(spinnerPos);
+        if (keepass2android.modern.UiInterfacePreference.IsModern(this))
+        {
+          keepass2android.modern.ModernUiWidgets.StyleSpinner(
+              this,
+              passwordModeSpinner,
+              Resources!.GetStringArray(Resource.Array.password_modes),
+              spinnerPos);
+        }
+        else
+        {
+          passwordModeSpinner.SetSelection(spinnerPos);
+        }
         passwordModeSpinner.ItemSelected += (sender, args) =>
         {
           KeyProviderTypes.Clear();

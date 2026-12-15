@@ -58,19 +58,30 @@ namespace keepass2android.modern
     public const string KeyGroupUuid = GroupBaseActivity.KeyEntry;
     public const string KeyInitialQuery = "modern_initial_query";
     private const string StateTabKey = "modern_tab";
-    private const string StateFilterKindKey = "modern_filter_kind";
-    private const string StateFilterTemplateKey = "modern_filter_template";
-    private const string StateFilterTagKey = "modern_filter_tag";
+    private const string StateItemsChipKindKey = "modern_items_chip_kind";
+    private const string StateItemsChipTemplateKey = "modern_items_chip_template";
+    private const string StateBrowseDrillKindKey = "modern_browse_drill_kind";
+    private const string StateBrowseFilterKindKey = "modern_browse_filter_kind";
+    private const string StateBrowseTemplateKey = "modern_browse_template";
+    private const string StateBrowseTagKey = "modern_browse_tag";
+    private const string StateBrowseExtraModeKey = "modern_browse_extra_mode";
     private const string StateFolderUuidKey = "modern_folder_uuid";
-    private const string StateExtraModeKey = "modern_extra_mode";
+    private const string StateSortOrderKey = "modern_sort_order";
     private const string StateQueryKey = "modern_query";
+    private const long DoubleTapThresholdMs = 400;
 
     private enum VaultTab
     {
       Items = 0,
-      Categories = 1,
-      Folders = 2,
-      Tools = 3
+      Browse = 1,
+      Tools = 2
+    }
+
+    private enum BrowseDrillKind
+    {
+      Root = 0,
+      Filter = 1,
+      Folder = 2
     }
 
     private enum ExtraHealthFilterMode
@@ -92,8 +103,18 @@ namespace keepass2android.modern
     }
 
     private VaultTab _activeTab = VaultTab.Items;
-    private readonly ModernVaultFilter _filter = new ModernVaultFilter();
-    private ExtraHealthFilterMode _extraHealthMode = ExtraHealthFilterMode.None;
+    private string _searchQuery = string.Empty;
+    private ModernSortOrder _sortOrder = ModernSortOrder.TitleAsc;
+
+    private ModernFilterKind _itemsChipKind = ModernFilterKind.AllItems;
+    private string? _itemsChipTemplateIdOrName;
+    private long _lastItemsTabTapMs;
+
+    private BrowseDrillKind _browseDrillKind = BrowseDrillKind.Root;
+    private ModernFilterKind _browseFilterKind = ModernFilterKind.AllItems;
+    private string? _browseTemplateIdOrName;
+    private string? _browseTagName;
+    private ExtraHealthFilterMode _browseExtraHealthMode = ExtraHealthFilterMode.None;
     private PwGroup? _currentFolder;
     private PwUuid? _selectedDetailUuid;
     private ModernEntryDetailRenderer? _tabletDetailRenderer;
@@ -108,9 +129,13 @@ namespace keepass2android.modern
     private View _searchContainer = null!;
     private EditText _searchInput = null!;
     private ImageButton _searchClearBtn = null!;
+    private View _itemsChipScroll = null!;
+    private LinearLayout _itemsChipRow = null!;
     private View _filterBar = null!;
     private TextView _filterLabel = null!;
+    private TextView _filterCountBadge = null!;
     private ImageButton _filterBackBtn = null!;
+    private Button _browseNewSubfolderBtn = null!;
     private View _taskBanner = null!;
     private TextView _taskMessage = null!;
     private Button _taskPrimaryBtn = null!;
@@ -199,12 +224,18 @@ namespace keepass2android.modern
       if (savedInstanceState != null)
       {
         AppTask = AppTask.GetTaskInOnCreate(savedInstanceState, Intent);
-        _activeTab = (VaultTab)savedInstanceState.GetInt(StateTabKey, 0);
-        _filter.Kind = (ModernFilterKind)savedInstanceState.GetInt(StateFilterKindKey, 0);
-        _filter.TemplateIdOrName = savedInstanceState.GetString(StateFilterTemplateKey);
-        _filter.TagName = savedInstanceState.GetString(StateFilterTagKey);
-        _filter.Query = savedInstanceState.GetString(StateQueryKey);
-        _extraHealthMode = (ExtraHealthFilterMode)savedInstanceState.GetInt(StateExtraModeKey, 0);
+        int savedTab = savedInstanceState.GetInt(StateTabKey, 0);
+        _activeTab = Enum.IsDefined(typeof(VaultTab), savedTab) ? (VaultTab)savedTab : VaultTab.Items;
+        _itemsChipKind = (ModernFilterKind)savedInstanceState.GetInt(StateItemsChipKindKey, 0);
+        _itemsChipTemplateIdOrName = savedInstanceState.GetString(StateItemsChipTemplateKey);
+        int savedDrill = savedInstanceState.GetInt(StateBrowseDrillKindKey, 0);
+        _browseDrillKind = Enum.IsDefined(typeof(BrowseDrillKind), savedDrill) ? (BrowseDrillKind)savedDrill : BrowseDrillKind.Root;
+        _browseFilterKind = (ModernFilterKind)savedInstanceState.GetInt(StateBrowseFilterKindKey, 0);
+        _browseTemplateIdOrName = savedInstanceState.GetString(StateBrowseTemplateKey);
+        _browseTagName = savedInstanceState.GetString(StateBrowseTagKey);
+        _browseExtraHealthMode = (ExtraHealthFilterMode)savedInstanceState.GetInt(StateBrowseExtraModeKey, 0);
+        _sortOrder = (ModernSortOrder)savedInstanceState.GetInt(StateSortOrderKey, 0);
+        _searchQuery = savedInstanceState.GetString(StateQueryKey) ?? string.Empty;
         string? folderHex = savedInstanceState.GetString(StateFolderUuidKey);
         _currentFolder = ResolveGroupFromHex(folderHex) ?? App.Kp2a.CurrentDb.Root;
       }
@@ -215,16 +246,18 @@ namespace keepass2android.modern
         _currentFolder = ResolveGroupFromHex(groupHex) ?? App.Kp2a.CurrentDb.Root;
         string? initialQuery = Intent.GetStringExtra(KeyInitialQuery);
         if (!string.IsNullOrEmpty(initialQuery))
-          _filter.Query = initialQuery;
+          _searchQuery = initialQuery;
         if (!string.IsNullOrEmpty(groupHex) && !_currentFolder.Equals(App.Kp2a.CurrentDb.Root))
         {
-          _activeTab = VaultTab.Folders;
+          _activeTab = VaultTab.Browse;
+          _browseDrillKind = BrowseDrillKind.Folder;
         }
       }
 
       if (AppTask is MoveElementsTask)
       {
-        _activeTab = VaultTab.Folders;
+        _activeTab = VaultTab.Browse;
+        _browseDrillKind = BrowseDrillKind.Folder;
       }
 
       BindViews();
@@ -233,10 +266,10 @@ namespace keepass2android.modern
       InitializeGeneratorUi();
       RegisterDataReceiver();
 
-      if (!string.IsNullOrEmpty(_filter.Query))
+      if (!string.IsNullOrEmpty(_searchQuery))
       {
-        _searchInput.Text = _filter.Query;
-        _searchInput.SetSelection(_filter.Query!.Length);
+        _searchInput.Text = _searchQuery;
+        _searchInput.SetSelection(_searchQuery.Length);
       }
 
       SyncNavSelection();
@@ -274,10 +307,14 @@ namespace keepass2android.modern
       _searchInput = FindViewById<EditText>(Resource.Id.modern_search_input)!;
       Util.SetNoPersonalizedLearning(_searchInput);
       _searchClearBtn = FindViewById<ImageButton>(Resource.Id.btn_search_clear)!;
+      _itemsChipScroll = FindViewById(Resource.Id.modern_items_chip_scroll)!;
+      _itemsChipRow = FindViewById<LinearLayout>(Resource.Id.modern_items_chip_row)!;
 
       _filterBar = FindViewById(Resource.Id.modern_filter_bar)!;
       _filterLabel = FindViewById<TextView>(Resource.Id.modern_filter_label)!;
+      _filterCountBadge = FindViewById<TextView>(Resource.Id.modern_filter_count_badge)!;
       _filterBackBtn = FindViewById<ImageButton>(Resource.Id.btn_filter_back)!;
+      _browseNewSubfolderBtn = FindViewById<Button>(Resource.Id.btn_browse_new_subfolder)!;
 
       _taskBanner = FindViewById(Resource.Id.modern_task_banner)!;
       _taskMessage = FindViewById<TextView>(Resource.Id.modern_task_message)!;
@@ -333,19 +370,72 @@ namespace keepass2android.modern
           _entryAdapter.ClearSelection();
           int id = args.Item.ItemId;
           if (id == Resource.Id.nav_modern_items)
-            _activeTab = VaultTab.Items;
-          else if (id == Resource.Id.nav_modern_categories)
-            _activeTab = VaultTab.Categories;
-          else if (id == Resource.Id.nav_modern_folders)
           {
-            _activeTab = VaultTab.Folders;
+            _activeTab = VaultTab.Items;
+            _lastItemsTabTapMs = SystemClock.ElapsedRealtime();
+          }
+          else if (id == Resource.Id.nav_modern_browse)
+          {
+            _activeTab = VaultTab.Browse;
             if (_currentFolder == null && App.Kp2a.CurrentDb != null)
               _currentFolder = App.Kp2a.CurrentDb.Root;
           }
           else if (id == Resource.Id.nav_modern_tools)
+          {
             _activeTab = VaultTab.Tools;
+          }
 
           RenderActiveTab();
+        };
+
+        _navBar.ItemReselected += (sender, args) =>
+        {
+          if (_suppressNavEvents)
+            return;
+
+          int id = args.Item.ItemId;
+          if (id == Resource.Id.nav_modern_items)
+          {
+            long nowMs = SystemClock.ElapsedRealtime();
+            if (nowMs - _lastItemsTabTapMs <= DoubleTapThresholdMs)
+            {
+              _lastItemsTabTapMs = 0;
+              FocusSearchAndShowKeyboard();
+            }
+            else
+            {
+              _lastItemsTabTapMs = nowMs;
+              _recyclerView.SmoothScrollToPosition(0);
+            }
+          }
+          else if (id == Resource.Id.nav_modern_browse)
+          {
+            _entryAdapter.ClearSelection();
+            if (AppTask is MoveElementsTask)
+            {
+              _currentFolder = App.Kp2a.CurrentDb?.Root;
+              _browseDrillKind = BrowseDrillKind.Folder;
+              UpdateTaskBanner();
+              RenderActiveTab();
+              _recyclerView.SmoothScrollToPosition(0);
+            }
+            else if (_browseDrillKind != BrowseDrillKind.Root)
+            {
+              _browseDrillKind = BrowseDrillKind.Root;
+              _browseExtraHealthMode = ExtraHealthFilterMode.None;
+              _currentFolder = App.Kp2a.CurrentDb?.Root;
+              RenderActiveTab();
+              _recyclerView.ScrollToPosition(0);
+            }
+            else
+            {
+              _recyclerView.SmoothScrollToPosition(0);
+            }
+          }
+          else if (id == Resource.Id.nav_modern_tools)
+          {
+            (_toolsScroll as AndroidX.Core.Widget.NestedScrollView)?.SmoothScrollTo(0, 0);
+          }
         };
       }
 
@@ -366,7 +456,7 @@ namespace keepass2android.modern
       _searchClearBtn.Click += (s, e) =>
       {
         _searchInput.Text = string.Empty;
-        _filter.Query = string.Empty;
+        _searchQuery = string.Empty;
         RenderActiveTab();
       };
 
@@ -374,17 +464,19 @@ namespace keepass2android.modern
       {
         string text = _searchInput.Text ?? string.Empty;
         _searchClearBtn.Visibility = string.IsNullOrEmpty(text) ? ViewStates.Gone : ViewStates.Visible;
-        _filter.Query = text;
-        if (_activeTab != VaultTab.Items && !string.IsNullOrEmpty(text))
-        {
-          _activeTab = VaultTab.Items;
-          SyncNavSelection();
-        }
+        _searchQuery = text;
         RenderActiveTab();
       };
 
       _filterBackBtn.Click += (s, e) => HandleFilterBackClick();
-      FindViewById(Resource.Id.btn_filter_clear)!.Click += (s, e) => ClearItemFilter();
+      _browseNewSubfolderBtn.Click += (s, e) =>
+      {
+        var db = App.Kp2a.CurrentDb;
+        if (db != null && db.CanWrite)
+          GroupEditActivity.Launch(this, _currentFolder ?? db.Root);
+        else
+          App.Kp2a.ShowMessage(this, GetString(Resource.String.FileReadOnlyMessagePre), MessageSeverity.Warning);
+      };
 
       FindViewById(Resource.Id.btn_task_cancel)!.Click += (s, e) => CancelAppTask();
       _taskPrimaryBtn.Click += (s, e) => ExecutePrimaryAppTaskAction();
@@ -402,7 +494,7 @@ namespace keepass2android.modern
       _entryAdapter.ItemClick += (item, pos) => OnEntryTapped(item, pos);
       _entryAdapter.ItemLongClick += (item, pos) =>
       {
-        if (App.Kp2a.CurrentDb?.CanWrite == true)
+        if (App.Kp2a.CurrentDb?.CanWrite == true && IsEntryAdapterActive())
         {
           _entryAdapter.ToggleSelection(item.Entry.Uuid);
           UpdateSelectionBanner();
@@ -410,12 +502,16 @@ namespace keepass2android.modern
       };
       _entryAdapter.MoreClick += (item, anchor) => ShowEntryContextMenu(item, anchor);
 
-      _categoryAdapter.CategoryClick += cat => OnCategorySelected(cat);
+      _categoryAdapter.CategoryClick += cat => OnBrowseRowSelected(cat);
+      _categoryAdapter.FolderMoreClick += (group, anchor) => ShowFolderContextMenu(group, anchor);
 
       _folderAdapter.FolderClick += group =>
       {
         _currentFolder = group;
+        _browseDrillKind = BrowseDrillKind.Folder;
+        UpdateTaskBanner();
         RenderActiveTab();
+        _recyclerView.ScrollToPosition(0);
       };
       _folderAdapter.FolderMoreClick += (group, anchor) => ShowFolderContextMenu(group, anchor);
       _folderAdapter.EntryClick += (item, pos) => OnEntryTapped(item, pos);
@@ -434,6 +530,20 @@ namespace keepass2android.modern
       FindViewById(Resource.Id.btn_tools_db_settings)!.Click += (s, e) => DatabaseSettingsActivity.Launch(this);
       FindViewById(Resource.Id.btn_tools_app_settings)!.Click += (s, e) => AppSettingsActivity.Launch(this);
       FindViewById(Resource.Id.btn_tools_classic)!.Click += (s, e) => SwitchToClassicUi();
+    }
+
+    private void FocusSearchAndShowKeyboard()
+    {
+      _searchInput.RequestFocus();
+      int len = _searchInput.Text?.Length ?? 0;
+      _searchInput.SetSelection(len);
+      _searchInput.Post(() =>
+      {
+        if (IsFinishing || IsDestroyed)
+          return;
+        var imm = GetSystemService(InputMethodService) as Android.Views.InputMethods.InputMethodManager;
+        imm?.ShowSoftInput(_searchInput, Android.Views.InputMethods.ShowFlags.Implicit);
+      });
     }
 
     private void InitializeGeneratorUi()
@@ -582,11 +692,15 @@ namespace keepass2android.modern
       base.OnSaveInstanceState(outState);
       AppTask.ToBundle(outState);
       outState.PutInt(StateTabKey, (int)_activeTab);
-      outState.PutInt(StateFilterKindKey, (int)_filter.Kind);
-      outState.PutString(StateFilterTemplateKey, _filter.TemplateIdOrName);
-      outState.PutString(StateFilterTagKey, _filter.TagName);
-      outState.PutString(StateQueryKey, _filter.Query);
-      outState.PutInt(StateExtraModeKey, (int)_extraHealthMode);
+      outState.PutInt(StateItemsChipKindKey, (int)_itemsChipKind);
+      outState.PutString(StateItemsChipTemplateKey, _itemsChipTemplateIdOrName);
+      outState.PutInt(StateBrowseDrillKindKey, (int)_browseDrillKind);
+      outState.PutInt(StateBrowseFilterKindKey, (int)_browseFilterKind);
+      outState.PutString(StateBrowseTemplateKey, _browseTemplateIdOrName);
+      outState.PutString(StateBrowseTagKey, _browseTagName);
+      outState.PutInt(StateBrowseExtraModeKey, (int)_browseExtraHealthMode);
+      outState.PutInt(StateSortOrderKey, (int)_sortOrder);
+      outState.PutString(StateQueryKey, _searchQuery);
       if (_currentFolder != null)
         outState.PutString(StateFolderUuidKey, _currentFolder.Uuid.ToHexString());
     }
@@ -706,7 +820,11 @@ namespace keepass2android.modern
         return;
 
       if (_currentFolder == null || !db.GroupsById.ContainsKey(_currentFolder.Uuid))
+      {
         _currentFolder = db.Root;
+        if (_activeTab == VaultTab.Browse && _browseDrillKind == BrowseDrillKind.Folder)
+          _browseDrillKind = BrowseDrillKind.Root;
+      }
 
       UpdateVaultHeader(db);
 
@@ -838,9 +956,13 @@ namespace keepass2android.modern
       }
     }
 
+    private bool IsEntryAdapterActive() =>
+        _activeTab == VaultTab.Items
+        || (_activeTab == VaultTab.Browse && _browseDrillKind == BrowseDrillKind.Filter);
+
     private void UpdateSelectionBanner()
     {
-      if (_entryAdapter.IsSelectionMode && _activeTab == VaultTab.Items)
+      if (_entryAdapter.IsSelectionMode && IsEntryAdapterActive())
       {
         _selectionBar.Visibility = ViewStates.Visible;
         _selectionCount.Text = $"{_entryAdapter.SelectedCount} selected";
@@ -864,6 +986,7 @@ namespace keepass2android.modern
       if (_activeTab == VaultTab.Tools)
       {
         _searchContainer.Visibility = ViewStates.Gone;
+        _itemsChipScroll.Visibility = ViewStates.Gone;
         _filterBar.Visibility = ViewStates.Gone;
         _recyclerView.Visibility = ViewStates.Gone;
         _emptyState.Visibility = ViewStates.Gone;
@@ -877,38 +1000,77 @@ namespace keepass2android.modern
       _searchContainer.Visibility = ViewStates.Visible;
       _fabAdd.Visibility = db.CanWrite ? ViewStates.Visible : ViewStates.Gone;
 
-      if (_activeTab == VaultTab.Categories)
+      if (_activeTab == VaultTab.Items)
       {
         _filterBar.Visibility = ViewStates.Gone;
-        _selectionBar.Visibility = ViewStates.Gone;
-        var categories = BuildCategories(db);
-        _recyclerView.SetAdapter(_categoryAdapter);
-        _categoryAdapter.SubmitList(db, categories);
-        _recyclerView.Visibility = categories.Count > 0 ? ViewStates.Visible : ViewStates.Gone;
-        _emptyState.Visibility = categories.Count == 0 ? ViewStates.Visible : ViewStates.Gone;
+        _itemsChipScroll.Visibility = ViewStates.Visible;
+        RebuildItemsFilterChips(db);
+        RenderFilteredEntryList(
+            db,
+            _itemsChipKind,
+            _itemsChipTemplateIdOrName,
+            tagName: null,
+            ExtraHealthFilterMode.None,
+            compact,
+            maskNotes);
         return;
       }
 
-      if (_activeTab == VaultTab.Folders)
+      // VaultTab.Browse
+      _itemsChipScroll.Visibility = ViewStates.Gone;
+
+      if (_browseDrillKind == BrowseDrillKind.Root)
+      {
+        _filterBar.Visibility = ViewStates.Gone;
+        _selectionBar.Visibility = ViewStates.Gone;
+        var rows = BuildBrowseDirectory(db, _searchQuery);
+        _recyclerView.SetAdapter(_categoryAdapter);
+        _categoryAdapter.SubmitList(db, rows);
+        _recyclerView.Visibility = rows.Count > 0 ? ViewStates.Visible : ViewStates.Gone;
+        _emptyState.Visibility = rows.Count == 0 ? ViewStates.Visible : ViewStates.Gone;
+        if (rows.Count == 0)
+        {
+          _emptyTitle.Text = GetString(Resource.String.modern_no_items);
+          _emptySubtitle.Text = GetString(Resource.String.modern_no_items_hint);
+        }
+        return;
+      }
+
+      if (_browseDrillKind == BrowseDrillKind.Folder)
       {
         _selectionBar.Visibility = ViewStates.Gone;
         PwGroup folder = _currentFolder ?? db.Root;
-        bool isRoot = folder.ParentGroup == null;
-        _filterBar.Visibility = !isRoot ? ViewStates.Visible : ViewStates.Gone;
+        PwGroup? templatesGroup = ModernTemplateDbAdapter.GetEntryTemplatesGroup(db);
+        PwGroup? binGroup = ModernTemplateDbAdapter.GetRecycleBinGroup(db);
+        string trimmedQuery = (_searchQuery ?? string.Empty).Trim();
+        bool hasQuery = !string.IsNullOrEmpty(trimmedQuery);
+
+        _filterBar.Visibility = ViewStates.Visible;
+        _browseNewSubfolderBtn.Visibility = db.CanWrite ? ViewStates.Visible : ViewStates.Gone;
         _filterLabel.Text = BuildFolderPath(folder);
 
         var rows = new List<ModernFolderRowItem>();
         foreach (PwGroup sub in folder.Groups.OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase))
         {
+          if (sub == null || sub.Equals(templatesGroup) || sub.Equals(binGroup) || ModernTemplateDbAdapter.IsRecycled(db, sub))
+            continue;
+          if (hasQuery && !sub.Name.Contains(trimmedQuery, StringComparison.OrdinalIgnoreCase))
+            continue;
           rows.Add(new ModernFolderRowItem { Group = sub });
         }
+
         var summaryMap = _allCachedItems.ToDictionary(i => i.Entry.Uuid, i => i);
         foreach (PwEntry entry in folder.Entries.OrderBy(e => e.Strings.ReadSafe(PwDefs.TitleField), StringComparer.OrdinalIgnoreCase))
         {
-          if (summaryMap.TryGetValue(entry.Uuid, out var rowItem))
-            rows.Add(new ModernFolderRowItem { Entry = rowItem });
+          if (!summaryMap.TryGetValue(entry.Uuid, out var rowItem))
+            continue;
+          if (hasQuery && !ModernVaultFilterEngine.MatchesQuery(rowItem.Summary, _searchQuery))
+            continue;
+          rows.Add(new ModernFolderRowItem { Entry = rowItem });
         }
 
+        _filterCountBadge.Text = rows.Count.ToString();
+        _filterCountBadge.Visibility = ViewStates.Visible;
         _recyclerView.SetAdapter(_folderAdapter);
         _folderAdapter.SubmitList(db, rows, compact, maskNotes, _selectedDetailUuid);
         bool hasAny = rows.Count > 0;
@@ -922,12 +1084,44 @@ namespace keepass2android.modern
         return;
       }
 
-      // VaultTab.Items
-      UpdateFilterBarForItems();
+      // BrowseDrillKind.Filter
+      _filterBar.Visibility = ViewStates.Visible;
+      _browseNewSubfolderBtn.Visibility = ViewStates.Gone;
+      _filterLabel.Text = BuildBrowseFilterTitle();
+      int count = RenderFilteredEntryList(
+          db,
+          _browseFilterKind,
+          _browseTemplateIdOrName,
+          _browseTagName,
+          _browseExtraHealthMode,
+          compact,
+          maskNotes);
+      _filterCountBadge.Text = count.ToString();
+      _filterCountBadge.Visibility = ViewStates.Visible;
+    }
+
+    private int RenderFilteredEntryList(
+        Database db,
+        ModernFilterKind kind,
+        string? templateIdOrName,
+        string? tagName,
+        ExtraHealthFilterMode extraHealthMode,
+        bool compact,
+        bool maskNotes)
+    {
+      var filter = new ModernVaultFilter
+      {
+        Kind = kind,
+        TemplateIdOrName = templateIdOrName,
+        TagName = tagName,
+        Query = _searchQuery,
+        SortOrder = _sortOrder
+      };
+
       var summaryLookup = _allCachedItems.ToDictionary(i => i.Summary.UuidHex, i => i, StringComparer.OrdinalIgnoreCase);
       var filteredSummaries = ModernVaultFilterEngine.FilterAndSort(
           _allCachedItems.Select(i => i.Summary),
-          _filter);
+          filter);
 
       var finalRows = new List<ModernEntryRowItem>();
       DateTime nowUtc = DateTime.UtcNow;
@@ -937,7 +1131,7 @@ namespace keepass2android.modern
         if (!summaryLookup.TryGetValue(summary.UuidHex, out var row))
           continue;
 
-        if (_extraHealthMode == ExtraHealthFilterMode.Reused)
+        if (extraHealthMode == ExtraHealthFilterMode.Reused)
         {
           string pwd = row.Entry.Strings.ReadSafe(PwDefs.PasswordField);
           if (string.IsNullOrEmpty(pwd) || pwd.StartsWith("{REF:", StringComparison.OrdinalIgnoreCase))
@@ -945,7 +1139,7 @@ namespace keepass2android.modern
           if (!_reusedDigests.Contains(PasswordHealthEvaluator.ComputeDigestKey(pwd)))
             continue;
         }
-        else if (_extraHealthMode == ExtraHealthFilterMode.ExpiringSoon)
+        else if (extraHealthMode == ExtraHealthFilterMode.ExpiringSoon)
         {
           if (!row.Entry.Expires || row.Entry.ExpiryTime.ToUniversalTime() <= nowUtc || row.Entry.ExpiryTime.ToUniversalTime() > expiringCutoffUtc)
             continue;
@@ -964,54 +1158,94 @@ namespace keepass2android.modern
         _emptyTitle.Text = GetString(Resource.String.modern_no_items);
         _emptySubtitle.Text = GetString(Resource.String.modern_no_items_hint);
       }
+      return finalRows.Count;
     }
 
-    private void UpdateFilterBarForItems()
+    private void RebuildItemsFilterChips(Database db)
     {
-      if (_filter.Kind == ModernFilterKind.AllItems && _extraHealthMode == ExtraHealthFilterMode.None)
+      _itemsChipRow.RemoveAllViews();
+      var active = _allCachedItems
+          .Where(i => !i.Summary.IsTemplateDefinition && !i.Summary.IsRecycled)
+          .Select(i => i.Summary)
+          .ToList();
+
+      void AddChip(string label, ModernFilterKind kind, string? templateKey)
       {
-        _filterBar.Visibility = ViewStates.Gone;
-        return;
+        bool activeChip = _itemsChipKind == kind
+            && (kind != ModernFilterKind.Template
+                || string.Equals(_itemsChipTemplateIdOrName, templateKey, StringComparison.OrdinalIgnoreCase));
+
+        var chip = ModernUiWidgets.CreateFilterChip(this, label, activeChip, () =>
+        {
+          if (activeChip && kind != ModernFilterKind.AllItems)
+          {
+            _itemsChipKind = ModernFilterKind.AllItems;
+            _itemsChipTemplateIdOrName = null;
+          }
+          else
+          {
+            _itemsChipKind = kind;
+            _itemsChipTemplateIdOrName = kind == ModernFilterKind.Template ? templateKey : null;
+          }
+          RenderActiveTab();
+        });
+        _itemsChipRow.AddView(chip);
       }
 
-      _filterBar.Visibility = ViewStates.Visible;
-      if (_extraHealthMode == ExtraHealthFilterMode.Reused)
-        _filterLabel.Text = "Reused Passwords";
-      else if (_extraHealthMode == ExtraHealthFilterMode.ExpiringSoon)
-        _filterLabel.Text = "Expiring Within 30 Days";
-      else
+      AddChip(GetString(Resource.String.modern_chip_all), ModernFilterKind.AllItems, null);
+      AddChip(GetString(Resource.String.modern_chip_favorites), ModernFilterKind.Favorites, null);
+      AddChip(GetString(Resource.String.modern_chip_logins), ModernFilterKind.LoginItems, null);
+      AddChip(GetString(Resource.String.modern_chip_totp), ModernFilterKind.OneTimePasswords, null);
+      AddChip(GetString(Resource.String.modern_chip_passkeys), ModernFilterKind.Passkeys, null);
+
+      var templates = ModernTemplateDbAdapter.GetTemplates(db);
+      foreach (var t in templates)
       {
-        _filterLabel.Text = _filter.Kind switch
-        {
-          ModernFilterKind.Favorites => "Favorites",
-          ModernFilterKind.LoginItems => "Logins",
-          ModernFilterKind.OneTimePasswords => "Two-Factor (2FA)",
-          ModernFilterKind.Passkeys => "Passkeys",
-          ModernFilterKind.WeakPasswords => "Weak Passwords",
-          ModernFilterKind.Expired => "Expired",
-          ModernFilterKind.RecycleBin => "Recycle Bin",
-          ModernFilterKind.Template => _filter.TemplateIdOrName ?? "Template",
-          ModernFilterKind.Tag => $"Tag: {_filter.TagName}",
-          _ => GetString(Resource.String.modern_tab_all_items)
-        };
+        string tmplKey = t.IsBuiltIn ? t.Name : t.Id;
+        bool isSelected = _itemsChipKind == ModernFilterKind.Template
+            && string.Equals(_itemsChipTemplateIdOrName, tmplKey, StringComparison.OrdinalIgnoreCase);
+        if (isSelected || active.Any(s => ModernVaultFilterEngine.MatchesTemplateFilter(s, tmplKey)))
+          AddChip(t.Name, ModernFilterKind.Template, tmplKey);
       }
     }
 
-    private List<ModernCategoryRowItem> BuildCategories(Database db)
+    private string BuildBrowseFilterTitle()
     {
-      var active = _allCachedItems.Where(i => !i.Summary.IsTemplateDefinition && !i.Summary.IsRecycled).Select(i => i.Summary).ToList();
-      var recycled = _allCachedItems.Count(i => !i.Summary.IsTemplateDefinition && i.Summary.IsRecycled);
+      if (_browseExtraHealthMode == ExtraHealthFilterMode.Reused)
+        return "Reused Passwords";
+      if (_browseExtraHealthMode == ExtraHealthFilterMode.ExpiringSoon)
+        return "Expiring Within 30 Days";
 
-      var result = new List<ModernCategoryRowItem>
+      return _browseFilterKind switch
       {
-        new ModernCategoryRowItem
-        {
-          SectionHeader = "Vault",
-          Title = GetString(Resource.String.modern_tab_all_items),
-          Count = active.Count,
-          DrawableResId = Resource.Drawable.ic_modern_items_24,
-          FilterKind = ModernFilterKind.AllItems
-        },
+        ModernFilterKind.Favorites => "Favorites",
+        ModernFilterKind.LoginItems => "Logins",
+        ModernFilterKind.OneTimePasswords => "Two-Factor (2FA)",
+        ModernFilterKind.Passkeys => "Passkeys",
+        ModernFilterKind.WeakPasswords => "Weak Passwords",
+        ModernFilterKind.Expired => "Expired",
+        ModernFilterKind.RecycleBin => "Recycle Bin",
+        ModernFilterKind.Template => _browseTemplateIdOrName ?? "Template",
+        ModernFilterKind.Tag => $"Tag: {_browseTagName}",
+        _ => GetString(Resource.String.modern_tab_all_items)
+      };
+    }
+
+    private List<ModernCategoryRowItem> BuildBrowseDirectory(Database db, string? searchQuery)
+    {
+      var active = _allCachedItems
+          .Where(i => !i.Summary.IsTemplateDefinition && !i.Summary.IsRecycled)
+          .Select(i => i.Summary)
+          .ToList();
+      int recycled = _allCachedItems.Count(i => !i.Summary.IsTemplateDefinition && i.Summary.IsRecycled);
+      PwGroup? templatesGroup = ModernTemplateDbAdapter.GetEntryTemplatesGroup(db);
+      PwGroup? binGroup = ModernTemplateDbAdapter.GetRecycleBinGroup(db);
+
+      var sections = new List<(string Header, List<ModernCategoryRowItem> Items)>();
+
+      // Section 1: Item Types & Templates
+      var typesAndTemplates = new List<ModernCategoryRowItem>
+      {
         new ModernCategoryRowItem
         {
           Title = "Favorites",
@@ -1039,51 +1273,66 @@ namespace keepass2android.modern
           Count = active.Count(s => s.HasPasskey),
           DrawableResId = Resource.Drawable.baseline_fingerprint_24,
           FilterKind = ModernFilterKind.Passkeys
-        },
-        new ModernCategoryRowItem
-        {
-          Title = "Weak Passwords",
-          Count = active.Count(s => s.IsWeak),
-          DrawableResId = Resource.Drawable.ic_modern_tools_24,
-          FilterKind = ModernFilterKind.WeakPasswords
-        },
-        new ModernCategoryRowItem
-        {
-          Title = "Expired",
-          Count = active.Count(s => s.IsExpired),
-          DrawableResId = Resource.Drawable.baseline_edit_calendar_24,
-          FilterKind = ModernFilterKind.Expired
         }
       };
 
-      if (recycled > 0)
-      {
-        result.Add(new ModernCategoryRowItem
-        {
-          Title = "Recycle Bin",
-          Count = recycled,
-          DrawableResId = Resource.Drawable.baseline_delete_24,
-          FilterKind = ModernFilterKind.RecycleBin
-        });
-      }
-
       var templates = ModernTemplateDbAdapter.GetTemplates(db);
-      for (int i = 0; i < templates.Count; i++)
+      foreach (var t in templates)
       {
-        var t = templates[i];
-        int matchCount = active.Count(s => ModernVaultFilterEngine.MatchesTemplateFilter(s, t.IsBuiltIn ? t.Name : t.Id));
-        result.Add(new ModernCategoryRowItem
+        string tmplKey = t.IsBuiltIn ? t.Name : t.Id;
+        int matchCount = active.Count(s => ModernVaultFilterEngine.MatchesTemplateFilter(s, tmplKey));
+        typesAndTemplates.Add(new ModernCategoryRowItem
         {
-          SectionHeader = i == 0 ? "Categories & Templates" : null,
           Title = t.Name,
           Count = matchCount,
           KeePassIconNumber = t.IconNumber,
           CustomIconUuid = t.CustomIconUuidBytes != null ? new PwUuid(t.CustomIconUuidBytes) : PwUuid.Zero,
           FilterKind = ModernFilterKind.Template,
-          TemplateIdOrName = t.IsBuiltIn ? t.Name : t.Id
+          TemplateIdOrName = tmplKey
         });
       }
 
+      typesAndTemplates.Add(new ModernCategoryRowItem
+      {
+        RowKind = ModernBrowseRowKind.ManageTemplates,
+        Title = GetString(Resource.String.modern_manage_templates_row),
+        ShowCount = false,
+        DrawableResId = Resource.Drawable.ic_modern_template_24
+      });
+      sections.Add((GetString(Resource.String.modern_browse_types_section), typesAndTemplates));
+
+      // Section 2: Folders (excluding EntryTemplatesGroup and RecycleBin)
+      var folders = new List<ModernCategoryRowItem>();
+      foreach (PwGroup g in db.Root.Groups.OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase))
+      {
+        if (g == null || g.Equals(templatesGroup) || g.Equals(binGroup) || ModernTemplateDbAdapter.IsRecycled(db, g))
+          continue;
+
+        int recCount = CountRecursiveEntries(g, templatesGroup, binGroup);
+        folders.Add(new ModernCategoryRowItem
+        {
+          RowKind = ModernBrowseRowKind.Folder,
+          Title = string.IsNullOrEmpty(g.Name) ? GetString(Resource.String.root) : g.Name,
+          Subtitle = g.Groups.UCount > 0 ? $"{g.Groups.UCount} subfolders · {g.Entries.UCount} direct" : null,
+          Count = recCount,
+          FolderGroup = g
+        });
+      }
+
+      if (db.CanWrite)
+      {
+        folders.Add(new ModernCategoryRowItem
+        {
+          RowKind = ModernBrowseRowKind.NewFolder,
+          Title = GetString(Resource.String.modern_new_folder_row),
+          ShowCount = false,
+          DrawableResId = Resource.Drawable.baseline_create_new_folder_24
+        });
+      }
+      if (folders.Count > 0)
+        sections.Add((GetString(Resource.String.modern_browse_folders_section), folders));
+
+      // Section 3: Tags
       var tagCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
       foreach (var s in active)
       {
@@ -1095,32 +1344,134 @@ namespace keepass2android.modern
         }
       }
 
-      var sortedTags = tagCounts.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase).ToList();
-      for (int i = 0; i < sortedTags.Count; i++)
+      var tagRows = tagCounts
+          .OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+          .Select(kv => new ModernCategoryRowItem
+          {
+            Title = kv.Key,
+            Count = kv.Value,
+            DrawableResId = Resource.Drawable.baseline_label_24,
+            FilterKind = ModernFilterKind.Tag,
+            TagName = kv.Key
+          })
+          .ToList();
+      if (tagRows.Count > 0)
+        sections.Add((GetString(Resource.String.modern_browse_tags_section), tagRows));
+
+      // Section 4: Watchtower & Trash
+      var watchtower = new List<ModernCategoryRowItem>
       {
-        result.Add(new ModernCategoryRowItem
+        new ModernCategoryRowItem
         {
-          SectionHeader = i == 0 ? "Tags" : null,
-          Title = sortedTags[i].Key,
-          Count = sortedTags[i].Value,
-          DrawableResId = Resource.Drawable.baseline_label_24,
-          FilterKind = ModernFilterKind.Tag,
-          TagName = sortedTags[i].Key
+          Title = "Weak Passwords",
+          Count = _weakCount,
+          HighlightDangerCount = true,
+          DrawableResId = Resource.Drawable.ic_modern_tools_24,
+          FilterKind = ModernFilterKind.WeakPasswords
+        },
+        new ModernCategoryRowItem
+        {
+          Title = "Reused Passwords",
+          Count = _reusedCount,
+          HighlightDangerCount = true,
+          DrawableResId = Resource.Drawable.baseline_password_24,
+          FilterKind = ModernFilterKind.AllItems,
+          ExtraHealthModeValue = (int)ExtraHealthFilterMode.Reused
+        },
+        new ModernCategoryRowItem
+        {
+          Title = "Expired",
+          Count = _expiredCount,
+          HighlightDangerCount = true,
+          DrawableResId = Resource.Drawable.baseline_edit_calendar_24,
+          FilterKind = ModernFilterKind.Expired
+        },
+        new ModernCategoryRowItem
+        {
+          Title = "Expiring Within 30 Days",
+          Count = _expiringSoonCount,
+          HighlightDangerCount = true,
+          DrawableResId = Resource.Drawable.baseline_access_time_24,
+          FilterKind = ModernFilterKind.AllItems,
+          ExtraHealthModeValue = (int)ExtraHealthFilterMode.ExpiringSoon
+        }
+      };
+
+      if (recycled > 0 || binGroup != null)
+      {
+        watchtower.Add(new ModernCategoryRowItem
+        {
+          Title = "Recycle Bin",
+          Count = recycled,
+          DrawableResId = Resource.Drawable.baseline_delete_24,
+          FilterKind = ModernFilterKind.RecycleBin
         });
+      }
+      sections.Add((GetString(Resource.String.modern_browse_watchtower_section), watchtower));
+
+      string trimmedQuery = (searchQuery ?? string.Empty).Trim();
+      bool hasQuery = !string.IsNullOrEmpty(trimmedQuery);
+      var result = new List<ModernCategoryRowItem>();
+      foreach (var section in sections)
+      {
+        var matching = hasQuery
+            ? section.Items.Where(r => r.Title.Contains(trimmedQuery, StringComparison.OrdinalIgnoreCase)).ToList()
+            : section.Items;
+        if (matching.Count == 0)
+          continue;
+
+        for (int i = 0; i < matching.Count; i++)
+          matching[i].SectionHeader = i == 0 ? section.Header : null;
+        result.AddRange(matching);
       }
 
       return result;
     }
 
-    private void OnCategorySelected(ModernCategoryRowItem cat)
+    private static int CountRecursiveEntries(PwGroup group, PwGroup? templatesGroup, PwGroup? binGroup)
     {
-      _extraHealthMode = ExtraHealthFilterMode.None;
-      _filter.Kind = cat.FilterKind;
-      _filter.TemplateIdOrName = cat.TemplateIdOrName;
-      _filter.TagName = cat.TagName;
-      _activeTab = VaultTab.Items;
-      SyncNavSelection();
-      RenderActiveTab();
+      int total = (int)group.Entries.UCount;
+      foreach (PwGroup sub in group.Groups)
+      {
+        if (sub == null || sub.Equals(templatesGroup) || sub.Equals(binGroup))
+          continue;
+        total += CountRecursiveEntries(sub, templatesGroup, binGroup);
+      }
+      return total;
+    }
+
+    private void OnBrowseRowSelected(ModernCategoryRowItem item)
+    {
+      switch (item.RowKind)
+      {
+        case ModernBrowseRowKind.ManageTemplates:
+          ShowTemplatesOverviewDialog();
+          return;
+        case ModernBrowseRowKind.NewFolder:
+          var db = App.Kp2a.CurrentDb;
+          if (db != null && db.CanWrite)
+            GroupEditActivity.Launch(this, db.Root);
+          else
+            App.Kp2a.ShowMessage(this, GetString(Resource.String.FileReadOnlyMessagePre), MessageSeverity.Warning);
+          return;
+        case ModernBrowseRowKind.Folder:
+          _currentFolder = item.FolderGroup ?? App.Kp2a.CurrentDb?.Root;
+          _browseDrillKind = BrowseDrillKind.Folder;
+          UpdateTaskBanner();
+          RenderActiveTab();
+          _recyclerView.ScrollToPosition(0);
+          return;
+        case ModernBrowseRowKind.Filter:
+        default:
+          _browseDrillKind = BrowseDrillKind.Filter;
+          _browseFilterKind = item.FilterKind;
+          _browseTemplateIdOrName = item.TemplateIdOrName;
+          _browseTagName = item.TagName;
+          _browseExtraHealthMode = (ExtraHealthFilterMode)item.ExtraHealthModeValue;
+          RenderActiveTab();
+          _recyclerView.ScrollToPosition(0);
+          return;
+      }
     }
 
     private void RenderHealthMetrics()
@@ -1136,6 +1487,14 @@ namespace keepass2android.modern
 
     private void AddHealthMetricRow(string label, int count, bool highlightDanger, Action onClick)
     {
+      if (_healthContainer.ChildCount > 0)
+      {
+        var divider = new View(this);
+        divider.SetBackgroundColor(ModernUiWidgets.ColorToken(this, Resource.Color.modern_divider));
+        divider.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ModernUiWidgets.Dp(this, 1));
+        _healthContainer.AddView(divider);
+      }
+
       var row = new LinearLayout(this)
       {
         Orientation = Orientation.Horizontal,
@@ -1143,15 +1502,19 @@ namespace keepass2android.modern
         Focusable = true
       };
       row.SetGravity(GravityFlags.CenterVertical);
-      int padV = (int)Util.convertDpToPixel(10, this);
-      row.SetPadding(0, padV, 0, padV);
+      var outValue = new Android.Util.TypedValue();
+      if (Theme?.ResolveAttribute(Android.Resource.Attribute.SelectableItemBackground, outValue, true) == true)
+        row.SetBackgroundResource(outValue.ResourceId);
+      int padH = ModernUiWidgets.Dp(this, 4);
+      int padV = ModernUiWidgets.Dp(this, 10);
+      row.SetPadding(padH, padV, padH, padV);
 
       var titleView = new TextView(this)
       {
         Text = label,
         TextSize = 14f
       };
-      titleView.SetTextColor(new Color(ContextCompat.GetColor(this, Resource.Color.modern_text_primary)));
+      titleView.SetTextColor(ModernUiWidgets.ColorToken(this, Resource.Color.modern_text_primary));
       row.AddView(titleView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
 
       var countPill = new TextView(this)
@@ -1161,11 +1524,21 @@ namespace keepass2android.modern
       };
       countPill.SetTypeface(null, TypefaceStyle.Bold);
       countPill.SetBackgroundResource(highlightDanger ? Resource.Drawable.modern_danger_banner_bg : Resource.Drawable.modern_pill_bg);
-      countPill.SetTextColor(new Color(ContextCompat.GetColor(this, highlightDanger ? Resource.Color.modern_danger : Resource.Color.modern_on_accent_soft)));
-      int pillH = (int)Util.convertDpToPixel(10, this);
-      int pillV = (int)Util.convertDpToPixel(3, this);
+      countPill.SetTextColor(ModernUiWidgets.ColorToken(this, highlightDanger ? Resource.Color.modern_danger : Resource.Color.modern_on_accent_soft));
+      int pillH = ModernUiWidgets.Dp(this, 10);
+      int pillV = ModernUiWidgets.Dp(this, 3);
       countPill.SetPadding(pillH, pillV, pillH, pillV);
       row.AddView(countPill);
+
+      var chevron = new ImageView(this);
+      chevron.SetImageResource(Resource.Drawable.baseline_keyboard_arrow_right_24);
+      chevron.SetColorFilter(ModernUiWidgets.ColorToken(this, Resource.Color.modern_text_hint), Android.Graphics.PorterDuff.Mode.SrcIn);
+      var chevLp = new LinearLayout.LayoutParams(ModernUiWidgets.Dp(this, 20), ModernUiWidgets.Dp(this, 20))
+      {
+        MarginStart = ModernUiWidgets.Dp(this, 6),
+        Gravity = GravityFlags.CenterVertical
+      };
+      row.AddView(chevron, chevLp);
 
       row.Click += (s, e) => onClick();
       _healthContainer.AddView(row);
@@ -1173,64 +1546,76 @@ namespace keepass2android.modern
 
     private void ApplyHealthFilter(ModernFilterKind kind, ExtraHealthFilterMode extraMode)
     {
-      _extraHealthMode = extraMode;
-      _filter.Kind = kind;
-      _filter.TemplateIdOrName = null;
-      _filter.TagName = null;
-      _activeTab = VaultTab.Items;
+      _activeTab = VaultTab.Browse;
+      _browseDrillKind = BrowseDrillKind.Filter;
+      _browseExtraHealthMode = extraMode;
+      _browseFilterKind = kind;
+      _browseTemplateIdOrName = null;
+      _browseTagName = null;
       SyncNavSelection();
       RenderActiveTab();
-    }
-
-    private void ClearItemFilter()
-    {
-      _extraHealthMode = ExtraHealthFilterMode.None;
-      _filter.Kind = ModernFilterKind.AllItems;
-      _filter.TemplateIdOrName = null;
-      _filter.TagName = null;
-      RenderActiveTab();
+      _recyclerView.ScrollToPosition(0);
     }
 
     private void HandleFilterBackClick()
     {
-      if (_activeTab == VaultTab.Folders && _currentFolder?.ParentGroup != null)
+      var db = App.Kp2a.CurrentDb;
+      if (_activeTab == VaultTab.Browse && _browseDrillKind == BrowseDrillKind.Folder)
       {
-        _currentFolder = _currentFolder.ParentGroup;
+        if (_currentFolder?.ParentGroup != null && !_currentFolder.ParentGroup.Equals(db?.Root))
+        {
+          _currentFolder = _currentFolder.ParentGroup;
+        }
+        else if (_currentFolder?.ParentGroup != null && _currentFolder.ParentGroup.Equals(db?.Root) && AppTask is MoveElementsTask)
+        {
+          _currentFolder = db?.Root;
+        }
+        else
+        {
+          _browseDrillKind = BrowseDrillKind.Root;
+          _currentFolder = db?.Root;
+        }
+        UpdateTaskBanner();
         RenderActiveTab();
+        _recyclerView.ScrollToPosition(0);
       }
-      else
+      else if (_activeTab == VaultTab.Browse && _browseDrillKind == BrowseDrillKind.Filter)
       {
-        ClearItemFilter();
+        _browseDrillKind = BrowseDrillKind.Root;
+        _browseExtraHealthMode = ExtraHealthFilterMode.None;
+        RenderActiveTab();
+        _recyclerView.ScrollToPosition(0);
       }
     }
 
     private void HandleBackNavigation()
     {
-      if (_entryAdapter.IsSelectionMode)
+      if (_entryAdapter.IsSelectionMode && IsEntryAdapterActive())
       {
         _entryAdapter.ClearSelection();
         UpdateSelectionBanner();
         return;
       }
 
-      if (_activeTab == VaultTab.Folders && _currentFolder?.ParentGroup != null)
+      if (_activeTab == VaultTab.Browse && _browseDrillKind != BrowseDrillKind.Root)
       {
-        _currentFolder = _currentFolder.ParentGroup;
-        RenderActiveTab();
+        HandleFilterBackClick();
         return;
       }
 
       if (!string.IsNullOrEmpty(_searchInput.Text))
       {
         _searchInput.Text = string.Empty;
-        _filter.Query = string.Empty;
+        _searchQuery = string.Empty;
         RenderActiveTab();
         return;
       }
 
-      if (_filter.Kind != ModernFilterKind.AllItems || _extraHealthMode != ExtraHealthFilterMode.None)
+      if (_activeTab == VaultTab.Items && _itemsChipKind != ModernFilterKind.AllItems)
       {
-        ClearItemFilter();
+        _itemsChipKind = ModernFilterKind.AllItems;
+        _itemsChipTemplateIdOrName = null;
+        RenderActiveTab();
         return;
       }
 
@@ -1253,8 +1638,7 @@ namespace keepass2android.modern
 
       int itemId = _activeTab switch
       {
-        VaultTab.Categories => Resource.Id.nav_modern_categories,
-        VaultTab.Folders => Resource.Id.nav_modern_folders,
+        VaultTab.Browse => Resource.Id.nav_modern_browse,
         VaultTab.Tools => Resource.Id.nav_modern_tools,
         _ => Resource.Id.nav_modern_items
       };
@@ -1265,7 +1649,7 @@ namespace keepass2android.modern
 
     private void OnEntryTapped(ModernEntryRowItem item, int pos)
     {
-      if (_entryAdapter.IsSelectionMode && _activeTab == VaultTab.Items)
+      if (_entryAdapter.IsSelectionMode && IsEntryAdapterActive())
       {
         _entryAdapter.ToggleSelection(item.Entry.Uuid);
         UpdateSelectionBanner();
@@ -1391,7 +1775,9 @@ namespace keepass2android.modern
             break;
           case IdMove:
             AppTask = new MoveElementsTask { Uuids = new List<PwUuid> { item.Entry.Uuid } };
-            _activeTab = VaultTab.Folders;
+            _activeTab = VaultTab.Browse;
+            _browseDrillKind = BrowseDrillKind.Folder;
+            _currentFolder ??= db.Root;
             SyncNavSelection();
             UpdateTaskBanner();
             RenderActiveTab();
@@ -1426,7 +1812,12 @@ namespace keepass2android.modern
         else if (args.Item.ItemId == 2)
         {
           AppTask = new MoveElementsTask { Uuids = new List<PwUuid> { group.Uuid } };
+          _activeTab = VaultTab.Browse;
+          _browseDrillKind = BrowseDrillKind.Folder;
+          _currentFolder = group.ParentGroup ?? db.Root;
+          SyncNavSelection();
           UpdateTaskBanner();
+          RenderActiveTab();
         }
         else if (args.Item.ItemId == 3)
         {
@@ -1450,15 +1841,39 @@ namespace keepass2android.modern
         return;
       }
 
-      PwGroup targetGroup = (_activeTab == VaultTab.Folders && _currentFolder != null)
+      bool inBrowseFolder = _activeTab == VaultTab.Browse && _browseDrillKind == BrowseDrillKind.Folder;
+      PwGroup targetGroup = (inBrowseFolder && _currentFolder != null)
           ? _currentFolder
           : db.Root;
 
       var templates = ModernTemplateDbAdapter.GetTemplates(db);
+      if (_activeTab == VaultTab.Browse
+          && _browseDrillKind == BrowseDrillKind.Filter
+          && _browseFilterKind == ModernFilterKind.Template
+          && !string.IsNullOrEmpty(_browseTemplateIdOrName))
+      {
+        var activeTemplate = templates.FirstOrDefault(t =>
+            string.Equals(t.Id, _browseTemplateIdOrName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(t.Name, _browseTemplateIdOrName, StringComparison.OrdinalIgnoreCase));
+        if (activeTemplate != null)
+        {
+          if (activeTemplate.EntryUuidBytes != null)
+          {
+            EntryEditActivity.Launch(this, targetGroup, new PwUuid(activeTemplate.EntryUuidBytes), AppTask);
+            return;
+          }
+          if (activeTemplate.IsBuiltIn)
+          {
+            ModernEntryEditActivity.LaunchForBuiltInTemplate(this, targetGroup, activeTemplate.Id, AppTask);
+            return;
+          }
+        }
+      }
+
       var labels = new List<string> { "Login (Standard)" };
       foreach (var t in templates)
         labels.Add(t.Name + (t.IsBuiltIn ? " (Built-in)" : ""));
-      if (_activeTab == VaultTab.Folders)
+      if (inBrowseFolder)
         labels.Add(GetString(Resource.String.add_group));
 
       new MaterialAlertDialogBuilder(this)
@@ -1521,6 +1936,10 @@ namespace keepass2android.modern
               App.Kp2a.CurrentDb = chosen;
               _ioc = chosen.Ioc;
               _currentFolder = chosen.Root;
+              _browseDrillKind = BrowseDrillKind.Root;
+              _browseExtraHealthMode = ExtraHealthFilterMode.None;
+              _itemsChipKind = ModernFilterKind.AllItems;
+              _itemsChipTemplateIdOrName = null;
               _selectedDetailUuid = null;
               _entryAdapter.ClearSelection();
               RebuildVaultData();
@@ -1598,12 +2017,12 @@ namespace keepass2android.modern
         ModernSortOrder.CreatedDesc,
         ModernSortOrder.FolderAsc
       };
-      int checkedIdx = Array.IndexOf(orders, _filter.SortOrder);
+      int checkedIdx = Array.IndexOf(orders, _sortOrder);
       new MaterialAlertDialogBuilder(this)
           .SetTitle(Resource.String.sort_menu)
           .SetSingleChoiceItems(names, Math.Max(0, checkedIdx), (s, args) =>
           {
-            _filter.SortOrder = orders[args.Which];
+            _sortOrder = orders[args.Which];
             RenderActiveTab();
             ((Dialog?)s)?.Dismiss();
           })
@@ -1677,7 +2096,9 @@ namespace keepass2android.modern
 
       _entryAdapter.ClearSelection();
       AppTask = new MoveElementsTask { Uuids = entries.Select(e => e.Uuid).ToList() };
-      _activeTab = VaultTab.Folders;
+      _activeTab = VaultTab.Browse;
+      _browseDrillKind = BrowseDrillKind.Folder;
+      _currentFolder ??= App.Kp2a.CurrentDb?.Root;
       SyncNavSelection();
       UpdateSelectionBanner();
       UpdateTaskBanner();

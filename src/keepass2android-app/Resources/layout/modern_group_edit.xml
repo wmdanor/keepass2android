@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/modern_bg_surface"
+    android:orientation="vertical"
+    android:padding="20dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageButton
+            android:id="@+id/icon_button"
+            android:layout_width="52dp"
+            android:layout_height="52dp"
+            android:background="@drawable/modern_icon_tile_bg"
+            android:contentDescription="@string/select_icon"
+            android:padding="10dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic00" />
+
+        <EditText
+            android:id="@+id/group_name"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:background="@drawable/modern_search_bar_bg"
+            android:hint="@string/hint_group_name"
+            android:imeOptions="flagNoPersonalizedLearning"
+            android:inputType="textCapSentences"
+            android:minHeight="46dp"
+            android:padding="10dp"
+            android:singleLine="true"
+            android:textColor="@color/modern_text_primary"
+            android:textColorHint="@color/modern_text_hint"
+            android:textSize="15sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="18dp"
+        android:gravity="end"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/cancel"
+            style="@style/Widget.Kp2a.ModernOutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:minHeight="40dp"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:text="@android:string/cancel"
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/ok"
+            style="@style/Widget.Kp2a.ModernPrimaryButton"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginStart="10dp"
+            android:minHeight="40dp"
+            android:paddingStart="18dp"
+            android:paddingEnd="18dp"
+            android:text="@android:string/ok"
+            android:textSize="13sp" />
+    </LinearLayout>
+</LinearLayout>

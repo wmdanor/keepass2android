@@ -82,7 +82,14 @@ namespace keepass2android
       _design.ApplyDialogTheme();
 
       base.OnCreate(savedInstanceState);
-      SetContentView(Resource.Layout.group_edit);
+      bool isModern = keepass2android.modern.UiInterfacePreference.IsModern(this);
+      SetContentView(isModern ? Resource.Layout.modern_group_edit : Resource.Layout.group_edit);
+      if (isModern)
+      {
+        var nameInput = FindViewById(Resource.Id.group_name);
+        if (nameInput != null)
+          Util.SetNoPersonalizedLearning(nameInput);
+      }
 
       ImageButton iconButton = (ImageButton)FindViewById(Resource.Id.icon_button);
       iconButton.Click += (sender, e) =>

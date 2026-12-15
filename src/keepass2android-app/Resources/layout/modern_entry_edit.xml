@@ -210,6 +210,7 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
+                            android:buttonTint="@color/modern_accent_primary"
                             android:checked="true"
                             android:text="@string/modern_gen_mode_random"
                             android:textColor="@color/modern_text_primary"
@@ -220,6 +221,7 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
+                            android:buttonTint="@color/modern_accent_primary"
                             android:text="@string/modern_gen_mode_passphrase"
                             android:textColor="@color/modern_text_primary"
                             android:textSize="13sp" />
@@ -265,7 +267,9 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:max="56"
-                            android:progress="12" />
+                            android:progress="12"
+                            android:progressTint="@color/modern_accent_primary"
+                            android:thumbTint="@color/modern_accent_primary" />
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -277,6 +281,7 @@
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
+                                android:buttonTint="@color/modern_accent_primary"
                                 android:checked="true"
                                 android:text="@string/modern_gen_lower"
                                 android:textColor="@color/modern_text_primary"
@@ -287,6 +292,7 @@
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
+                                android:buttonTint="@color/modern_accent_primary"
                                 android:checked="true"
                                 android:text="@string/modern_gen_upper"
                                 android:textColor="@color/modern_text_primary"
@@ -297,6 +303,7 @@
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
+                                android:buttonTint="@color/modern_accent_primary"
                                 android:checked="true"
                                 android:text="@string/modern_gen_digits"
                                 android:textColor="@color/modern_text_primary"
@@ -307,6 +314,7 @@
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
+                                android:buttonTint="@color/modern_accent_primary"
                                 android:checked="true"
                                 android:text="@string/modern_gen_symbols"
                                 android:textColor="@color/modern_text_primary"
@@ -317,6 +325,7 @@
                             android:id="@+id/gen_cb_no_ambiguous"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
+                            android:buttonTint="@color/modern_accent_primary"
                             android:text="@string/modern_gen_no_ambiguous"
                             android:textColor="@color/modern_text_secondary"
                             android:textSize="12sp" />
@@ -343,7 +352,9 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:max="9"
-                            android:progress="3" />
+                            android:progress="3"
+                            android:progressTint="@color/modern_accent_primary"
+                            android:thumbTint="@color/modern_accent_primary" />
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -355,6 +366,7 @@
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
+                                android:buttonTint="@color/modern_accent_primary"
                                 android:checked="true"
                                 android:text="@string/modern_gen_capitalize"
                                 android:textColor="@color/modern_text_primary"
@@ -365,6 +377,7 @@
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
+                                android:buttonTint="@color/modern_accent_primary"
                                 android:checked="true"
                                 android:text="@string/modern_gen_include_number"
                                 android:textColor="@color/modern_text_primary"
@@ -447,12 +460,11 @@
 
                     <Button
                         android:id="@+id/btn_remove_totp"
-                        style="@style/Widget.Kp2a.ModernOutlinedButton"
+                        style="@style/Widget.Kp2a.ModernDangerOutlinedButton"
                         android:layout_width="wrap_content"
                         android:layout_height="38dp"
                         android:minHeight="38dp"
                         android:text="@string/modern_remove_totp"
-                        android:textColor="@color/modern_danger"
                         android:textSize="12sp"
                         android:visibility="gone" />
                 </LinearLayout>

@@ -495,10 +495,7 @@ namespace keepass2android.modern
       _totpDigits = FindViewById<EditText>(Resource.Id.modern_totp_digits)!;
       _totpPeriod = FindViewById<EditText>(Resource.Id.modern_totp_period)!;
       _totpAlgSpinner = FindViewById<Spinner>(Resource.Id.modern_totp_alg_spinner)!;
-
-      var algAdapter = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleSpinnerItem, new[] { "SHA1", "SHA256", "SHA512" });
-      algAdapter.SetDropDownViewResource(Android.Resource.Layout.SimpleSpinnerDropDownItem);
-      _totpAlgSpinner.Adapter = algAdapter;
+      ModernUiWidgets.StyleSpinner(this, _totpAlgSpinner, new[] { "SHA1", "SHA256", "SHA512" });
 
       _totpEncCustom.CheckedChange += (s, e) =>
       {
@@ -1053,18 +1050,8 @@ namespace keepass2android.modern
         var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         row.SetGravity(GravityFlags.CenterVertical);
 
-        var edit = new EditText(this)
-        {
-          Text = initialVal,
-          Hint = f.Label,
-          TextSize = 14f,
-          ImeOptions = Android.Views.InputMethods.ImeAction.Next
-        };
-        edit.SetBackgroundResource(Resource.Drawable.modern_search_bar_bg);
-        edit.SetPadding(Dp(10), Dp(9), Dp(10), Dp(9));
-        edit.SetTextColor(ColorToken(Resource.Color.modern_text_primary));
-        edit.SetHintTextColor(ColorToken(Resource.Color.modern_text_hint));
-        Util.SetNoPersonalizedLearning(edit);
+        var edit = ModernUiWidgets.CreateInputBox(this, initialVal, f.Label, textSizeSp: 14f);
+        edit.ImeOptions = Android.Views.InputMethods.ImeAction.Next;
 
         if (f.FieldType == ModernFieldType.Multiline || f.FieldType == ModernFieldType.ProtectedMultiline)
         {
@@ -1185,17 +1172,12 @@ namespace keepass2android.modern
         var topRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         topRow.SetGravity(GravityFlags.CenterVertical);
 
-        var keyEdit = new EditText(this)
-        {
-          Text = rowModel.Key,
-          Hint = GetString(Resource.String.modern_field_label_hint),
-          TextSize = 13f
-        };
-        keyEdit.SetBackgroundResource(Resource.Drawable.modern_card_bg);
-        keyEdit.SetPadding(Dp(8), Dp(6), Dp(8), Dp(6));
-        keyEdit.SetTextColor(ColorToken(Resource.Color.modern_text_primary));
-        keyEdit.SetHintTextColor(ColorToken(Resource.Color.modern_text_hint));
-        Util.SetNoPersonalizedLearning(keyEdit);
+        var keyEdit = ModernUiWidgets.CreateInputBox(
+            this,
+            rowModel.Key,
+            GetString(Resource.String.modern_field_label_hint),
+            textSizeSp: 13f,
+            onAltSurface: true);
         keyEdit.TextChanged += (s, e) => { _modified = true; };
         rowModel.KeyEdit = keyEdit;
         topRow.AddView(keyEdit, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
@@ -1231,8 +1213,13 @@ namespace keepass2android.modern
           topRow.AddView(downBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginStart = Dp(4) });
         }
 
-        var delBtn = CreateInlineBtn("✕", primary: false);
-        delBtn.SetTextColor(ColorToken(Resource.Color.modern_danger));
+        var delBtn = ModernUiWidgets.CreateButton(
+            this,
+            "✕",
+            ModernButtonVariant.Danger,
+            textSizeSp: 12f,
+            minHeightDp: 34,
+            horizPadDp: 10);
         delBtn.Click += (s, e) =>
         {
           SyncCustomRowsFromUi();
@@ -1248,20 +1235,15 @@ namespace keepass2android.modern
         valRow.SetGravity(GravityFlags.CenterVertical);
         valRow.SetPadding(0, Dp(6), 0, 0);
 
-        var valEdit = new EditText(this)
-        {
-          Text = rowModel.Value,
-          Hint = "Value",
-          TextSize = 14f,
-          InputType = rowModel.IsAdditionalUrl
-              ? (InputTypes.ClassText | InputTypes.TextVariationUri)
-              : (InputTypes.ClassText | InputTypes.TextFlagMultiLine)
-        };
-        valEdit.SetBackgroundResource(Resource.Drawable.modern_card_bg);
-        valEdit.SetPadding(Dp(8), Dp(7), Dp(8), Dp(7));
-        valEdit.SetTextColor(ColorToken(Resource.Color.modern_text_primary));
-        valEdit.SetHintTextColor(ColorToken(Resource.Color.modern_text_hint));
-        Util.SetNoPersonalizedLearning(valEdit);
+        var valEdit = ModernUiWidgets.CreateInputBox(
+            this,
+            rowModel.Value,
+            "Value",
+            textSizeSp: 14f,
+            onAltSurface: true);
+        valEdit.InputType = rowModel.IsAdditionalUrl
+            ? (InputTypes.ClassText | InputTypes.TextVariationUri)
+            : (InputTypes.ClassText | InputTypes.TextFlagMultiLine);
         valEdit.TextChanged += (s, e) => { _modified = true; };
         rowModel.ValueEdit = valEdit;
         valRow.AddView(valEdit, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
@@ -1269,7 +1251,7 @@ namespace keepass2android.modern
         if (!rowModel.IsAdditionalUrl)
         {
           var protCb = new CheckBox(this) { Text = "Protected", Checked = rowModel.IsProtected, TextSize = 11f };
-          protCb.SetTextColor(ColorToken(Resource.Color.modern_text_secondary));
+          ModernUiWidgets.StyleCheckBox(this, protCb);
           protCb.CheckedChange += (s, e) => { _modified = true; };
           rowModel.ProtectCb = protCb;
           valRow.AddView(protCb, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginStart = Dp(6) });
@@ -1333,8 +1315,13 @@ namespace keepass2android.modern
         tv.SetTextColor(ColorToken(Resource.Color.modern_text_primary));
         row.AddView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
 
-        var rmBtn = CreateInlineBtn("Remove", primary: false);
-        rmBtn.SetTextColor(ColorToken(Resource.Color.modern_danger));
+        var rmBtn = ModernUiWidgets.CreateButton(
+            this,
+            "Remove",
+            ModernButtonVariant.Danger,
+            textSizeSp: 11f,
+            minHeightDp: 34,
+            horizPadDp: 10);
         rmBtn.Click += (s, e) =>
         {
           _binaries.Remove(attachKey);
@@ -1602,27 +1589,14 @@ namespace keepass2android.modern
         entry.Binaries.Set(kvp.Key, kvp.Value);
     }
 
-    private Button CreateInlineBtn(string text, bool primary)
-    {
-      var btn = new Button(this) { Text = text, TextSize = 11f };
-      btn.SetAllCaps(false);
-      btn.SetMinHeight(Dp(34));
-      btn.SetMinimumHeight(Dp(34));
-      btn.SetMinWidth(Dp(34));
-      btn.SetMinimumWidth(Dp(34));
-      btn.SetPadding(Dp(9), Dp(2), Dp(9), Dp(2));
-      if (primary)
-      {
-        btn.SetBackgroundColor(ColorToken(Resource.Color.modern_accent_primary));
-        btn.SetTextColor(ColorToken(Resource.Color.modern_on_accent));
-      }
-      else
-      {
-        btn.SetBackgroundResource(Resource.Drawable.modern_pill_bg);
-        btn.SetTextColor(ColorToken(Resource.Color.modern_on_accent_soft));
-      }
-      return btn;
-    }
+    private Button CreateInlineBtn(string text, bool primary) =>
+        ModernUiWidgets.CreateButton(
+            this,
+            text,
+            primary ? ModernButtonVariant.Primary : ModernButtonVariant.Outlined,
+            textSizeSp: 11f,
+            minHeightDp: 34,
+            horizPadDp: 10);
 
     private Color ColorToken(int res) => new Color(ContextCompat.GetColor(this, res));
     private int Dp(int dp) => (int)Util.convertDpToPixel(dp, this);

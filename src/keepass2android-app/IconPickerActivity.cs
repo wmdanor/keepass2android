@@ -52,9 +52,18 @@ namespace keepass2android
       base.OnCreate(savedInstanceState);
 
       SetContentView(Resource.Layout.icon_picker);
-      new Util.InsetListener(FindViewById(Resource.Id.IconGridView)).Apply();
-
       GridView currIconGridView = (GridView)FindViewById(Resource.Id.IconGridView);
+      if (keepass2android.modern.UiInterfacePreference.IsModern(this))
+      {
+        currIconGridView.SetBackgroundColor(new Color(AndroidX.Core.Content.ContextCompat.GetColor(this, Resource.Color.modern_bg_canvas)));
+        int pad = (int)Util.convertDpToPixel(12, this);
+        currIconGridView.SetPadding(pad, pad, pad, pad);
+        currIconGridView.SetClipToPadding(false);
+        currIconGridView.SetHorizontalSpacing((int)Util.convertDpToPixel(8, this));
+        currIconGridView.SetVerticalSpacing((int)Util.convertDpToPixel(8, this));
+      }
+      new Util.InsetListener(currIconGridView).Apply();
+
       currIconGridView.Adapter = new ImageAdapter(this, App.Kp2a.CurrentDb.KpDatabase);
 
       currIconGridView.ItemClick += (sender, e) =>
@@ -188,11 +197,12 @@ namespace keepass2android
       {
         try
         {
+          bool isModern = keepass2android.modern.UiInterfacePreference.IsModern(_act);
           View currView;
           if (convertView == null)
           {
             LayoutInflater li = (LayoutInflater)_act.GetSystemService(LayoutInflaterService);
-            currView = li.Inflate(Resource.Layout.icon, null);
+            currView = li.Inflate(isModern ? Resource.Layout.modern_icon_cell : Resource.Layout.icon, null);
           }
           else
           {
@@ -207,16 +217,16 @@ namespace keepass2android
             var drawable = App.Kp2a.CurrentDb.DrawableFactory.GetIconDrawable(_act, App.Kp2a.CurrentDb.KpDatabase, (KeePassLib.PwIcon)position, null, false);
             drawable = new BitmapDrawable(Util.DrawableToBitmap(drawable));
             iv.SetImageDrawable(drawable);
-            //App.Kp2a.GetDb().DrawableFactory.AssignDrawableTo(iv, _act, App.Kp2a.GetDb().KpDatabase, (KeePassLib.PwIcon) position, null, false);
 
             if (PreferenceManager.GetDefaultSharedPreferences(currView.Context)
                     .GetString("IconSetKey", currView.Context.PackageName) == currView.Context.PackageName)
             {
               Android.Graphics.PorterDuff.Mode mMode = Android.Graphics.PorterDuff.Mode.SrcAtop;
-              Color color = new Color(189, 189, 189);
+              Color color = isModern
+                  ? new Color(AndroidX.Core.Content.ContextCompat.GetColor(_act, Resource.Color.modern_text_primary))
+                  : new Color(189, 189, 189);
               iv.SetColorFilter(color, mMode);
             }
-
           }
           else
           {
@@ -225,7 +235,6 @@ namespace keepass2android
             tv.Text = pos.ToString();
             iv.SetColorFilter(null);
             iv.SetImageBitmap(icon.Image);
-
           }
 
           return currView;

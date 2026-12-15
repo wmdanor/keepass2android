@@ -262,24 +262,30 @@
             android:layout_height="wrap_content"
             android:background="@color/modern_bg_nav"
             android:paddingStart="16dp"
-            android:paddingTop="10dp"
+            android:paddingTop="12dp"
             android:paddingEnd="16dp"
-            android:paddingBottom="10dp">
+            android:paddingBottom="12dp">
 
             <Button
                 android:id="@+id/QuickUnlock_buttonLock"
                 style="@style/Widget.Kp2a.ModernOutlinedButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_alignParentLeft="true"
+                android:layout_alignParentStart="true"
+                android:layout_centerVertical="true"
+                android:minHeight="48dp"
                 android:text="@string/QuickUnlock_lockButton" />
 
             <Button
                 android:id="@+id/QuickUnlock_button"
                 style="@style/Widget.Kp2a.ModernPrimaryButton"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_alignParentRight="true"
+                android:layout_alignParentEnd="true"
+                android:layout_centerVertical="true"
+                android:layout_marginStart="12dp"
+                android:layout_toEndOf="@id/QuickUnlock_buttonLock"
+                android:minHeight="48dp"
                 android:text="@string/QuickUnlock_button" />
         </RelativeLayout>
     </keepass2android.MeasuringLinearLayout>

@@ -35,9 +35,21 @@
 
     <!-- Modern Vault, Switcher, Unlock, Entry, & Template UI strings -->
     <string name="modern_nav_items">Items</string>
-    <string name="modern_nav_categories">Categories</string>
-    <string name="modern_nav_folders">Folders</string>
+    <string name="modern_nav_browse">Browse</string>
     <string name="modern_nav_tools">Tools</string>
+
+    <string name="modern_browse_types_section">Item Types &amp; Templates</string>
+    <string name="modern_browse_folders_section">Folders</string>
+    <string name="modern_browse_tags_section">Tags</string>
+    <string name="modern_browse_watchtower_section">Watchtower &amp; Trash</string>
+    <string name="modern_new_folder_row">New Folder…</string>
+    <string name="modern_manage_templates_row">Manage Templates…</string>
+    <string name="modern_new_subfolder_short">+ Folder</string>
+    <string name="modern_chip_all">All</string>
+    <string name="modern_chip_favorites">Favorites</string>
+    <string name="modern_chip_logins">Logins</string>
+    <string name="modern_chip_totp">2FA</string>
+    <string name="modern_chip_passkeys">Passkeys</string>
 
     <string name="modern_search_hint">Search vault (title:, user:, url:, tag:, is:totp)…</string>
     <string name="modern_search_help_title">Search &amp; Filter Syntax</string>

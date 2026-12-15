@@ -363,23 +363,19 @@ namespace keepass2android.modern
         var headerRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         headerRow.SetGravity(GravityFlags.CenterVertical);
 
-        var labelEdit = new EditText(this)
-        {
-          Text = rowModel.Field.Label,
-          Hint = GetString(isDivider ? Resource.String.modern_add_divider : Resource.String.modern_field_label_hint),
-          TextSize = 14f,
-          ImeOptions = Android.Views.InputMethods.ImeAction.Next
-        };
-        labelEdit.SetBackgroundResource(Resource.Drawable.modern_card_bg);
-        labelEdit.SetPadding(Dp(8), Dp(6), Dp(8), Dp(6));
-        labelEdit.SetTextColor(ColorToken(Resource.Color.modern_text_primary));
-        labelEdit.SetHintTextColor(ColorToken(Resource.Color.modern_text_hint));
-        Util.SetNoPersonalizedLearning(labelEdit);
+        var labelEdit = ModernUiWidgets.CreateInputBox(
+            this,
+            rowModel.Field.Label,
+            GetString(isDivider ? Resource.String.modern_add_divider : Resource.String.modern_field_label_hint),
+            textSizeSp: 14f,
+            onAltSurface: true);
+        labelEdit.ImeOptions = Android.Views.InputMethods.ImeAction.Next;
         rowModel.LabelEdit = labelEdit;
         headerRow.AddView(labelEdit, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
 
         var upBtn = CreateCompactBtn(GetString(Resource.String.modern_move_up), danger: false);
         upBtn.Enabled = rowIdx > 0;
+        upBtn.Alpha = upBtn.Enabled ? 1.0f : 0.4f;
         upBtn.Click += (s, e) =>
         {
           if (rowIdx > 0)
@@ -393,6 +389,7 @@ namespace keepass2android.modern
 
         var downBtn = CreateCompactBtn(GetString(Resource.String.modern_move_down), danger: false);
         downBtn.Enabled = rowIdx < _rows.Count - 1;
+        downBtn.Alpha = downBtn.Enabled ? 1.0f : 0.4f;
         downBtn.Click += (s, e) =>
         {
           if (rowIdx < _rows.Count - 1)
@@ -419,28 +416,20 @@ namespace keepass2android.modern
         {
           var subRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
           subRow.SetGravity(GravityFlags.CenterVertical);
-          subRow.SetPadding(0, Dp(6), 0, 0);
+          subRow.SetPadding(0, Dp(8), 0, 0);
 
           var spinner = new Spinner(this);
-          var adapter = new ArrayAdapter<string>(this, Android.Resource.Layout.SimpleSpinnerItem, TypeDisplayLabels);
-          adapter.SetDropDownViewResource(Android.Resource.Layout.SimpleSpinnerDropDownItem);
-          spinner.Adapter = adapter;
           int typeIdx = Array.IndexOf(SelectableTypes, rowModel.Field.FieldType);
-          spinner.SetSelection(typeIdx >= 0 ? typeIdx : 0);
+          ModernUiWidgets.StyleSpinner(this, spinner, TypeDisplayLabels, typeIdx >= 0 ? typeIdx : 0);
           rowModel.TypeSpinner = spinner;
           subRow.AddView(spinner, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
 
-          var defEdit = new EditText(this)
-          {
-            Text = rowModel.Field.DefaultValue,
-            Hint = GetString(Resource.String.modern_field_default_hint),
-            TextSize = 13f
-          };
-          defEdit.SetBackgroundResource(Resource.Drawable.modern_card_bg);
-          defEdit.SetPadding(Dp(8), Dp(6), Dp(8), Dp(6));
-          defEdit.SetTextColor(ColorToken(Resource.Color.modern_text_primary));
-          defEdit.SetHintTextColor(ColorToken(Resource.Color.modern_text_hint));
-          Util.SetNoPersonalizedLearning(defEdit);
+          var defEdit = ModernUiWidgets.CreateInputBox(
+              this,
+              rowModel.Field.DefaultValue,
+              GetString(Resource.String.modern_field_default_hint),
+              textSizeSp: 13f,
+              onAltSurface: true);
           rowModel.DefaultEdit = defEdit;
           subRow.AddView(defEdit, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f) { MarginStart = Dp(6) });
 
@@ -545,19 +534,14 @@ namespace keepass2android.modern
           .Show();
     }
 
-    private Button CreateCompactBtn(string text, bool danger)
-    {
-      var btn = new Button(this) { Text = text, TextSize = 11f };
-      btn.SetAllCaps(false);
-      btn.SetMinHeight(Dp(32));
-      btn.SetMinimumHeight(Dp(32));
-      btn.SetMinWidth(Dp(32));
-      btn.SetMinimumWidth(Dp(32));
-      btn.SetPadding(Dp(8), Dp(2), Dp(8), Dp(2));
-      btn.SetBackgroundResource(danger ? Resource.Drawable.modern_danger_banner_bg : Resource.Drawable.modern_pill_bg);
-      btn.SetTextColor(ColorToken(danger ? Resource.Color.modern_danger : Resource.Color.modern_on_accent_soft));
-      return btn;
-    }
+    private Button CreateCompactBtn(string text, bool danger) =>
+        ModernUiWidgets.CreateButton(
+            this,
+            text,
+            danger ? ModernButtonVariant.Danger : ModernButtonVariant.Outlined,
+            textSizeSp: 11f,
+            minHeightDp: 34,
+            horizPadDp: 9);
 
     private static ModernTemplateField CloneField(ModernTemplateField src) => new ModernTemplateField
     {

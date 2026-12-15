@@ -4,6 +4,8 @@
     <style name="ThemeOverlay.Kp2a.ModernPalette" parent="">
         <item name="colorPrimary">@color/modern_accent_primary</item>
         <item name="colorOnPrimary">@color/modern_on_accent</item>
+        <item name="colorAccent">@color/modern_accent_primary</item>
+        <item name="colorControlActivated">@color/modern_accent_primary</item>
         <item name="colorPrimaryContainer">@color/modern_accent_soft</item>
         <item name="colorOnPrimaryContainer">@color/modern_on_accent_soft</item>
         <item name="colorSecondary">@color/modern_accent_primary</item>
@@ -11,6 +13,7 @@
         <item name="colorSecondaryContainer">@color/modern_accent_soft</item>
         <item name="colorOnSecondaryContainer">@color/modern_on_accent_soft</item>
         <item name="android:colorBackground">@color/modern_bg_canvas</item>
+        <item name="colorOnBackground">@color/modern_text_primary</item>
         <item name="android:windowBackground">@color/modern_bg_canvas</item>
         <item name="colorSurface">@color/modern_bg_surface</item>
         <item name="colorOnSurface">@color/modern_text_primary</item>
@@ -28,5 +31,11 @@
         <item name="android:textColorSecondary">@color/modern_text_secondary</item>
         <item name="colorControlNormal">@color/modern_text_primary</item>
         <item name="actionMenuTextColor">@color/modern_text_primary</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Kp2a.ModernAlertDialog</item>
+        <item name="alertDialogTheme">@style/ThemeOverlay.Kp2a.ModernAlertDialog</item>
+        <item name="popupMenuStyle">@style/Widget.Kp2a.ModernPopupMenu</item>
+        <item name="android:popupMenuStyle">@style/Widget.Kp2a.ModernPopupMenu</item>
+        <item name="listPopupWindowStyle">@style/Widget.Kp2a.ModernPopupMenu</item>
+        <item name="actionOverflowMenuStyle">@style/Widget.Kp2a.ModernPopupMenu</item>
     </style>
 </resources>

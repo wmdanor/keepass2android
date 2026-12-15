@@ -233,17 +233,31 @@ namespace keepass2android.modern
     }
   }
 
+  public enum ModernBrowseRowKind
+  {
+    Filter = 0,
+    Folder = 1,
+    NewFolder = 2,
+    ManageTemplates = 3
+  }
+
   public sealed class ModernCategoryRowItem
   {
+    public ModernBrowseRowKind RowKind { get; set; } = ModernBrowseRowKind.Filter;
     public string? SectionHeader { get; set; }
     public string Title { get; set; } = string.Empty;
+    public string? Subtitle { get; set; }
     public int Count { get; set; }
+    public bool ShowCount { get; set; } = true;
+    public bool HighlightDangerCount { get; set; }
     public int DrawableResId { get; set; }
     public int KeePassIconNumber { get; set; } = -1;
     public PwUuid? CustomIconUuid { get; set; }
+    public PwGroup? FolderGroup { get; set; }
     public ModernFilterKind FilterKind { get; set; }
     public string? TemplateIdOrName { get; set; }
     public string? TagName { get; set; }
+    public int ExtraHealthModeValue { get; set; }
   }
 
   public sealed class ModernCategoryAdapter : RecyclerView.Adapter
@@ -253,6 +267,7 @@ namespace keepass2android.modern
     private Database? _db;
 
     public event Action<ModernCategoryRowItem>? CategoryClick;
+    public event Action<PwGroup, View>? FolderMoreClick;
 
     public ModernCategoryAdapter(Context context)
     {
@@ -279,6 +294,12 @@ namespace keepass2android.modern
         if (pos >= 0 && pos < _items.Count)
           CategoryClick?.Invoke(_items[pos]);
       };
+      holder.MoreButton.Click += (sender, args) =>
+      {
+        int pos = holder.BindingAdapterPosition;
+        if (pos >= 0 && pos < _items.Count && _items[pos].FolderGroup != null)
+          FolderMoreClick?.Invoke(_items[pos].FolderGroup!, holder.MoreButton);
+      };
       return holder;
     }
 
@@ -298,9 +319,50 @@ namespace keepass2android.modern
       }
 
       holder.Title.Text = item.Title;
-      holder.Count.Text = item.Count.ToString();
 
-      if (_db != null && item.KeePassIconNumber >= 0 && Enum.IsDefined(typeof(PwIcon), item.KeePassIconNumber))
+      if (string.IsNullOrWhiteSpace(item.Subtitle))
+      {
+        holder.Subtitle.Visibility = ViewStates.Gone;
+      }
+      else
+      {
+        holder.Subtitle.Visibility = ViewStates.Visible;
+        holder.Subtitle.Text = item.Subtitle;
+      }
+
+      if (item.ShowCount)
+      {
+        holder.Count.Visibility = ViewStates.Visible;
+        holder.Count.Text = item.Count.ToString();
+        bool isDanger = item.HighlightDangerCount && item.Count > 0;
+        holder.Count.SetBackgroundResource(isDanger
+            ? Resource.Drawable.modern_danger_banner_bg
+            : Resource.Drawable.modern_pill_bg);
+        holder.Count.SetTextColor(new Android.Graphics.Color(ContextCompat.GetColor(
+            _context,
+            isDanger ? Resource.Color.modern_danger : Resource.Color.modern_on_accent_soft)));
+      }
+      else
+      {
+        holder.Count.Visibility = ViewStates.Gone;
+      }
+
+      bool showMore = item.FolderGroup != null && _db?.CanWrite == true;
+      holder.MoreButton.Visibility = showMore ? ViewStates.Visible : ViewStates.Gone;
+      holder.Chevron.Visibility = showMore ? ViewStates.Gone : ViewStates.Visible;
+
+      if (item.FolderGroup != null && _db != null)
+      {
+        holder.Icon.ClearColorFilter();
+        _db.DrawableFactory.AssignDrawableTo(
+            holder.Icon,
+            _context,
+            _db.KpDatabase,
+            item.FolderGroup.IconId,
+            item.FolderGroup.CustomIconUuid,
+            true);
+      }
+      else if (_db != null && item.KeePassIconNumber >= 0 && Enum.IsDefined(typeof(PwIcon), item.KeePassIconNumber))
       {
         holder.Icon.ClearColorFilter();
         _db.DrawableFactory.AssignDrawableTo(
@@ -315,7 +377,10 @@ namespace keepass2android.modern
       {
         int resId = item.DrawableResId != 0 ? item.DrawableResId : Resource.Drawable.ic_modern_items_24;
         holder.Icon.SetImageResource(resId);
-        holder.Icon.SetColorFilter(new Android.Graphics.Color(ContextCompat.GetColor(_context, Resource.Color.modern_accent_primary)));
+        int tintColorRes = (item.HighlightDangerCount && item.Count > 0)
+            ? Resource.Color.modern_danger
+            : Resource.Color.modern_accent_primary;
+        holder.Icon.SetColorFilter(new Android.Graphics.Color(ContextCompat.GetColor(_context, tintColorRes)));
       }
     }
 
@@ -325,7 +390,10 @@ namespace keepass2android.modern
       public View Card { get; }
       public ImageView Icon { get; }
       public TextView Title { get; }
+      public TextView Subtitle { get; }
       public TextView Count { get; }
+      public ImageButton MoreButton { get; }
+      public ImageView Chevron { get; }
 
       public CategoryViewHolder(View itemView) : base(itemView)
       {
@@ -333,7 +401,10 @@ namespace keepass2android.modern
         Card = itemView.FindViewById(Resource.Id.cat_row_card)!;
         Icon = itemView.FindViewById<ImageView>(Resource.Id.cat_row_icon)!;
         Title = itemView.FindViewById<TextView>(Resource.Id.cat_row_title)!;
+        Subtitle = itemView.FindViewById<TextView>(Resource.Id.cat_row_subtitle)!;
         Count = itemView.FindViewById<TextView>(Resource.Id.cat_row_count)!;
+        MoreButton = itemView.FindViewById<ImageButton>(Resource.Id.btn_cat_row_more)!;
+        Chevron = itemView.FindViewById<ImageView>(Resource.Id.cat_row_chevron)!;
       }
     }
   }

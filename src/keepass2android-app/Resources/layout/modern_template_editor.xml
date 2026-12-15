@@ -204,11 +204,10 @@
 
             <Button
                 android:id="@+id/btn_tmpl_delete"
-                style="@style/Widget.Kp2a.ModernOutlinedButton"
+                style="@style/Widget.Kp2a.ModernDangerOutlinedButton"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="@string/modern_delete_template"
-                android:textColor="@color/modern_danger"
                 android:visibility="gone" />
         </LinearLayout>
     </ScrollView>

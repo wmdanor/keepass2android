@@ -344,7 +344,10 @@ namespace keepass2android
         case Resource.Id.menu_donate:
           return Util.StartDonation(this);
         case Resource.Id.menu_app_settings:
-          DatabaseSettingsActivity.Launch(this);
+          if (_isModernUi || App.Kp2a.CurrentDb == null)
+            AppSettingsActivity.Launch(this);
+          else
+            DatabaseSettingsActivity.Launch(this);
           return true;
         case Resource.Id.menu_switch_ui_mode:
           keepass2android.modern.UiInterfacePreference.SetModern(this, !_isModernUi);
@@ -389,6 +392,14 @@ namespace keepass2android
       var gridView = FindViewById<GridView>(Resource.Id.gridview);
 
       gridView.Adapter = _adapter;
+
+      if (_isModernUi)
+      {
+        if (toolbar != null)
+          Util.InsetListener.ForTopElement(toolbar).Apply();
+        if (gridView != null)
+          Util.InsetListener.ForBottomElement(gridView).Apply();
+      }
 
       if (!string.IsNullOrEmpty(Intent.GetStringExtra(Util.KeyFilename)))
       {

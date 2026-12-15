@@ -5,13 +5,9 @@
         android:icon="@drawable/ic_modern_items_24"
         android:title="@string/modern_nav_items" />
     <item
-        android:id="@+id/nav_modern_categories"
+        android:id="@+id/nav_modern_browse"
         android:icon="@drawable/ic_modern_categories_24"
-        android:title="@string/modern_nav_categories" />
-    <item
-        android:id="@+id/nav_modern_folders"
-        android:icon="@drawable/ic_modern_folders_24"
-        android:title="@string/modern_nav_folders" />
+        android:title="@string/modern_nav_browse" />
     <item
         android:id="@+id/nav_modern_tools"
         android:icon="@drawable/ic_modern_tools_24"
