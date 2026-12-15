@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Interface preference keys & options -->
+    <string name="ui_interface_key" translatable="false">ui_interface_key</string>
+    <string name="ui_interface_default" translatable="false">modern</string>
+    <string name="ui_interface_modern_value" translatable="false">modern</string>
+    <string name="ui_interface_classic_value" translatable="false">classic</string>
+
+    <string name="ui_interface_title">Interface style</string>
+    <string name="ui_interface_summary">Choose between the 1Password-inspired Modern UI and Classic KeePass2Android UI</string>
+    <string name="ui_interface_modern_label">Modern (KeePassXC Style)</string>
+    <string name="ui_interface_classic_label">Classic</string>
+
+    <string-array name="ui_interface_options">
+        <item>@string/ui_interface_modern_label</item>
+        <item>@string/ui_interface_classic_label</item>
+    </string-array>
+    <string-array name="ui_interface_values" translatable="false">
+        <item>@string/ui_interface_modern_value</item>
+        <item>@string/ui_interface_classic_value</item>
+    </string-array>
+
+    <string name="modern_compact_mode_key" translatable="false">modern_compact_mode_key</string>
+    <string name="modern_compact_mode_title">Compact item rows</string>
+    <string name="modern_compact_mode_summary">Show denser entry rows in the Modern vault list</string>
+
+    <string name="switch_to_modern_ui">Switch to Modern UI</string>
+    <string name="switch_to_classic_ui">Switch to Classic UI</string>
+
+    <!-- Side-by-side build names -->
+    <string name="app_name_modern" translatable="false">KP2A Modern</string>
+    <string name="short_app_name_modern" translatable="false">KP2A Modern</string>
+    <string name="app_name_modern_nonet" translatable="false">KP2A Modern Offline</string>
+    <string name="short_app_name_modern_nonet" translatable="false">KP2A Modern</string>
+
+    <!-- Modern Vault, Switcher, Unlock, Entry, & Template UI strings -->
+    <string name="modern_nav_items">Items</string>
+    <string name="modern_nav_categories">Categories</string>
+    <string name="modern_nav_folders">Folders</string>
+    <string name="modern_nav_tools">Tools</string>
+
+    <string name="modern_search_hint">Search vault (title:, user:, url:, tag:, is:totp)…</string>
+    <string name="modern_search_help_title">Search &amp; Filter Syntax</string>
+    <string name="modern_search_help_body">Filter by field prefix:\n• title:word  — match entry title\n• user:alice  — match username\n• url:bank    — match website URL\n• tag:work    — match tag\n• group:dev   — match folder name\n• is:totp     — entries with 2FA codes\n• is:passkey  — entries with passkeys\n• is:expired  — expired entries\n• is:expiring — expiring within 30 days\n• is:weak     — weak or poor passwords\n• is:reused   — duplicate passwords</string>
+
+    <string name="modern_tab_all_items">All Items</string>
+    <string name="modern_new_item">New Item</string>
+    <string name="modern_choose_template">Create New Item</string>
+    <string name="modern_manage_templates">Manage Templates</string>
+    <string name="modern_save_as_template">Save Entry as Template…</string>
+    <string name="modern_sync_vault">Sync Vault</string>
+    <string name="modern_lock_vault">Lock Vault</string>
+    <string name="modern_switch_database">Switch Database</string>
+    <string name="modern_open_settings">Settings</string>
+
+    <string name="modern_select_entry_placeholder">Select an item to inspect its details</string>
+    <string name="modern_no_items">No matching items</string>
+    <string name="modern_no_items_hint">Adjust your filter or tap + to add an entry.</string>
+
+    <string name="modern_unlock_subtitle">Enter your master key to unlock this vault</string>
+    <string name="modern_quick_unlock_subtitle">Enter the quick unlock digits to reopen your vault</string>
+    <string name="modern_databases_title">Vaults</string>
+    <string name="modern_databases_subtitle">Open an existing database or create a new one</string>
+
+    <string name="modern_reveal">Reveal</string>
+    <string name="modern_hide">Hide</string>
+    <string name="modern_copy">Copy</string>
+    <string name="modern_show_qr">Show QR</string>
+    <string name="modern_history">History</string>
+    <string name="modern_attachments">Attachments</string>
+    <string name="modern_passkeys">Passkeys</string>
+    <string name="modern_custom_fields">Custom Fields</string>
+    <string name="modern_notes">Notes</string>
+    <string name="modern_security_health">Password Health</string>
+    <string name="modern_generate_password">Generate Password</string>
+    <string name="modern_templates_title">Templates</string>
+    <string name="modern_new_template">New Template</string>
+    <string name="modern_export_vault">Export / Backup</string>
+    <string name="modern_import_vault">Import KDBX / Data</string>
+</resources>

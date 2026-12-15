@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- KeePassXC Modern Light Palette -->
+    <color name="modern_bg_canvas">#F4F5F7</color>
+    <color name="modern_bg_surface">#FFFFFF</color>
+    <color name="modern_bg_surface_alt">#ECEEF2</color>
+    <color name="modern_bg_nav">#FFFFFF</color>
+    <color name="modern_border_subtle">#DDE1E6</color>
+    <color name="modern_divider">#E5E7EB</color>
+
+    <!-- KeePass Green Accents -->
+    <color name="modern_accent_primary">#4C7D1E</color>
+    <color name="modern_accent_primary_pressed">#3B6316</color>
+    <color name="modern_accent_soft">#E7F2DE</color>
+    <color name="modern_on_accent">#FFFFFF</color>
+    <color name="modern_on_accent_soft">#2B4C0E</color>
+
+    <!-- Typography Hierarchy -->
+    <color name="modern_text_primary">#1B1D21</color>
+    <color name="modern_text_secondary">#5A6270</color>
+    <color name="modern_text_hint">#7D8594</color>
+
+    <!-- Semantic Status Tokens -->
+    <color name="modern_danger">#C62828</color>
+    <color name="modern_danger_soft">#FDECEC</color>
+    <color name="modern_danger_border">#F5C2C2</color>
+    <color name="modern_warning">#B45309</color>
+    <color name="modern_warning_soft">#FEF3C7</color>
+    <color name="modern_success">#2E7D32</color>
+    <color name="modern_success_soft">#E6F4EA</color>
+    <color name="modern_info">#1D4ED8</color>
+    <color name="modern_info_soft">#DBEAFE</color>
+
+    <!-- Tiles & Specialized Accents -->
+    <color name="modern_icon_tile_fill">#EEF3EA</color>
+    <color name="modern_icon_tile_border">#D5E4C8</color>
+    <color name="modern_totp_accent">#0E7490</color>
+    <color name="modern_totp_soft">#E0F2FE</color>
+    <color name="modern_selected_card">#EEF6E8</color>
+    <color name="modern_ripple">#1F4C7D1E</color>
+</resources>

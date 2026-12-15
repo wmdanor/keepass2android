@@ -555,6 +555,15 @@ namespace keepass2android
         }
         PrepareNoDonationReminderPreference(Activity, displayPrefScreen, FindPreference(GetString(Resource.String.NoDonationReminder_key)));
 
+        var interfacePref = FindPreference(GetString(Resource.String.ui_interface_key));
+        if (interfacePref != null)
+        {
+          interfacePref.PreferenceChange += (sender, args) =>
+          {
+            Activity?.Finish();
+          };
+        }
+
         FindPreference(GetString(Resource.String.design_key)).PreferenceChange += (sender, args) =>
         {
           //it would be nicer to recreate, but that - for some reason - causes GroupActivity to be twice on the backstack afterwards :-( 

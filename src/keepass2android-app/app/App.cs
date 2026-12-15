@@ -76,16 +76,24 @@ namespace keepass2android
 	/// </summary>
 	public static class AppNames
 	{
+#if MODERN_SIDE_BY_SIDE
+		public const string AppName = "@string/app_name_modern_nonet";
+		public const int AppNameResource = Resource.String.app_name_modern_nonet;
+		public const string AppNameShort = "@string/short_app_name_modern_nonet";
+		public const string AppLauncherTitle = "@string/short_app_name_modern_nonet";
+		public const string PackagePart = "modern_nonet";
+		public const string Searchable = "@xml/searchable_modern_offline";
+#else
 		public const string AppName = "@string/app_name_nonet";
 		public const int AppNameResource = Resource.String.app_name_nonet;
 		public const string AppNameShort = "@string/short_app_name_nonet";
 		public const string AppLauncherTitle = "@string/short_app_name_nonet";
 		public const string PackagePart = "keepass2android_nonet";
+		public const string Searchable = "@xml/searchable_offline";
+#endif
 		public const int LauncherIcon = Resource.Drawable.ic_launcher_offline;
 		public const int NotificationLockedIcon = Resource.Drawable.ic_notify_offline;
 		public const int NotificationUnlockedIcon = Resource.Drawable.ic_notify_locked;
-
-		public const string Searchable = "@xml/searchable_offline";
 	}
 #else
   /// <summary>
@@ -93,21 +101,23 @@ namespace keepass2android
   /// </summary>
   public static class AppNames
   {
-#if DEBUG
+#if MODERN_SIDE_BY_SIDE
+    public const string AppName = "@string/app_name_modern";
+    public const int AppNameResource = Resource.String.app_name_modern;
+    public const string AppNameShort = "@string/short_app_name_modern";
+    public const string AppLauncherTitle = "@string/short_app_name_modern";
+    public const string PackagePart = "modern";
+    public const string Searchable = "@xml/searchable_modern";
+    public const int LauncherIcon = Resource.Mipmap.ic_launcher_online;
+#elif DEBUG
     public const string AppName = "@string/app_name_debug";
     public const int AppNameResource = Resource.String.app_name_debug;
-#else
-		public const string AppName = "@string/app_name";
-        public const int AppNameResource = Resource.String.app_name;
-#endif
-
-
-
-#if DEBUG
     public const string PackagePart = "keepass2android_debug";
     public const string Searchable = "@xml/searchable_debug";
     public const int LauncherIcon = Resource.Mipmap.ic_launcher_debug;
 #else
+		public const string AppName = "@string/app_name";
+        public const int AppNameResource = Resource.String.app_name;
 		public const string PackagePart = "keepass2android";
 		public const string Searchable = "@xml/searchable";
 		public const int LauncherIcon = Resource.Mipmap.ic_launcher_online;

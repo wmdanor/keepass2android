@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Overlay applied in Modern UI mode (unless user overrides with Dynamic Colors) -->
+    <style name="ThemeOverlay.Kp2a.ModernPalette" parent="">
+        <item name="colorPrimary">@color/modern_accent_primary</item>
+        <item name="colorOnPrimary">@color/modern_on_accent</item>
+        <item name="colorPrimaryContainer">@color/modern_accent_soft</item>
+        <item name="colorOnPrimaryContainer">@color/modern_on_accent_soft</item>
+        <item name="colorSecondary">@color/modern_accent_primary</item>
+        <item name="colorOnSecondary">@color/modern_on_accent</item>
+        <item name="colorSecondaryContainer">@color/modern_accent_soft</item>
+        <item name="colorOnSecondaryContainer">@color/modern_on_accent_soft</item>
+        <item name="android:colorBackground">@color/modern_bg_canvas</item>
+        <item name="android:windowBackground">@color/modern_bg_canvas</item>
+        <item name="colorSurface">@color/modern_bg_surface</item>
+        <item name="colorOnSurface">@color/modern_text_primary</item>
+        <item name="colorSurfaceVariant">@color/modern_bg_surface_alt</item>
+        <item name="colorOnSurfaceVariant">@color/modern_text_secondary</item>
+        <item name="colorSurfaceContainerLowest">@color/modern_bg_canvas</item>
+        <item name="colorSurfaceContainerLow">@color/modern_bg_surface</item>
+        <item name="colorSurfaceContainer">@color/modern_bg_surface</item>
+        <item name="colorSurfaceContainerHigh">@color/modern_bg_surface_alt</item>
+        <item name="colorOutline">@color/modern_border_subtle</item>
+        <item name="colorOutlineVariant">@color/modern_divider</item>
+        <item name="colorError">@color/modern_danger</item>
+        <item name="colorErrorContainer">@color/modern_danger_soft</item>
+    </style>
+</resources>

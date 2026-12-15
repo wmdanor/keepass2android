@@ -106,6 +106,10 @@ ifneq ($(DonationMode),)
   DOTNET_PARAM += -p:DonationMode="$(DonationMode)"
 endif
 
+ifeq ($(ModernSideBySide),true)
+  DOTNET_PARAM += -p:ModernSideBySide=true
+endif
+
 DELETE_MANIFEST_LINK :=
 CREATE_MANIFEST_LINK :=
 
@@ -114,13 +118,25 @@ ifneq ($(Flavor),)
   DOTNET_PARAM += -p:Flavor="$(Flavor)"
   ifneq ($(Flavor),)
 		ifeq ($(Flavor),Debug)
-			MANIFEST_FILE := AndroidManifest_debug.xml
+			ifeq ($(ModernSideBySide),true)
+				MANIFEST_FILE := AndroidManifest_modern_net.xml
+			else
+				MANIFEST_FILE := AndroidManifest_debug.xml
+			endif
 		endif
 		ifeq ($(Flavor),Net) 
-			MANIFEST_FILE := AndroidManifest_net.xml
+			ifeq ($(ModernSideBySide),true)
+				MANIFEST_FILE := AndroidManifest_modern_net.xml
+			else
+				MANIFEST_FILE := AndroidManifest_net.xml
+			endif
 		endif
 		ifeq ($(Flavor),NoNet)
-			MANIFEST_FILE := AndroidManifest_nonet.xml
+			ifeq ($(ModernSideBySide),true)
+				MANIFEST_FILE := AndroidManifest_modern_nonet.xml
+			else
+				MANIFEST_FILE := AndroidManifest_nonet.xml
+			endif
 		endif
 		ifeq ($(detected_OS),Windows)
 			DELETE_MANIFEST_LINK := @cmd /c del src\keepass2android-app\AndroidManifest.xml

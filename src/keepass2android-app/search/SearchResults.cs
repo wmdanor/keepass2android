@@ -33,15 +33,7 @@ namespace keepass2android.search
   /// Activity to show search results
   /// </summary>
   [Activity(Label = "@string/app_name", Theme = "@style/Kp2aTheme_ActionBar", LaunchMode = Android.Content.PM.LaunchMode.SingleTop, Permission = "keepass2android." + AppNames.PackagePart + ".permission.KP2aInternalSearch", ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden, Exported = true)]
-#if NoNet
-    [MetaData("android.app.searchable", Resource = "@xml/searchable_offline")]
-#else
-#if DEBUG
-  [MetaData("android.app.searchable", Resource = "@xml/searchable_debug")]
-#else
-    [MetaData("android.app.searchable", Resource = "@xml/searchable")]
-#endif
-#endif
+  [MetaData("android.app.searchable", Resource = AppNames.Searchable)]
   [MetaData("android.app.default_searchable", Value = "keepass2android.search.SearchResults")]
   [IntentFilter(new[] { Intent.ActionSearch }, Categories = new[] { Intent.CategoryDefault })]
   public class SearchResults : GroupBaseActivity

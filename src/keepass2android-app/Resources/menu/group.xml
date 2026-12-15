@@ -71,7 +71,8 @@
         android:title="@string/open_other_db"
         app:showAsAction="never"
   />
-
-
-
+  <item android:id="@+id/menu_switch_modern_ui"
+        android:title="@string/switch_to_modern_ui"
+        app:showAsAction="never"
+  />
 </menu>

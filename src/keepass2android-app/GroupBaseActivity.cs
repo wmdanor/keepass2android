@@ -1314,7 +1314,7 @@ namespace keepass2android
       }
 
       Util.PrepareDonateOptionMenu(menu, this);
-
+      menu.FindItem(Resource.Id.menu_switch_modern_ui)?.SetVisible(!keepass2android.modern.UiInterfacePreference.IsModern(this));
 
       return true;
     }
@@ -1361,6 +1361,11 @@ namespace keepass2android
           return true;
         case Resource.Id.menu_open_other_db:
           AppTask.SetActivityResult(this, KeePass.ExitLoadAnotherDb);
+          Finish();
+          return true;
+        case Resource.Id.menu_switch_modern_ui:
+          keepass2android.modern.UiInterfacePreference.SetModern(this, true);
+          GroupActivity.Launch(this, Group, AppTask ?? new NullTask(), new ActivityLaunchModeSimple());
           Finish();
           return true;
         case Resource.Id.menu_sort:

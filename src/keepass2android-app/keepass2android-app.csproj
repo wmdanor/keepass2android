@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RuntimeIdentifiers Condition="'$(RuntimeIdentifier)' == ''">android-arm;android-arm64;android-x86;android-x64</RuntimeIdentifiers>
   </PropertyGroup>  
@@ -14,6 +14,10 @@
     <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DefineConstants Condition="'$(Flavor)'=='NoNet'">NO_QR_SCANNER;EXCLUDE_JAVAFILESTORAGE;NoNet</DefineConstants>
+    <ModernSideBySide Condition="'$(ModernSideBySide)'==''">false</ModernSideBySide>
+    <ApplicationId Condition="'$(ModernSideBySide)'=='true' And '$(Flavor)'!='NoNet'">keepass2android.modern</ApplicationId>
+    <ApplicationId Condition="'$(ModernSideBySide)'=='true' And '$(Flavor)'=='NoNet'">keepass2android.modern_nonet</ApplicationId>
+    <DefineConstants Condition="'$(ModernSideBySide)'=='true'">$(DefineConstants);MODERN_SIDE_BY_SIDE</DefineConstants>
     <!-- DonationMode controls where the donate menu option and the donate link in the changelog lead to
          (does not affect the fullscreen donate reminder):
            None:    donate menu option and changelog link are hidden
@@ -767,6 +771,7 @@
     <PackageReference Include="Xamarin.AndroidX.Lifecycle.Runtime" Version="2.9.2.1" />
     <PackageReference Include="Xamarin.AndroidX.Preference" Version="1.2.1.12" />
     <PackageReference Include="Xamarin.Google.Android.Material" Version="1.12.0.2" />
+    <PackageReference Include="QRCoder" Version="1.6.0" />
     <PackageReference Include="Xamarin.Google.Guava" Version="33.4.0.1" />
     <PackageReference Include="Xamarin.GooglePlayServices.Auth" Version="121.3.0.1" Condition="'$(Flavor)'!='NoNet'" />
     <PackageReference Include="Xamarin.GooglePlayServices.Base" Version="118.5.0.4" Condition="'$(Flavor)'!='NoNet' And '$(DonationMode)'!='Billing'" />

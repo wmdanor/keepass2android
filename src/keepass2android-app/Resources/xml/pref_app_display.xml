@@ -76,6 +76,21 @@
 		android:key="IconSetKey" />
 
 	<ListPreference
+		android:key="@string/ui_interface_key"
+		android:title="@string/ui_interface_title"
+		android:summary="@string/ui_interface_summary"
+		android:entries="@array/ui_interface_options"
+		android:entryValues="@array/ui_interface_values"
+		android:dialogTitle="@string/ui_interface_title"
+		android:defaultValue="@string/ui_interface_default" />
+
+	<CheckBoxPreference
+		android:key="@string/modern_compact_mode_key"
+		android:title="@string/modern_compact_mode_title"
+		android:summary="@string/modern_compact_mode_summary"
+		android:defaultValue="false" />
+
+	<ListPreference
 		android:key="@string/design_key"
 		android:title="@string/design_title"
 		android:entries="@array/design_options"

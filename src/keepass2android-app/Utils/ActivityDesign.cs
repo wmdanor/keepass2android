@@ -40,6 +40,8 @@ namespace keepass2android
 
     private bool _dynamicColors;
 
+    private bool _isModernUi;
+
     public ActivityDesign(Activity activity)
     {
       _activity = activity;
@@ -84,6 +86,8 @@ namespace keepass2android
       AppCompatDelegate.DefaultNightMode = _currentThemeId.Value;
       _secureWindow = SecureWindowPref();
       _dynamicColors = DynamicColorsPref();
+      _isModernUi = keepass2android.modern.UiInterfacePreference.IsModern(_activity);
+
       if (_dynamicColors)
       {
         DynamicColors.ApplyToActivityIfAvailable(_activity);
@@ -99,6 +103,22 @@ namespace keepass2android
           _activity.Window.SetStatusBarColor(new Android.Graphics.Color(GetThemeColor(_activity, Resource.Attribute.colorPrimaryContainer)));
         }
       }
+      else if (_isModernUi)
+      {
+        _activity.Theme.ApplyStyle(Resource.Style.ThemeOverlay_Kp2a_ModernPalette, true);
+        if (Build.VERSION.SdkInt < (BuildVersionCodes)35 && _activity.Window != null)
+        {
+          int bgCanvasColor = AndroidX.Core.Content.ContextCompat.GetColor(_activity, Resource.Color.modern_bg_canvas);
+          _activity.Window.SetStatusBarColor(new Android.Graphics.Color(bgCanvasColor));
+          var nightFlags = _activity.Resources?.Configuration?.UiMode & UiMode.NightMask;
+          bool isNight = nightFlags == UiMode.NightYes;
+          var insetsController = AndroidX.Core.View.WindowCompat.GetInsetsController(_activity.Window, _activity.Window.DecorView);
+          if (insetsController != null)
+          {
+            insetsController.AppearanceLightStatusBars = !isNight;
+          }
+        }
+      }
 
       _currentIconSet = PreferenceManager.GetDefaultSharedPreferences(_activity)
           .GetString("IconSetKey", _activity.PackageName);
@@ -109,9 +129,11 @@ namespace keepass2android
     {
 
       int newTheme = NightModePreference;
-      if (newTheme != _currentThemeId || DynamicColorsPref() != _dynamicColors)
+      if (newTheme != _currentThemeId
+          || DynamicColorsPref() != _dynamicColors
+          || keepass2android.modern.UiInterfacePreference.IsModern(_activity) != _isModernUi)
       {
-        Kp2aLog.Log("recreating due to theme change.");
+        Kp2aLog.Log("recreating due to theme or UI interface change.");
         _activity.Recreate();
         _activity.Finish(); //withouth this, we'll have two GroupActivities on the backstack afterwards
         return;

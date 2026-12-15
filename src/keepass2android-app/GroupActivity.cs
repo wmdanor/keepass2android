@@ -44,15 +44,6 @@ namespace keepass2android
 {
   [Activity(Label = "@string/app_name", ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden, Theme = "@style/Kp2aTheme_ActionBar", Exported = true)]
   [MetaData("android.app.default_searchable", Value = "keepass2android.search.SearchResults")]
-#if NoNet
-    [MetaData("android.app.searchable", Resource = "@xml/searchable_offline")]
-#else
-#if DEBUG
-  [MetaData("android.app.searchable", Resource = "@xml/searchable_debug")]
-#else
-    [MetaData("android.app.searchable", Resource = "@xml/searchable")]
-#endif
-#endif
   [IntentFilter(new string[] { "android.intent.action.SEARCH" })]
   [MetaData("android.app.searchable", Resource = AppNames.Searchable)]
   public class GroupActivity : GroupBaseActivity
