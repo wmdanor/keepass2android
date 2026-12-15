@@ -662,6 +662,54 @@ namespace keepass2android.modern.Core
     }
 
     /// <summary>
+    /// Serializes a validated ModernTemplateDefinitionEdit into canonical KeePass / KeePassXC _etm_* entry attributes.
+    /// Shared by database adapters and cross-platform KDBX XML round-trip tests.
+    /// </summary>
+    public static bool SerializeTemplateAttributes(
+        ModernTemplateDefinitionEdit edit,
+        out Dictionary<string, ModernStringValue> attributes,
+        out string? error,
+        bool protectTitle = false,
+        bool protectUserName = false,
+        bool protectPassword = true,
+        bool protectUrl = false,
+        bool protectNotes = false)
+    {
+      attributes = new Dictionary<string, ModernStringValue>(StringComparer.Ordinal);
+      if (!TryValidateTemplateEdit(edit, out var normalized, out error))
+        return false;
+
+      attributes[TitleKey] = new ModernStringValue { Value = edit.Name.Trim(), IsProtected = protectTitle };
+      attributes[NotesKey] = new ModernStringValue { Value = edit.Notes ?? string.Empty, IsProtected = protectNotes };
+      attributes[TemplateMarkerKey] = new ModernStringValue { Value = "1", IsProtected = false };
+
+      int position = 0;
+      foreach (var field in normalized)
+      {
+        string posStr = position.ToString(CultureInfo.InvariantCulture);
+        attributes[TemplatePositionPrefix + field.Key] = new ModernStringValue { Value = posStr, IsProtected = false };
+        attributes[TemplateTitlePrefix + field.Key] = new ModernStringValue { Value = field.Label, IsProtected = false };
+        attributes[TemplateTypePrefix + field.Key] = new ModernStringValue { Value = FormatFieldType(field.FieldType), IsProtected = false };
+        position++;
+
+        if (field.FieldType != ModernFieldType.Divider
+            && !IsSpecialTemplateFieldKey(field.Key)
+            && !string.IsNullOrEmpty(field.DefaultValue)
+            && field.Key != NotesKey)
+        {
+          bool protect = field.IsProtected;
+          if (field.Key == UserNameKey) protect = protectUserName;
+          else if (field.Key == PasswordKey) protect = protectPassword;
+          else if (field.Key == UrlKey) protect = protectUrl;
+
+          attributes[field.Key] = new ModernStringValue { Value = field.DefaultValue, IsProtected = protect };
+        }
+      }
+
+      return true;
+    }
+
+    /// <summary>
     /// Builds a reusable template definition from an existing entry while stripping all live secret values and notes.
     /// Matches KeePassXC VaultSession::templateEditFromEntry.
     /// </summary>

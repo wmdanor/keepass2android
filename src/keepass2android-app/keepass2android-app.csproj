@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RuntimeIdentifiers Condition="'$(RuntimeIdentifier)' == ''">android-arm;android-arm64;android-x86;android-x64</RuntimeIdentifiers>
+    <_AndroidBuildRuntimeIdentifiersInParallel Condition="'$(_AndroidBuildRuntimeIdentifiersInParallel)' == ''">false</_AndroidBuildRuntimeIdentifiersInParallel>
   </PropertyGroup>  
   <PropertyGroup>
     <TargetFramework>net9.0-android</TargetFramework>

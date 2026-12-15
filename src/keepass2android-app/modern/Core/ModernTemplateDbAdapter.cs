@@ -273,11 +273,19 @@ namespace keepass2android.modern.Core
         ModernTemplateDefinitionEdit edit,
         out string? error)
     {
-      if (!ModernTemplateSchema.TryValidateTemplateEdit(edit, out var normalized, out error))
+      if (!ModernTemplateSchema.SerializeTemplateAttributes(
+          edit,
+          out var attrs,
+          out error,
+          protectTitle: db.KpDatabase.MemoryProtection.ProtectTitle,
+          protectUserName: db.KpDatabase.MemoryProtection.ProtectUserName,
+          protectPassword: db.KpDatabase.MemoryProtection.ProtectPassword,
+          protectUrl: db.KpDatabase.MemoryProtection.ProtectUrl,
+          protectNotes: db.KpDatabase.MemoryProtection.ProtectNotes))
+      {
         return false;
+      }
 
-      entry.Strings.Set(PwDefs.TitleField, new ProtectedString(db.KpDatabase.MemoryProtection.ProtectTitle, edit.Name.Trim()));
-      entry.Strings.Set(PwDefs.NotesField, new ProtectedString(db.KpDatabase.MemoryProtection.ProtectNotes, edit.Notes ?? string.Empty));
       entry.IconId = Enum.IsDefined(typeof(PwIcon), edit.IconNumber) ? (PwIcon)edit.IconNumber : PwIcon.Key;
       entry.CustomIconUuid = (edit.CustomIconUuidBytes != null && edit.CustomIconUuidBytes.Length == 16)
           ? new PwUuid(edit.CustomIconUuidBytes)
@@ -299,32 +307,8 @@ namespace keepass2android.modern.Core
         }
       }
 
-      entry.Strings.Set(ModernTemplateSchema.TemplateMarkerKey, new ProtectedString(false, "1"));
-
-      int position = 0;
-      foreach (var field in normalized)
-      {
-        entry.Strings.Set(ModernTemplateSchema.TemplatePositionPrefix + field.Key,
-            new ProtectedString(false, position.ToString()));
-        entry.Strings.Set(ModernTemplateSchema.TemplateTitlePrefix + field.Key,
-            new ProtectedString(false, field.Label));
-        entry.Strings.Set(ModernTemplateSchema.TemplateTypePrefix + field.Key,
-            new ProtectedString(false, ModernTemplateSchema.FormatFieldType(field.FieldType)));
-        position++;
-
-        if (field.FieldType != ModernFieldType.Divider
-            && !ModernTemplateSchema.IsSpecialTemplateFieldKey(field.Key)
-            && !string.IsNullOrEmpty(field.DefaultValue)
-            && field.Key != PwDefs.NotesField)
-        {
-          bool protect = field.IsProtected;
-          if (field.Key == PwDefs.UserNameField) protect = db.KpDatabase.MemoryProtection.ProtectUserName;
-          else if (field.Key == PwDefs.PasswordField) protect = db.KpDatabase.MemoryProtection.ProtectPassword;
-          else if (field.Key == PwDefs.UrlField) protect = db.KpDatabase.MemoryProtection.ProtectUrl;
-
-          entry.Strings.Set(field.Key, new ProtectedString(protect, field.DefaultValue));
-        }
-      }
+      foreach (var kv in attrs)
+        entry.Strings.Set(kv.Key, new ProtectedString(kv.Value.IsProtected, kv.Value.Value));
 
       entry.Touch(true, false);
       return true;
