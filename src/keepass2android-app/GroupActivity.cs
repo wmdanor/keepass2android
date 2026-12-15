@@ -65,24 +65,42 @@ namespace keepass2android
       return GetLaunchIntent(ctx, App.Kp2a.CurrentDb.Root, appTask);
     }
 
-    public static Intent GetLaunchIntent(Context ctx, PwGroup g, AppTask appTask)
+    public static Intent GetClassicLaunchIntent(Context ctx, PwGroup? g, AppTask appTask)
     {
       Intent i = new Intent(ctx, typeof(GroupActivity));
-      i.PutExtra(KeyEntry, g.Uuid.ToHexString());
+      if (g != null)
+      {
+        i.PutExtra(KeyEntry, g.Uuid.ToHexString());
+      }
+      i.PutExtra("force_classic", true);
+      appTask.ToIntent(i);
+      return i;
+    }
+
+    public static void LaunchClassic(Activity act, PwGroup? g, AppTask appTask, ActivityLaunchMode launchMode)
+    {
+      launchMode.Launch(act, GetClassicLaunchIntent(act, g, appTask));
+    }
+
+    public static Intent GetLaunchIntent(Context ctx, PwGroup g, AppTask appTask)
+    {
+      if (keepass2android.modern.UiInterfacePreference.IsModern(ctx))
+      {
+        return keepass2android.modern.ModernVaultActivity.GetLaunchIntent(ctx, g, appTask);
+      }
+
+      Intent i = new Intent(ctx, typeof(GroupActivity));
+      if (g != null)
+      {
+        i.PutExtra(KeyEntry, g.Uuid.ToHexString());
+      }
       appTask.ToIntent(i);
       return i;
     }
 
     public static void Launch(Activity act, PwGroup g, AppTask appTask, ActivityLaunchMode launchMode)
     {
-      Intent i = new Intent(act, typeof(GroupActivity));
-
-      if (g != null)
-      {
-        i.PutExtra(KeyEntry, g.Uuid.ToHexString());
-      }
-      appTask.ToIntent(i);
-
+      Intent i = GetLaunchIntent(act, g, appTask);
       launchMode.Launch(act, i);
     }
 
@@ -187,6 +205,18 @@ namespace keepass2android
 
       if (IsFinishing)
       {
+        return;
+      }
+
+      if (!(Intent?.GetBooleanExtra("force_classic", false) ?? false)
+          && keepass2android.modern.UiInterfacePreference.IsModern(this))
+      {
+        var modernIntent = new Intent(this, typeof(keepass2android.modern.ModernVaultActivity));
+        if (Intent?.Extras != null)
+          modernIntent.PutExtras(Intent.Extras);
+        modernIntent.AddFlags(ActivityFlags.ForwardResult);
+        StartActivity(modernIntent);
+        Finish();
         return;
       }
 

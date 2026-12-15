@@ -1,0 +1,676 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/modern_master_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/modern_bg_canvas"
+    android:orientation="vertical">
+
+    <!-- Top Pinned Vault Bar -->
+    <LinearLayout
+        android:id="@+id/modern_top_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/modern_bg_nav"
+        android:gravity="center_vertical"
+        android:minHeight="56dp"
+        android:orientation="horizontal"
+        android:paddingStart="12dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="6dp">
+
+        <LinearLayout
+            android:id="@+id/vault_selector_btn"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="@drawable/modern_search_bar_bg"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:minHeight="40dp"
+            android:orientation="horizontal"
+            android:paddingStart="10dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="6dp">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_modern_tools_24"
+                app:tint="@color/modern_accent_primary" />
+
+            <TextView
+                android:id="@+id/vault_selector_title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textAppearance="@style/TextAppearance.Kp2a.ModernItemTitle"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/vault_status_badge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/modern_pill_bg"
+                android:paddingStart="7dp"
+                android:paddingTop="2dp"
+                android:paddingEnd="7dp"
+                android:paddingBottom="2dp"
+                android:textColor="@color/modern_on_accent_soft"
+                android:textSize="10sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:layout_marginStart="4dp"
+                android:importantForAccessibility="no"
+                android:rotation="90"
+                android:src="@drawable/baseline_keyboard_arrow_right_24"
+                app:tint="@color/modern_text_secondary" />
+        </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/btn_sync_vault"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="4dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/modern_sync_vault"
+            android:padding="8dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/baseline_sync_24"
+            app:tint="@color/modern_text_primary" />
+
+        <ImageButton
+            android:id="@+id/btn_lock_vault"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/modern_lock_vault"
+            android:padding="8dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/baseline_lock_24"
+            app:tint="@color/modern_text_primary" />
+
+        <ImageButton
+            android:id="@+id/btn_more_menu"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/more_options"
+            android:padding="8dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/baseline_more_vert_24"
+            app:tint="@color/modern_text_primary" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/modern_divider" />
+
+    <keepass2android.views.BackgroundOperationContainer
+        android:id="@+id/background_ops_container"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:visibility="gone" />
+
+    <!-- Active AppTask Banner -->
+    <LinearLayout
+        android:id="@+id/modern_task_banner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/modern_accent_soft"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="12dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="8dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/modern_task_message"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="@color/modern_on_accent_soft"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btn_task_primary"
+            style="@style/Widget.Kp2a.ModernPrimaryButton"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginStart="6dp"
+            android:minHeight="36dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/btn_task_cancel"
+            style="@style/Widget.Kp2a.ModernOutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginStart="6dp"
+            android:minHeight="36dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="@string/cancel"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- Multi-Select Action Bar -->
+    <LinearLayout
+        android:id="@+id/modern_selection_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/modern_bg_surface"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="14dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="8dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/modern_selection_count"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textAppearance="@style/TextAppearance.Kp2a.ModernItemTitle"
+            android:textSize="14sp" />
+
+        <Button
+            android:id="@+id/btn_selection_move"
+            style="@style/Widget.Kp2a.ModernTonalButton"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:minHeight="36dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="@string/menu_move"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btn_selection_delete"
+            style="@style/Widget.Kp2a.ModernOutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginStart="6dp"
+            android:minHeight="36dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="@string/menu_delete"
+            android:textColor="@color/modern_danger"
+            android:textSize="12sp" />
+
+        <ImageButton
+            android:id="@+id/btn_selection_clear"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="4dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/cancel"
+            android:src="@drawable/baseline_close_24"
+            app:tint="@color/modern_text_secondary" />
+    </LinearLayout>
+
+    <!-- Search Input Bar -->
+    <LinearLayout
+        android:id="@+id/modern_search_container"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="12dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="6dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/modern_search_bar_bg"
+            android:gravity="center_vertical"
+            android:minHeight="44dp"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingEnd="4dp">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/baseline_search_24"
+                app:tint="@color/modern_text_hint" />
+
+            <EditText
+                android:id="@+id/modern_search_input"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:background="@android:color/transparent"
+                android:hint="@string/modern_search_hint"
+                android:imeOptions="actionSearch|flagNoPersonalizedLearning"
+                android:inputType="text"
+                android:minHeight="40dp"
+                android:singleLine="true"
+                android:textColor="@color/modern_text_primary"
+                android:textColorHint="@color/modern_text_hint"
+                android:textSize="14sp" />
+
+            <ImageButton
+                android:id="@+id/btn_search_clear"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/cancel"
+                android:padding="8dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/baseline_close_24"
+                android:visibility="gone"
+                app:tint="@color/modern_text_secondary" />
+
+            <ImageButton
+                android:id="@+id/btn_search_help"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/modern_search_help_title"
+                android:padding="8dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/baseline_help_24"
+                app:tint="@color/modern_text_secondary" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Active Category / Tag / Folder Breadcrumb Strip -->
+    <LinearLayout
+        android:id="@+id/modern_filter_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="12dp"
+        android:paddingTop="2dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="6dp"
+        android:visibility="gone">
+
+        <ImageButton
+            android:id="@+id/btn_filter_back"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:background="@drawable/modern_card_bg"
+            android:contentDescription="@string/cancel"
+            android:padding="6dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/baseline_arrow_back_24"
+            app:tint="@color/modern_text_primary" />
+
+        <TextView
+            android:id="@+id/modern_filter_label"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:ellipsize="middle"
+            android:maxLines="1"
+            android:textAppearance="@style/TextAppearance.Kp2a.ModernItemTitle"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/btn_filter_clear"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/modern_pill_bg"
+            android:clickable="true"
+            android:focusable="true"
+            android:paddingStart="10dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="4dp"
+            android:text="@string/cancel"
+            android:textColor="@color/modern_on_accent_soft"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Main Switchable Content Area -->
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/modern_recycler_view"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:paddingStart="12dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="88dp" />
+
+        <LinearLayout
+            android:id="@+id/modern_empty_state"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:layout_margin="24dp"
+            android:background="@drawable/modern_card_bg"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="24dp"
+            android:visibility="gone">
+
+            <ImageView
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/baseline_vpn_key_24"
+                app:tint="@color/modern_text_hint" />
+
+            <TextView
+                android:id="@+id/modern_empty_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="@string/modern_no_items"
+                android:textAppearance="@style/TextAppearance.Kp2a.ModernItemTitle" />
+
+            <TextView
+                android:id="@+id/modern_empty_subtitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center"
+                android:text="@string/modern_no_items_hint"
+                android:textAppearance="@style/TextAppearance.Kp2a.ModernItemSubtitle" />
+        </LinearLayout>
+
+        <!-- Tools Dashboard Tab -->
+        <androidx.core.widget.NestedScrollView
+            android:id="@+id/modern_tools_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:paddingStart="12dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="88dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <!-- Live Generator Card -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/modern_card_bg"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/modern_generate_password"
+                        android:textAppearance="@style/TextAppearance.Kp2a.ModernItemTitle"
+                        android:textSize="16sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btn_gen_mode_random"
+                            style="@style/Widget.Kp2a.ModernTonalButton"
+                            android:layout_width="0dp"
+                            android:layout_height="38dp"
+                            android:layout_weight="1"
+                            android:minHeight="38dp"
+                            android:text="Random"
+                            android:textSize="13sp" />
+
+                        <Button
+                            android:id="@+id/btn_gen_mode_passphrase"
+                            style="@style/Widget.Kp2a.ModernOutlinedButton"
+                            android:layout_width="0dp"
+                            android:layout_height="38dp"
+                            android:layout_marginStart="8dp"
+                            android:layout_weight="1"
+                            android:minHeight="38dp"
+                            android:text="Passphrase"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/modern_gen_preview"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:background="@drawable/modern_search_bar_bg"
+                        android:padding="12dp"
+                        android:textAppearance="@style/TextAppearance.Kp2a.ModernMonoValue"
+                        android:textIsSelectable="true"
+                        android:textSize="15sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/modern_gen_strength"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/modern_pill_bg"
+                            android:paddingStart="10dp"
+                            android:paddingTop="4dp"
+                            android:paddingEnd="10dp"
+                            android:paddingBottom="4dp"
+                            android:textColor="@color/modern_on_accent_soft"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
+                        <View
+                            android:layout_width="0dp"
+                            android:layout_height="1dp"
+                            android:layout_weight="1" />
+
+                        <Button
+                            android:id="@+id/btn_gen_regenerate"
+                            style="@style/Widget.Kp2a.ModernOutlinedButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="38dp"
+                            android:minHeight="38dp"
+                            android:text="New"
+                            android:textSize="12sp" />
+
+                        <Button
+                            android:id="@+id/btn_gen_copy"
+                            style="@style/Widget.Kp2a.ModernPrimaryButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="38dp"
+                            android:layout_marginStart="8dp"
+                            android:minHeight="38dp"
+                            android:text="@string/modern_copy"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/modern_gen_length_label"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:textAppearance="@style/TextAppearance.Kp2a.ModernItemSubtitle" />
+
+                        <SeekBar
+                            android:id="@+id/modern_gen_slider"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:layout_weight="1" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:orientation="horizontal">
+
+                        <CheckBox
+                            android:id="@+id/chk_gen_upper"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:checked="true"
+                            android:text="A-Z"
+                            android:textColor="@color/modern_text_primary"
+                            android:textSize="12sp" />
+
+                        <CheckBox
+                            android:id="@+id/chk_gen_digits"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:checked="true"
+                            android:text="0-9"
+                            android:textColor="@color/modern_text_primary"
+                            android:textSize="12sp" />
+
+                        <CheckBox
+                            android:id="@+id/chk_gen_symbols"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:checked="true"
+                            android:text="!@#"
+                            android:textColor="@color/modern_text_primary"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Vault Security Health Summary Card -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/modern_card_bg"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/modern_security_health"
+                        android:textAppearance="@style/TextAppearance.Kp2a.ModernItemTitle"
+                        android:textSize="16sp" />
+
+                    <LinearLayout
+                        android:id="@+id/health_metrics_container"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="vertical" />
+                </LinearLayout>
+
+                <!-- Templates & Database Management Card -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/modern_card_bg"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/modern_templates_title"
+                        android:textAppearance="@style/TextAppearance.Kp2a.ModernItemTitle"
+                        android:textSize="16sp" />
+
+                    <Button
+                        android:id="@+id/btn_tools_templates"
+                        style="@style/Widget.Kp2a.ModernTonalButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="@string/modern_manage_templates" />
+
+                    <Button
+                        android:id="@+id/btn_tools_new_folder"
+                        style="@style/Widget.Kp2a.ModernOutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="@string/add_group" />
+
+                    <Button
+                        android:id="@+id/btn_tools_db_settings"
+                        style="@style/Widget.Kp2a.ModernOutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="@string/modern_database_settings" />
+
+                    <Button
+                        android:id="@+id/btn_tools_app_settings"
+                        style="@style/Widget.Kp2a.ModernOutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="@string/menu_app_settings" />
+
+                    <Button
+                        android:id="@+id/btn_tools_classic"
+                        style="@style/Widget.Kp2a.ModernOutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="@string/switch_to_classic_ui" />
+                </LinearLayout>
+            </LinearLayout>
+        </androidx.core.widget.NestedScrollView>
+
+        <com.google.android.material.floatingactionbutton.FloatingActionButton
+            android:id="@+id/modern_fab_add"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|end"
+            android:layout_margin="16dp"
+            android:contentDescription="@string/modern_new_item"
+            android:src="@drawable/baseline_add_24"
+            app:backgroundTint="@color/modern_accent_primary"
+            app:tint="@color/modern_on_accent" />
+    </FrameLayout>
+</LinearLayout>

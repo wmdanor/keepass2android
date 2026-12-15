@@ -77,4 +77,7 @@
     <string name="modern_new_template">New Template</string>
     <string name="modern_export_vault">Export / Backup</string>
     <string name="modern_import_vault">Import KDBX / Data</string>
+    <string name="more_options">More options</string>
+    <string name="modern_database_settings">Database Settings</string>
+    <string name="modern_password_copied">Password copied to clipboard</string>
 </resources>

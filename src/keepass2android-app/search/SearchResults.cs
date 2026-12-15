@@ -111,6 +111,14 @@ namespace keepass2android.search
         StartActivity(entryIntent);
 
       }
+      else if (keepass2android.modern.UiInterfacePreference.IsModern(this))
+      {
+        string query = intent.GetStringExtra(SearchManager.Query) ?? string.Empty;
+        var modernIntent = keepass2android.modern.ModernVaultActivity.GetSearchLaunchIntent(this, query, AppTask ?? new NullTask());
+        modernIntent.AddFlags(ActivityFlags.ForwardResult);
+        StartActivity(modernIntent);
+        Finish();
+      }
       else
       {
         // Action may either by ActionSearch (from search widget) or null (if called from SearchActivity directly)

@@ -1342,8 +1342,15 @@ namespace keepass2android
         var nullTask = new NullTask();
         var stackBuilder = AndroidX.Core.App.TaskStackBuilder.Create(act);
 
-        foreach (var group in groupChain)
-          stackBuilder.AddNextIntent(GroupActivity.GetLaunchIntent(act, group, nullTask));
+        if (keepass2android.modern.UiInterfacePreference.IsModern(act))
+        {
+          stackBuilder.AddNextIntent(GroupActivity.GetLaunchIntent(act, lastGroup, nullTask));
+        }
+        else
+        {
+          foreach (var group in groupChain)
+            stackBuilder.AddNextIntent(GroupActivity.GetLaunchIntent(act, group, nullTask));
+        }
 
         if (entry != null)
           stackBuilder.AddNextIntent(EntryActivity.GetLaunchIntent(act, db, entry, 0, nullTask));
