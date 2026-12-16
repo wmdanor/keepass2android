@@ -184,9 +184,9 @@ jobs:
             fi
             printf '\n### Changes in this build\n%s\n' "$CHANGES"
             printf '\n### Which APK should I install?\n'
-            printf '- **`kp2a-modern-%s-arm64.apk`** *(Recommended — Standard `Net` edition, `keepass2android.modern`)*:\n' "$RELEASE_VER"
+            printf -- '- **`kp2a-modern-%s-arm64.apk`** *(Recommended — Standard `Net` edition, `keepass2android.modern`)*:\n' "$RELEASE_VER"
             printf '  Full-featured build supporting local files, SAF/Syncthing, cloud/WebDAV/SFTP/Drive/OneDrive sync, and camera TOTP QR scanning.\n'
-            printf '- **`kp2a-modern-offline-%s-arm64.apk`** *(Offline `NoNet` edition, `keepass2android.modern_nonet`)*:\n' "$RELEASE_VER"
+            printf -- '- **`kp2a-modern-offline-%s-arm64.apk`** *(Offline `NoNet` edition, `keepass2android.modern_nonet`)*:\n' "$RELEASE_VER"
             printf '  Zero-internet-permission variant enforced by Android OS; opens local/SAF/Syncthing vaults only and omits the camera QR scanner.\n'
             printf '\nTo verify which version is installed on your phone, check **Tools** (bottom footer) or **Settings -> About**.\n'
             printf '\n### SHA-256 Checksums\n```text\n%s\n```\n' "$CHECKSUMS"
