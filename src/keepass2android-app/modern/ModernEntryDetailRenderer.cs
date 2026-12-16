@@ -242,9 +242,9 @@ namespace keepass2android.modern
     private void AddHistoryBanner(LinearLayout host)
     {
       var banner = new LinearLayout(_activity) { Orientation = Orientation.Vertical };
-      banner.SetBackgroundResource(Resource.Drawable.modern_pill_bg);
-      int pad = Dp(14);
-      banner.SetPadding(pad, Dp(12), pad, Dp(12));
+      banner.SetBackgroundResource(Resource.Drawable.modern_accent_banner_bg);
+      int pad = Dp(16);
+      banner.SetPadding(pad, Dp(14), pad, Dp(14));
 
       string when = _entry.LastModificationTime.ToLocalTime().ToString("g", CultureInfo.CurrentUICulture);
       var msg = new TextView(_activity)
@@ -258,24 +258,24 @@ namespace keepass2android.modern
 
       if (_db.CanWrite && (_onRestoreHistoryClicked != null || _onRemoveHistoryClicked != null))
       {
-        var row = new LinearLayout(_activity) { Orientation = Orientation.Horizontal };
-        row.SetPadding(0, Dp(8), 0, 0);
+        var row = new ModernFlowLayout(_activity, Dp(8), Dp(8));
+        row.SetPadding(0, Dp(10), 0, 0);
 
         if (_onRestoreHistoryClicked != null)
         {
           var restoreBtn = CreateSmallButton(_activity.GetString(Resource.String.modern_restore_version), isPrimary: true);
           restoreBtn.Click += (s, e) => _onRestoreHistoryClicked.Invoke();
-          row.AddView(restoreBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginEnd = Dp(8) });
+          row.AddView(restoreBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
         }
 
         if (_onRemoveHistoryClicked != null)
         {
           var delBtn = CreateSmallButton(_activity.GetString(Resource.String.modern_delete_version), isPrimary: false);
           delBtn.Click += (s, e) => _onRemoveHistoryClicked.Invoke();
-          row.AddView(delBtn);
+          row.AddView(delBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
         }
 
-        banner.AddView(row);
+        banner.AddView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
       }
 
       host.AddView(banner, CardLayoutParams());
@@ -294,8 +294,8 @@ namespace keepass2android.modern
         TextSize = 13f
       };
       banner.SetTypeface(null, TypefaceStyle.Bold);
-      banner.SetPadding(Dp(14), Dp(10), Dp(14), Dp(10));
-      banner.SetBackgroundResource(expired ? Resource.Drawable.modern_danger_banner_bg : Resource.Drawable.modern_pill_bg);
+      banner.SetPadding(Dp(16), Dp(12), Dp(16), Dp(12));
+      banner.SetBackgroundResource(expired ? Resource.Drawable.modern_danger_banner_bg : Resource.Drawable.modern_accent_banner_bg);
       banner.SetTextColor(ColorToken(expired ? Resource.Color.modern_danger : Resource.Color.modern_on_accent_soft));
       host.AddView(banner, CardLayoutParams());
     }
@@ -349,7 +349,7 @@ namespace keepass2android.modern
       card.AddView(topRow);
 
       // Badges: Template, Folder, Tags
-      var pillsWrap = new LinearLayout(_activity) { Orientation = Orientation.Horizontal };
+      var pillsWrap = new ModernFlowLayout(_activity, Dp(6), Dp(6));
       pillsWrap.SetPadding(0, Dp(10), 0, 0);
       bool hasPills = false;
 
@@ -367,7 +367,7 @@ namespace keepass2android.modern
       }
 
       if (hasPills)
-        card.AddView(pillsWrap);
+        card.AddView(pillsWrap, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
 
       if (_entry.Tags != null && _entry.Tags.Count > 0)
       {
@@ -419,15 +419,14 @@ namespace keepass2android.modern
       string password = CompileSpr(_entry.Strings.ReadSafe(PwDefs.PasswordField));
       string url = CompileSpr(_entry.Strings.ReadSafe(PwDefs.UrlField));
 
-      var scroll = new HorizontalScrollView(_activity) { HorizontalScrollBarEnabled = false };
-      var row = new LinearLayout(_activity) { Orientation = Orientation.Horizontal };
+      var flow = new ModernFlowLayout(_activity, Dp(8), Dp(8));
       bool any = false;
 
       if (!string.IsNullOrEmpty(username))
       {
         var btn = CreateSmallButton(_activity.GetString(Resource.String.modern_copy_username), isPrimary: false);
         btn.Click += (s, e) => CopyWithNotice(_activity.GetString(Resource.String.entry_user_name), username, isSecret: false);
-        row.AddView(btn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginEnd = Dp(8) });
+        flow.AddView(btn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
         any = true;
       }
 
@@ -435,7 +434,7 @@ namespace keepass2android.modern
       {
         var btn = CreateSmallButton(_activity.GetString(Resource.String.modern_copy_password), isPrimary: true);
         btn.Click += (s, e) => CopyWithNotice(_activity.GetString(Resource.String.entry_password), password, isSecret: true);
-        row.AddView(btn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginEnd = Dp(8) });
+        flow.AddView(btn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
         any = true;
       }
 
@@ -453,7 +452,7 @@ namespace keepass2android.modern
             App.Kp2a.ShowMessage(_activity, _activity.GetString(Resource.String.TotpCopiedToClipboard), MessageSeverity.Info);
           }
         };
-        row.AddView(btn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginEnd = Dp(8) });
+        flow.AddView(btn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
         any = true;
       }
 
@@ -461,15 +460,14 @@ namespace keepass2android.modern
       {
         var btn = CreateSmallButton(_activity.GetString(Resource.String.modern_open_url), isPrimary: false);
         btn.Click += (s, e) => LaunchUrlSafe(url);
-        row.AddView(btn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginEnd = Dp(8) });
+        flow.AddView(btn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
         any = true;
       }
 
       if (!any)
         return;
 
-      scroll.AddView(row);
-      host.AddView(scroll, CardLayoutParams());
+      host.AddView(flow, CardLayoutParams());
     }
 
     private void AddTotpCard(LinearLayout host)
@@ -510,7 +508,7 @@ namespace keepass2android.modern
       _totpProgressBar.ProgressBackgroundTintList = Android.Content.Res.ColorStateList.ValueOf(ColorToken(Resource.Color.modern_divider));
       card.AddView(_totpProgressBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Dp(6)) { BottomMargin = Dp(10) });
 
-      var actionsRow = new LinearLayout(_activity) { Orientation = Orientation.Horizontal };
+      var actionsRow = new ModernFlowLayout(_activity, Dp(8), Dp(8));
       var revealBtn = CreateSmallButton(
           _activity.GetString(_totpRevealed ? Resource.String.modern_hide : Resource.String.modern_reveal),
           isPrimary: false);
@@ -520,7 +518,7 @@ namespace keepass2android.modern
         revealBtn.Text = _activity.GetString(_totpRevealed ? Resource.String.modern_hide : Resource.String.modern_reveal);
         RefreshTotpUi();
       };
-      actionsRow.AddView(revealBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginEnd = Dp(8) });
+      actionsRow.AddView(revealBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
 
       _secretVisibilitySetters.Add(reveal =>
       {
@@ -538,13 +536,13 @@ namespace keepass2android.modern
           App.Kp2a.ShowMessage(_activity, _activity.GetString(Resource.String.TotpCopiedToClipboard), MessageSeverity.Info);
         }
       };
-      actionsRow.AddView(copyBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginEnd = Dp(8) });
+      actionsRow.AddView(copyBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
 
       var qrBtn = CreateSmallButton(_activity.GetString(Resource.String.modern_show_qr), isPrimary: false);
       qrBtn.Click += (s, e) => ShowTotpQrDialog();
-      actionsRow.AddView(qrBtn);
+      actionsRow.AddView(qrBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
 
-      card.AddView(actionsRow);
+      card.AddView(actionsRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
       host.AddView(card, CardLayoutParams());
 
       RefreshTotpUi();
@@ -1237,17 +1235,15 @@ namespace keepass2android.modern
       var pill = new TextView(_activity)
       {
         Text = text,
-        TextSize = 11f
+        TextSize = 11f,
+        Ellipsize = Android.Text.TextUtils.TruncateAt.End
       };
+      pill.SetSingleLine(true);
       pill.SetTypeface(null, TypefaceStyle.Bold);
       pill.SetBackgroundResource(Resource.Drawable.modern_pill_bg);
       pill.SetTextColor(ColorToken(accent ? Resource.Color.modern_on_accent_soft : Resource.Color.modern_text_secondary));
       pill.SetPadding(Dp(9), Dp(3), Dp(9), Dp(3));
-      var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent)
-      {
-        MarginEnd = Dp(6)
-      };
-      pill.LayoutParameters = lp;
+      pill.LayoutParameters = new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
       return pill;
     }
 

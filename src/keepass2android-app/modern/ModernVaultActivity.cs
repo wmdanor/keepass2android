@@ -68,7 +68,7 @@ namespace keepass2android.modern
     private const string StateFolderUuidKey = "modern_folder_uuid";
     private const string StateSortOrderKey = "modern_sort_order";
     private const string StateQueryKey = "modern_query";
-    private const long DoubleTapThresholdMs = 400;
+    private const long DoubleTapThresholdMs = 650;
 
     private enum VaultTab
     {
@@ -393,7 +393,6 @@ namespace keepass2android.modern
           if (id == Resource.Id.nav_modern_items)
           {
             _activeTab = VaultTab.Items;
-            _lastItemsTabTapMs = SystemClock.ElapsedRealtime();
           }
           else if (id == Resource.Id.nav_modern_browse)
           {
@@ -407,6 +406,8 @@ namespace keepass2android.modern
           }
 
           RenderActiveTab();
+          if (id == Resource.Id.nav_modern_items)
+            _lastItemsTabTapMs = SystemClock.ElapsedRealtime();
         };
 
         _navBar.ItemReselected += (sender, args) =>
@@ -417,16 +418,29 @@ namespace keepass2android.modern
           int id = args.Item.ItemId;
           if (id == Resource.Id.nav_modern_items)
           {
-            long nowMs = SystemClock.ElapsedRealtime();
-            if (nowMs - _lastItemsTabTapMs <= DoubleTapThresholdMs)
+            if (_entryAdapter.IsSelectionMode)
             {
-              _lastItemsTabTapMs = 0;
-              FocusSearchAndShowKeyboard();
+              _entryAdapter.ClearSelection();
+              UpdateSelectionBanner();
+              _lastItemsTabTapMs = SystemClock.ElapsedRealtime();
             }
             else
             {
+              long nowMs = SystemClock.ElapsedRealtime();
+              bool isDoubleTap = nowMs - _lastItemsTabTapMs <= DoubleTapThresholdMs;
+              bool isScrolledDown = _recyclerView.Visibility == ViewStates.Visible && _recyclerView.CanScrollVertically(-1);
               _lastItemsTabTapMs = nowMs;
-              _recyclerView.SmoothScrollToPosition(0);
+
+              if (isDoubleTap || !isScrolledDown)
+              {
+                if (isScrolledDown)
+                  _recyclerView.ScrollToPosition(0);
+                FocusSearchAndShowKeyboard();
+              }
+              else
+              {
+                _recyclerView.SmoothScrollToPosition(0);
+              }
             }
           }
           else if (id == Resource.Id.nav_modern_browse)
@@ -585,16 +599,35 @@ namespace keepass2android.modern
 
     private void FocusSearchAndShowKeyboard()
     {
+      if (_searchContainer.Visibility != ViewStates.Visible)
+        _searchContainer.Visibility = ViewStates.Visible;
+
+      _searchInput.Focusable = true;
+      _searchInput.FocusableInTouchMode = true;
       _searchInput.RequestFocus();
       int len = _searchInput.Text?.Length ?? 0;
       _searchInput.SetSelection(len);
-      _searchInput.Post(() =>
+
+      ShowImeForSearchInput();
+      _searchInput.PostDelayed(ShowImeForSearchInput, 40);
+    }
+
+    private void ShowImeForSearchInput()
+    {
+      if (IsFinishing || IsDestroyed || !_searchInput.IsAttachedToWindow)
+        return;
+
+      if (!_searchInput.IsFocused)
+        _searchInput.RequestFocus();
+
+      if (Window != null)
       {
-        if (IsFinishing || IsDestroyed)
-          return;
-        var imm = GetSystemService(InputMethodService) as Android.Views.InputMethods.InputMethodManager;
-        imm?.ShowSoftInput(_searchInput, Android.Views.InputMethods.ShowFlags.Implicit);
-      });
+        AndroidX.Core.View.WindowCompat.GetInsetsController(Window, _searchInput)
+            ?.Show(AndroidX.Core.View.WindowInsetsCompat.Type.Ime());
+      }
+
+      var imm = GetSystemService(InputMethodService) as Android.Views.InputMethods.InputMethodManager;
+      imm?.ShowSoftInput(_searchInput, 0);
     }
 
     private void InitializeGeneratorUi()

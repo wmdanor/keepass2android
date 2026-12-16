@@ -31,7 +31,7 @@ Keepass2Android Modern UI (`modern-ui`) consolidates vault navigation into **3 d
   - Tapping a chip filters **Items** immediately in place; tapping an active chip again resets to `All`.
 - **Search Shortcut**:
   - Live search bar supports prefix syntax (`title:`, `user:`, `url:`, `tag:`, `group:`, `is:totp`, `is:passkey`, `is:expired`, `is:expiring`, `is:weak`, `is:reused`).
-  - **Double-tapping the `Items` bottom navigation / rail tab** (within `400 ms`) focuses the search input and opens the soft keyboard; a single re-tap smooth-scrolls to the top of the list.
+  - **Tapping the `Items` bottom navigation / rail tab** while already on `Items` at the top of the list (or double-tapping within `650 ms` from any scroll position or tab) focuses the search input and opens the soft keyboard; a single re-tap while scrolled down smooth-scrolls to the top of the list.
 
 ### Tab 2 — `Browse` (Unified Organization Directory + Self-Contained Drill-Down)
 - Merges **Categories**, **Templates**, **Folders**, **Tags**, and **Watchtower & Trash** into one hierarchical directory (`BrowseDrillKind`: `Root` → `Filter` or `Root` → `Folder`):

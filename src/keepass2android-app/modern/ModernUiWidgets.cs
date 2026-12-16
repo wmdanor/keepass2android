@@ -202,4 +202,140 @@ namespace keepass2android.modern
       }
     }
   }
+
+  /// <summary>
+  /// Wrapping horizontal flow layout used for action strips and tag/template pills
+  /// so controls wrap onto a new line instead of clipping horizontally off-card.
+  /// </summary>
+  public sealed class ModernFlowLayout : ViewGroup
+  {
+    private readonly int _horizontalSpacingPx;
+    private readonly int _verticalSpacingPx;
+
+    public ModernFlowLayout(IntPtr javaReference, Android.Runtime.JniHandleOwnership transfer)
+        : base(javaReference, transfer)
+    {
+    }
+
+    public ModernFlowLayout(Context context, int horizontalSpacingPx = 0, int verticalSpacingPx = 0)
+        : base(context)
+    {
+      _horizontalSpacingPx = Math.Max(0, horizontalSpacingPx);
+      _verticalSpacingPx = Math.Max(0, verticalSpacingPx);
+    }
+
+    protected override void OnMeasure(int widthMeasureSpec, int heightMeasureSpec)
+    {
+      var widthMode = MeasureSpec.GetMode(widthMeasureSpec);
+      int specWidth = MeasureSpec.GetSize(widthMeasureSpec);
+      bool hasBoundedWidth = widthMode != MeasureSpecMode.Unspecified;
+      int maxContentWidth = hasBoundedWidth ? Math.Max(0, specWidth - PaddingLeft - PaddingRight) : int.MaxValue;
+
+      int curLineWidth = 0;
+      int curLineHeight = 0;
+      int curLineCount = 0;
+      int maxUsedWidth = 0;
+      int totalHeight = 0;
+
+      for (int i = 0; i < ChildCount; i++)
+      {
+        View? child = GetChildAt(i);
+        if (child == null || child.Visibility == ViewStates.Gone)
+          continue;
+
+        var lp = child.LayoutParameters ?? new LayoutParams(LayoutParams.WrapContent, LayoutParams.WrapContent);
+        int childWSpec = GetChildMeasureSpec(
+            hasBoundedWidth
+                ? MeasureSpec.MakeMeasureSpec(specWidth, MeasureSpecMode.AtMost)
+                : MeasureSpec.MakeMeasureSpec(0, MeasureSpecMode.Unspecified),
+            PaddingLeft + PaddingRight,
+            lp.Width);
+        int childHSpec = GetChildMeasureSpec(
+            MeasureSpec.GetMode(heightMeasureSpec) == MeasureSpecMode.Unspecified
+                ? MeasureSpec.MakeMeasureSpec(0, MeasureSpecMode.Unspecified)
+                : MeasureSpec.MakeMeasureSpec(MeasureSpec.GetSize(heightMeasureSpec), MeasureSpecMode.AtMost),
+            PaddingTop + PaddingBottom,
+            lp.Height);
+        child.Measure(childWSpec, childHSpec);
+
+        int cw = child.MeasuredWidth;
+        int ch = child.MeasuredHeight;
+        int neededWidth = curLineCount == 0 ? cw : curLineWidth + _horizontalSpacingPx + cw;
+
+        if (curLineCount > 0 && hasBoundedWidth && neededWidth > maxContentWidth)
+        {
+          maxUsedWidth = Math.Max(maxUsedWidth, curLineWidth);
+          totalHeight += curLineHeight + _verticalSpacingPx;
+          curLineWidth = cw;
+          curLineHeight = ch;
+          curLineCount = 1;
+        }
+        else
+        {
+          curLineWidth = neededWidth;
+          curLineHeight = Math.Max(curLineHeight, ch);
+          curLineCount++;
+        }
+      }
+
+      if (curLineCount > 0)
+      {
+        maxUsedWidth = Math.Max(maxUsedWidth, curLineWidth);
+        totalHeight += curLineHeight;
+      }
+
+      int desiredWidth = maxUsedWidth + PaddingLeft + PaddingRight;
+      int desiredHeight = totalHeight + PaddingTop + PaddingBottom;
+
+      SetMeasuredDimension(
+          ResolveSize(Math.Max(desiredWidth, SuggestedMinimumWidth), widthMeasureSpec),
+          ResolveSize(Math.Max(desiredHeight, SuggestedMinimumHeight), heightMeasureSpec));
+    }
+
+    protected override void OnLayout(bool changed, int l, int t, int r, int b)
+    {
+      int containerWidth = r - l;
+      int availRight = containerWidth - PaddingRight;
+      int x = PaddingLeft;
+      int y = PaddingTop;
+      int curLineHeight = 0;
+      int curLineCount = 0;
+      bool isRtl = LayoutDirection == Android.Views.LayoutDirection.Rtl;
+
+      for (int i = 0; i < ChildCount; i++)
+      {
+        View? child = GetChildAt(i);
+        if (child == null || child.Visibility == ViewStates.Gone)
+          continue;
+
+        int cw = child.MeasuredWidth;
+        int ch = child.MeasuredHeight;
+
+        if (curLineCount > 0 && x + _horizontalSpacingPx + cw > availRight)
+        {
+          x = PaddingLeft;
+          y += curLineHeight + _verticalSpacingPx;
+          curLineHeight = 0;
+          curLineCount = 0;
+        }
+
+        int childStart = curLineCount == 0 ? x : x + _horizontalSpacingPx;
+        int childEnd = childStart + cw;
+        if (isRtl)
+        {
+          int rtlLeft = containerWidth - childEnd;
+          int rtlRight = containerWidth - childStart;
+          child.Layout(rtlLeft, y, rtlRight, y + ch);
+        }
+        else
+        {
+          child.Layout(childStart, y, childEnd, y + ch);
+        }
+
+        x = childEnd;
+        curLineHeight = Math.Max(curLineHeight, ch);
+        curLineCount++;
+      }
+    }
+  }
 }
