@@ -551,6 +551,36 @@ namespace keepass2android.modern
       FindViewById(Resource.Id.btn_tools_db_settings)!.Click += (s, e) => DatabaseSettingsActivity.Launch(this);
       FindViewById(Resource.Id.btn_tools_app_settings)!.Click += (s, e) => AppSettingsActivity.Launch(this);
       FindViewById(Resource.Id.btn_tools_classic)!.Click += (s, e) => SwitchToClassicUi();
+
+      if (FindViewById<TextView>(Resource.Id.modern_tools_version_label) is TextView versionFooter)
+      {
+        try
+        {
+          var pkgInfo = PackageManager?.GetPackageInfo(PackageName!, 0);
+          if (pkgInfo != null)
+          {
+            long vCode = Android.OS.Build.VERSION.SdkInt >= Android.OS.BuildVersionCodes.P
+                ? pkgInfo.LongVersionCode
+                : pkgInfo.VersionCode;
+            versionFooter.Text = $"{GetString(AppNames.AppNameResource)} · {pkgInfo.VersionName} (build {vCode})";
+          }
+        }
+        catch (Exception ex)
+        {
+          Kp2aLog.LogUnexpectedError(ex);
+        }
+        versionFooter.Click += (s, e) =>
+        {
+          try
+          {
+            StartActivity(new Intent(this, typeof(AboutActivity)));
+          }
+          catch (Exception ex)
+          {
+            Kp2aLog.LogUnexpectedError(ex);
+          }
+        };
+      }
     }
 
     private void FocusSearchAndShowKeyboard()

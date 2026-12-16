@@ -91,6 +91,11 @@ export MyAndroidSigningKeyPass="$KEYSTORE_PASS"
 
 mkdir -p "$DIST_DIR"
 
+if [[ -z "${MODERN_VERSION_NAME:-}" ]]; then
+    SHORT_SHA="$(git -C "$REPO_ROOT" rev-parse --short=7 HEAD 2>/dev/null || echo dev)"
+    export MODERN_VERSION_NAME="1.17-modern.local+${SHORT_SHA}"
+fi
+
 ABI_TAG="arm64"
 if [[ "$ALL_ABIS" == "true" ]]; then
     ABI_TAG="universal"

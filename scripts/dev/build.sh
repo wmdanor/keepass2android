@@ -23,5 +23,11 @@ MAKE_ARGS=(
 if [[ -n "${KeyStore:-}" ]]; then
     MAKE_ARGS+=("KeyStore=$KeyStore")
 fi
+if [[ -n "${MODERN_VERSION_CODE:-}" ]]; then
+    MAKE_ARGS+=("ModernVersionCode=$MODERN_VERSION_CODE")
+fi
+if [[ -n "${MODERN_VERSION_NAME:-}" ]]; then
+    MAKE_ARGS+=("ModernVersionName=$MODERN_VERSION_NAME")
+fi
 
 make "$TARGET" "${MAKE_ARGS[@]}"

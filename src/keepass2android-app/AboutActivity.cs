@@ -23,7 +23,7 @@ using Android.Content.PM;
 
 namespace keepass2android
 {
-  [Activity(Label = "@string/app_name",
+  [Activity(Label = AppNames.AppName,
       ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.KeyboardHidden,
       Theme = "@style/Kp2aTheme_ActionBar",
       Exported = true)]

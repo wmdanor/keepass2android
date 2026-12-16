@@ -168,6 +168,10 @@ namespace keepass2android
 #if DEBUG
       showChangeLog = false;
 #endif
+      if (keepass2android.modern.UiInterfacePreference.IsModern(this))
+      {
+        showChangeLog = false;
+      }
 
       if (showChangeLog)
       {

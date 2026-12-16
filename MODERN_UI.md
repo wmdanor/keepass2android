@@ -16,10 +16,12 @@ This branch is tuned for direct personal installation and fast updates:
 
 ## Which APK Should I Install? (`Net` vs `NoNet`)
 
-1. **`kp2a-modern-arm64.apk` (`Net` flavor — Recommended / Default):**
+Each `modern-ui` CI build publishes a permanent versioned release `v1.17-modern.<N>` marked **`Latest`** on GitHub Releases:
+
+1. **`kp2a-modern-1.17-modern.<N>-arm64.apk` (`Net` flavor — Recommended / Default):**
    - Full-featured **KP2A Modern** (`keepass2android.modern`).
    - Supports local/SAF/Syncthing files, WebDAV/SFTP/Dropbox/Drive/OneDrive sync, and camera TOTP QR code scanning.
-2. **`kp2a-modern-offline-arm64.apk` (`NoNet` flavor — Strict Offline):**
+2. **`kp2a-modern-offline-1.17-modern.<N>-arm64.apk` (`NoNet` flavor — Strict Offline):**
    - **KP2A Modern Offline** (`keepass2android.modern_nonet`) with **zero `INTERNET` permission** enforced by Android OS.
    - Local/SAF/Syncthing vaults only; omits cloud sync and the Google Play Services barcode QR scanner.
 
@@ -28,9 +30,10 @@ This branch is tuned for direct personal installation and fast updates:
 ## Installing & Updating on Your Phone
 
 ### Method 1: 1-Tap Phone Install via GitHub Releases (No Android SDK Needed)
-1. Open [Releases (`modern-ui-latest`)](https://github.com/wmdanor/keepass2android/releases/tag/modern-ui-latest) on your phone.
-2. Download `kp2a-modern-arm64.apk` (or `kp2a-modern-offline-arm64.apk`).
+1. Open [Latest Release](https://github.com/wmdanor/keepass2android/releases/latest) (or browse all builds at [Releases](https://github.com/wmdanor/keepass2android/releases)) on your phone.
+2. Download `kp2a-modern-1.17-modern.<N>-arm64.apk` (or `kp2a-modern-offline-1.17-modern.<N>-arm64.apk`).
 3. Tap the downloaded APK and choose **Install / Update**.
+   - *Checking your installed build:* Look at the footer of the **Tools** tab or **Settings -> About** to see your exact `1.17-modern.<N>+<sha> (build <versionCode>)`.
    - *Android 13+ Autofill note:* If Autofill or Keyboard settings show *"Restricted setting"*, open **Android Settings -> Apps -> KP2A Modern -> ⋮ -> Allow restricted settings**, unlock once, then enable Autofill.
 
 ### Method 2: 1-Command Local Linux Build & ADB Install

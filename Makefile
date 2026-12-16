@@ -116,6 +116,13 @@ ifneq ($(RuntimeIdentifier),)
   DOTNET_PARAM += -p:RuntimeIdentifier="$(RuntimeIdentifier)"
 endif
 
+ifneq ($(ModernVersionCode),)
+  DOTNET_PARAM += -p:ModernVersionCode="$(ModernVersionCode)"
+endif
+ifneq ($(ModernVersionName),)
+  DOTNET_PARAM += -p:ModernVersionName="$(ModernVersionName)"
+endif
+
 DELETE_MANIFEST_LINK :=
 CREATE_MANIFEST_LINK :=
 

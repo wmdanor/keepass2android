@@ -119,6 +119,25 @@ namespace keepass2android
         base.OnCreate(savedInstanceState);
         FindPreference(GetString(Resource.String.db_key)).Enabled = (App.Kp2a.CurrentDb != null);
 
+        var aboutPref = FindPreference(GetString(Resource.String.about_prefs_key));
+        var ctx = Context;
+        if (aboutPref != null && ctx?.PackageManager != null && ctx.PackageName != null)
+        {
+          try
+          {
+            var pkgInfo = ctx.PackageManager.GetPackageInfo(ctx.PackageName, 0);
+            if (pkgInfo != null)
+            {
+              long vCode = Build.VERSION.SdkInt >= BuildVersionCodes.P ? pkgInfo.LongVersionCode : pkgInfo.VersionCode;
+              aboutPref.Summary = $"Version {pkgInfo.VersionName} (build {vCode})";
+            }
+          }
+          catch (Exception ex)
+          {
+            Kp2aLog.LogUnexpectedError(ex);
+          }
+        }
+
       }
     }
     public class SettingsFragmentDatabase : PreferenceFragmentWithResource

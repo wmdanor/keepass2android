@@ -71,6 +71,8 @@ Every interactive control across dialogs, forms, unlock screens, and detail view
 - **Buttons**: Elevation-free (`0dp`), `@null` stateListAnimator, zero vertical insets, `10dp` corners (`Primary` green fill, `Tonal` soft green fill, `Outlined` bordered surface, `Danger` tinted red border for destructive actions) — no raw square `SetBackgroundColor` buttons or oversized pill buttons.
 - **Inputs & Dropdowns**: `10dp` bordered fields (`modern_search_bar_bg` / `modern_card_bg`), unified `modern_spinner_bg` dropdown containers with trailing chevron (`ic_modern_chevron_down_20`) and themed dropdown popup rows (`modern_spinner_item` / `modern_spinner_dropdown_item`).
 - **Selection Controls**: Accent-tinted `CheckBox`, `RadioButton`, and `SeekBar` (`modern_accent_primary`) in both Light and Dark themes.
+- **Icons on Light/Dark Surfaces**: Automatically tint monochrome/white built-in KeePass icon sets with primary text color on light tiles while leaving custom database icons and dark-mode icons untouched.
+- **Opt-In Quiet Notifications**: Default non-essential notifications off in Modern mode, with a single unified `Notifications` settings screen and automatic timeout dismissal.
 
 ---
 

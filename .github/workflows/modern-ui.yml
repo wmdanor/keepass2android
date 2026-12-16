@@ -27,6 +27,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: true
+          fetch-depth: 50
+          fetch-tags: true
 
       - name: Setup JDK 17
         uses: actions/setup-java@v4
@@ -116,50 +118,91 @@ jobs:
             echo "::notice::PERSONAL_KEYSTORE_BASE64 secret not set; signed with an ephemeral keystore."
           fi
 
+      - name: Compute release version metadata
+        id: meta
+        run: |
+          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
+          BUILD_NUM="${GITHUB_RUN_NUMBER}"
+          VERSION_CODE="$((25800 + BUILD_NUM))"
+          RELEASE_VER="1.17-modern.${BUILD_NUM}"
+          VERSION_NAME="${RELEASE_VER}+${SHORT_SHA}"
+          RELEASE_TAG="v${RELEASE_VER}"
+          {
+            echo "MODERN_VERSION_CODE=${VERSION_CODE}"
+            echo "MODERN_VERSION_NAME=${VERSION_NAME}"
+            echo "SHORT_SHA=${SHORT_SHA}"
+            echo "RELEASE_VER=${RELEASE_VER}"
+            echo "RELEASE_TAG=${RELEASE_TAG}"
+          } >> "$GITHUB_ENV"
+          echo "Computed versionName=${VERSION_NAME}, versionCode=${VERSION_CODE}, tag=${RELEASE_TAG}"
+
       - name: Build signed arm64 Release APKs
         run: |
           mkdir -p dist
           ./scripts/dev/build.sh Net Release apk true None false
-          cp -f src/keepass2android-app/bin/Release/net9.0-android/publish/keepass2android.modern-Signed.apk dist/kp2a-modern-arm64.apk
+          cp -f src/keepass2android-app/bin/Release/net9.0-android/publish/keepass2android.modern-Signed.apk "dist/kp2a-modern-${RELEASE_VER}-arm64.apk"
           ./scripts/dev/build.sh NoNet Release apk true None false
-          cp -f src/keepass2android-app/bin/Release/net9.0-android/publish/keepass2android.modern_nonet-Signed.apk dist/kp2a-modern-offline-arm64.apk
+          cp -f src/keepass2android-app/bin/Release/net9.0-android/publish/keepass2android.modern_nonet-Signed.apk "dist/kp2a-modern-offline-${RELEASE_VER}-arm64.apk"
           ls -lh dist/*.apk
+          AAPT2="$(ls -1 "$ANDROID_SDK_ROOT/build-tools/"*/aapt2 | sort -V | tail -n 1)"
+          "$AAPT2" dump badging "dist/kp2a-modern-${RELEASE_VER}-arm64.apk" | head -n 1
+          "$AAPT2" dump badging "dist/kp2a-modern-offline-${RELEASE_VER}-arm64.apk" | head -n 1
+          (cd dist && sha256sum *.apk)
 
       - name: Upload APK build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: kp2a-modern-arm64-apks
+          name: "kp2a-modern-${{ env.RELEASE_VER }}-arm64-apks"
           path: dist/*.apk
 
-      - name: Publish rolling modern-ui-latest pre-release
+      - name: Publish versioned GitHub Release
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/modern-ui'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          printf 'Personal `modern-ui` `arm64-v8a` build at commit `%s`.\n\n' "$GITHUB_SHA" > "$RUNNER_TEMP/release-notes.md"
-          cat >> "$RUNNER_TEMP/release-notes.md" <<'EOF'
-          ### Which APK should I install?
-          - **`kp2a-modern-arm64.apk` (Recommended — Standard `Net` edition, `keepass2android.modern`)**:
-            Full-featured build supporting local files, SAF/Syncthing, cloud/WebDAV/SFTP/Drive/OneDrive sync, and camera TOTP QR scanning.
-          - **`kp2a-modern-offline-arm64.apk` (Offline `NoNet` edition, `keepass2android.modern_nonet`)**:
-            Zero-internet-permission variant enforced by Android OS; opens local/SAF/Syncthing vaults only and omits the camera QR scanner.
+          PREV_TAG="$(git tag -l 'v1.17-modern.*' --sort=-v:refname | grep -Fxv "$RELEASE_TAG" | head -n 1 || true)"
+          if [ -z "$PREV_TAG" ] && git rev-parse -q --verify "refs/tags/modern-ui-latest" >/dev/null 2>&1; then
+            PREV_TAG="modern-ui-latest"
+          fi
 
-          Both APKs install cleanly side-by-side alongside official Keepass2Android without Google Play Billing or donation reminders, and upgrade in-place when signed with your `PERSONAL_KEYSTORE_BASE64` secret.
+          if [ -n "$PREV_TAG" ]; then
+            CHANGES="$(git log --no-merges --format='- `%h` %s' "${PREV_TAG}..HEAD" || true)"
+          else
+            CHANGES="$(git log -n 10 --no-merges --format='- `%h` %s' || true)"
+          fi
+          if [ -z "$CHANGES" ]; then
+            CHANGES="- \`${SHORT_SHA}\` $(git log -1 --format=%s HEAD)"
+          fi
 
-          **Android 13+ tip:** If Autofill is grayed out as a "Restricted setting", open *Android Settings -> Apps -> KP2A Modern -> ⋮ -> Allow restricted settings*.
-          EOF
+          CHECKSUMS="$(cd dist && sha256sum *.apk)"
 
-          if gh release view modern-ui-latest -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/modern-ui-latest" -f sha="$GITHUB_SHA" -F force=true >/dev/null || true
-            gh release upload modern-ui-latest dist/*.apk --clobber -R "$GITHUB_REPOSITORY"
-            gh release edit modern-ui-latest -R "$GITHUB_REPOSITORY" \
-              --prerelease \
-              --title "KP2A Modern UI (Latest arm64 Build)" \
+          {
+            printf '**Version:** `%s` (Android build `%s`)\n' "$MODERN_VERSION_NAME" "$MODERN_VERSION_CODE"
+            printf '**Commit:** `%s`\n' "$GITHUB_SHA"
+            if [ -n "$PREV_TAG" ]; then
+              printf '**Previous release:** `%s`\n' "$PREV_TAG"
+            fi
+            printf '\n### Changes in this build\n%s\n' "$CHANGES"
+            printf '\n### Which APK should I install?\n'
+            printf '- **`kp2a-modern-%s-arm64.apk`** *(Recommended — Standard `Net` edition, `keepass2android.modern`)*:\n' "$RELEASE_VER"
+            printf '  Full-featured build supporting local files, SAF/Syncthing, cloud/WebDAV/SFTP/Drive/OneDrive sync, and camera TOTP QR scanning.\n'
+            printf '- **`kp2a-modern-offline-%s-arm64.apk`** *(Offline `NoNet` edition, `keepass2android.modern_nonet`)*:\n' "$RELEASE_VER"
+            printf '  Zero-internet-permission variant enforced by Android OS; opens local/SAF/Syncthing vaults only and omits the camera QR scanner.\n'
+            printf '\nTo verify which version is installed on your phone, check **Tools** (bottom footer) or **Settings -> About**.\n'
+            printf '\n### SHA-256 Checksums\n```text\n%s\n```\n' "$CHECKSUMS"
+            printf '\n> **Android 13+ tip:** If Autofill is grayed out as a "Restricted setting", open *Android Settings -> Apps -> KP2A Modern -> ⋮ -> Allow restricted settings*.\n'
+          } > "$RUNNER_TEMP/release-notes.md"
+
+          if gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/*.apk --clobber -R "$GITHUB_REPOSITORY"
+            gh release edit "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" \
+              --latest \
+              --title "KP2A Modern ${RELEASE_VER} (${SHORT_SHA})" \
               --notes-file "$RUNNER_TEMP/release-notes.md"
           else
-            gh release create modern-ui-latest dist/*.apk -R "$GITHUB_REPOSITORY" \
-              --prerelease \
+            gh release create "$RELEASE_TAG" dist/*.apk -R "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
-              --title "KP2A Modern UI (Latest arm64 Build)" \
+              --latest \
+              --title "KP2A Modern ${RELEASE_VER} (${SHORT_SHA})" \
               --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
