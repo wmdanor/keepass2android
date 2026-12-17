@@ -145,6 +145,12 @@ namespace keepass2android.modern
     private FloatingActionButton _fabAdd = null!;
     private TextView _vaultTitle = null!;
     private TextView _vaultBadge = null!;
+    private View _syncButton = null!;
+    private ImageView _syncIcon = null!;
+    private View _syncBadge = null!;
+    private Android.Animation.ObjectAnimator? _syncAnimator;
+    private ModernSyncState _lastRenderedSyncState = ModernSyncState.Idle;
+    private ModernSyncAwareProgressUi? _quietProgressUi;
 
     // Tablet 2-pane views
     private View? _detailPaneContainer;
@@ -184,7 +190,16 @@ namespace keepass2android.modern
 
     protected override View? SnackbarAnchorView => FindViewById(Resource.Id.main_content);
 
-    public IProgressUi? ProgressUi => FindViewById<BackgroundOperationContainer>(Resource.Id.background_ops_container);
+    public IProgressUi? ProgressUi
+    {
+      get
+      {
+        var container = FindViewById<BackgroundOperationContainer>(Resource.Id.background_ops_container);
+        if (container == null)
+          return null;
+        return _quietProgressUi ??= new ModernSyncAwareProgressUi(this, container);
+      }
+    }
 
     public static Intent GetLaunchIntent(Context ctx, PwGroup? group, AppTask appTask)
     {
@@ -327,6 +342,9 @@ namespace keepass2android.modern
 
       _vaultTitle = FindViewById<TextView>(Resource.Id.vault_selector_title)!;
       _vaultBadge = FindViewById<TextView>(Resource.Id.vault_status_badge)!;
+      _syncButton = FindViewById(Resource.Id.btn_sync_vault)!;
+      _syncIcon = FindViewById<ImageView>(Resource.Id.btn_sync_vault_icon)!;
+      _syncBadge = FindViewById(Resource.Id.btn_sync_vault_badge)!;
 
       _detailPaneContainer = FindViewById(Resource.Id.modern_detail_pane_container);
       _detailEmptyView = FindViewById(Resource.Id.modern_detail_empty);
@@ -472,7 +490,12 @@ namespace keepass2android.modern
       }
 
       FindViewById(Resource.Id.vault_selector_btn)!.Click += (s, e) => ShowVaultSwitcherDialog();
-      FindViewById(Resource.Id.btn_sync_vault)!.Click += (s, e) => SyncCurrentVault();
+      _syncButton.Click += (s, e) => OnSyncIconTapped();
+      _syncButton.LongClick += (s, e) =>
+      {
+        ShowSyncStatusDialog();
+        e.Handled = true;
+      };
       FindViewById(Resource.Id.btn_lock_vault)!.Click += (s, e) => LockVault();
       FindViewById(Resource.Id.btn_more_menu)!.Click += (s, e) => ShowOverflowMenu((View)s!);
 
@@ -812,12 +835,17 @@ namespace keepass2android.modern
         _searchInput.ClearFocus();
         FindViewById(Resource.Id.modern_master_root)?.RequestFocus();
       }
+      ModernSyncStatusTracker.StatusChanged -= OnSyncStatusChanged;
+      ModernSyncStatusTracker.StatusChanged += OnSyncStatusChanged;
       RebuildVaultData();
+      UpdateSyncIndicator(animateTransitions: false);
       _tabletDetailRenderer?.ResumeLiveUpdates();
     }
 
     protected override void OnPause()
     {
+      ModernSyncStatusTracker.StatusChanged -= OnSyncStatusChanged;
+      StopSyncAnimator();
       App.Kp2a.MessagePresenter = new NonePresenter();
       _tabletDetailRenderer?.ScrubSensitiveState();
       base.OnPause();
@@ -825,6 +853,8 @@ namespace keepass2android.modern
 
     protected override void OnDestroy()
     {
+      ModernSyncStatusTracker.StatusChanged -= OnSyncStatusChanged;
+      StopSyncAnimator();
       _tabletDetailRenderer?.ScrubSensitiveState();
       _tabletDetailRenderer = null;
       if (_dataReceiver != null)
@@ -975,6 +1005,7 @@ namespace keepass2android.modern
       }
 
       UpdateVaultHeader(db);
+      UpdateSyncIndicator(animateTransitions: false);
 
       var digestCounts = new Dictionary<string, int>(StringComparer.Ordinal);
       var list = new List<ModernEntryRowItem>();
@@ -2177,10 +2208,276 @@ namespace keepass2android.modern
           .Show();
     }
 
+    private void OnSyncIconTapped()
+    {
+      var db = App.Kp2a.CurrentDb;
+      if (db == null)
+        return;
+
+      if (ModernSyncStatusTracker.IsSyncing(db))
+      {
+        ShowSyncStatusDialog();
+        return;
+      }
+
+      SyncCurrentVault();
+    }
+
     private void SyncCurrentVault()
     {
       if (App.Kp2a.CurrentDb != null)
+      {
         new SyncUtil(this).StartSynchronizeDatabase(App.Kp2a.CurrentDb, true);
+        UpdateSyncIndicator(animateTransitions: true);
+      }
+    }
+
+    private void OnSyncStatusChanged(object? sender, EventArgs e)
+    {
+      if (IsFinishing || IsDestroyed)
+        return;
+      UpdateSyncIndicator(animateTransitions: true);
+    }
+
+    private void UpdateSyncIndicator(bool animateTransitions)
+    {
+      if (_syncIcon == null || _syncBadge == null || _syncButton == null)
+        return;
+
+      var snapshot = ModernSyncStatusTracker.GetEffectiveSnapshot(App.Kp2a.CurrentDb);
+      var state = snapshot.State;
+      var previousState = _lastRenderedSyncState;
+      _lastRenderedSyncState = state;
+
+      int iconTintRes;
+      int? badgeColorRes = null;
+      int descRes;
+
+      switch (state)
+      {
+        case ModernSyncState.Syncing:
+          iconTintRes = Resource.Color.modern_accent_primary;
+          descRes = Resource.String.modern_sync_state_syncing;
+          break;
+        case ModernSyncState.Synced:
+          iconTintRes = Resource.Color.modern_success;
+          badgeColorRes = Resource.Color.modern_success;
+          descRes = Resource.String.modern_sync_state_synced;
+          break;
+        case ModernSyncState.OutOfSync:
+          iconTintRes = Resource.Color.modern_warning;
+          badgeColorRes = Resource.Color.modern_warning;
+          descRes = Resource.String.modern_sync_state_out_of_sync;
+          break;
+        case ModernSyncState.Error:
+          iconTintRes = Resource.Color.modern_text_secondary;
+          badgeColorRes = Resource.Color.modern_danger;
+          descRes = Resource.String.modern_sync_state_error;
+          break;
+        case ModernSyncState.Idle:
+        default:
+          iconTintRes = Resource.Color.modern_text_primary;
+          descRes = Resource.String.modern_sync_vault;
+          break;
+      }
+
+      AndroidX.Core.Widget.ImageViewCompat.SetImageTintList(
+          _syncIcon,
+          Android.Content.Res.ColorStateList.ValueOf(new Color(ContextCompat.GetColor(this, iconTintRes))));
+      _syncButton.ContentDescription = GetString(descRes);
+
+      if (badgeColorRes.HasValue)
+      {
+        _syncBadge.Visibility = ViewStates.Visible;
+        if (_syncBadge.Background?.Mutate() is Android.Graphics.Drawables.GradientDrawable gd)
+          gd.SetColor(ContextCompat.GetColor(this, badgeColorRes.Value));
+      }
+      else
+      {
+        _syncBadge.Visibility = ViewStates.Gone;
+      }
+
+      if (state == ModernSyncState.Syncing)
+      {
+        bool alreadySpinning = _syncAnimator != null && _syncAnimator.IsRunning && _syncAnimator.PropertyName == "rotation";
+        if (!alreadySpinning)
+        {
+          StopSyncAnimator();
+          _syncIcon.Alpha = 1f;
+          _syncAnimator = Android.Animation.ObjectAnimator.OfFloat(_syncIcon, "rotation", 0f, -360f);
+          if (_syncAnimator != null)
+          {
+            _syncAnimator.SetDuration(1100);
+            _syncAnimator.RepeatCount = Android.Animation.ValueAnimator.Infinite;
+            _syncAnimator.SetInterpolator(new Android.Views.Animations.LinearInterpolator());
+            _syncAnimator.Start();
+          }
+        }
+      }
+      else if (state == ModernSyncState.OutOfSync)
+      {
+        bool alreadyPulsing = _syncAnimator != null && _syncAnimator.IsRunning && _syncAnimator.PropertyName == "alpha";
+        if (!alreadyPulsing)
+        {
+          StopSyncAnimator();
+          _syncIcon.Rotation = 0f;
+          _syncAnimator = Android.Animation.ObjectAnimator.OfFloat(_syncIcon, "alpha", 1f, 0.45f);
+          if (_syncAnimator != null)
+          {
+            _syncAnimator.SetDuration(1200);
+            _syncAnimator.RepeatCount = Android.Animation.ValueAnimator.Infinite;
+            _syncAnimator.RepeatMode = Android.Animation.ValueAnimatorRepeatMode.Reverse;
+            _syncAnimator.Start();
+          }
+        }
+      }
+      else
+      {
+        StopSyncAnimator();
+        _syncIcon.Rotation = 0f;
+        _syncIcon.Alpha = 1f;
+
+        if (animateTransitions && previousState == ModernSyncState.Syncing && state == ModernSyncState.Synced)
+        {
+          _syncIcon.Animate()
+              ?.ScaleX(1.18f)
+              ?.ScaleY(1.18f)
+              ?.SetDuration(130)
+              ?.WithEndAction(new Java.Lang.Runnable(() =>
+              {
+                if (!IsFinishing && !IsDestroyed)
+                  _syncIcon.Animate()?.ScaleX(1f)?.ScaleY(1f)?.SetDuration(130)?.Start();
+              }))
+              ?.Start();
+        }
+      }
+    }
+
+    private void StopSyncAnimator()
+    {
+      if (_syncAnimator != null)
+      {
+        try
+        {
+          _syncAnimator.Cancel();
+        }
+        catch { }
+        _syncAnimator = null;
+      }
+      if (_syncIcon != null)
+      {
+        _syncIcon.Rotation = 0f;
+        _syncIcon.Alpha = 1f;
+        _syncIcon.ScaleX = 1f;
+        _syncIcon.ScaleY = 1f;
+      }
+    }
+
+    private void ShowSyncStatusDialog()
+    {
+      var db = App.Kp2a.CurrentDb;
+      if (db == null)
+        return;
+
+      var snapshot = ModernSyncStatusTracker.GetEffectiveSnapshot(db);
+      string stateLine = snapshot.State switch
+      {
+        ModernSyncState.Syncing => GetString(Resource.String.modern_sync_state_syncing),
+        ModernSyncState.Synced => GetString(Resource.String.modern_sync_state_synced),
+        ModernSyncState.OutOfSync => GetString(Resource.String.modern_sync_state_out_of_sync),
+        ModernSyncState.Error => GetString(Resource.String.modern_sync_state_error),
+        _ => GetString(Resource.String.modern_sync_state_idle)
+      };
+
+      var lines = new List<string> { stateLine };
+      if (snapshot.LastUpdatedLocal.HasValue)
+      {
+        string ts = snapshot.LastUpdatedLocal.Value.ToString("g", System.Globalization.CultureInfo.CurrentUICulture);
+        lines.Add(GetString(Resource.String.modern_sync_last_updated, ts));
+      }
+      if (!string.IsNullOrWhiteSpace(snapshot.LastMessage))
+      {
+        lines.Add(string.Empty);
+        lines.Add(snapshot.LastMessage!);
+      }
+
+      var builder = new MaterialAlertDialogBuilder(this)
+          .SetTitle(Resource.String.modern_sync_status_title)
+          .SetMessage(string.Join("\n", lines))
+          .SetNegativeButton(Android.Resource.String.Ok, (s, e) => { });
+
+      if (snapshot.State == ModernSyncState.Syncing)
+      {
+        builder.SetPositiveButton(Resource.String.modern_sync_cancel, (s, e) =>
+        {
+          App.Kp2a.CancelBackgroundOperations();
+          ModernSyncStatusTracker.ReportSyncCanceled(db);
+          UpdateSyncIndicator(animateTransitions: false);
+        });
+      }
+      else
+      {
+        builder.SetPositiveButton(Resource.String.modern_sync_now, (s, e) => SyncCurrentVault());
+      }
+
+      builder.Show();
+    }
+
+    private sealed class ModernSyncAwareProgressUi : IProgressUi, IProgressUiWithStartTime
+    {
+      private readonly ModernVaultActivity _activity;
+      private readonly BackgroundOperationContainer _inner;
+      private bool _suppressForSync;
+
+      public ModernSyncAwareProgressUi(ModernVaultActivity activity, BackgroundOperationContainer inner)
+      {
+        _activity = activity;
+        _inner = inner;
+      }
+
+      public void SetOperationStartTime(DateTime startTimeUtc) => _inner.SetOperationStartTime(startTimeUtc);
+
+      public void Show()
+      {
+        _suppressForSync = ModernSyncStatusTracker.IsSyncing(App.Kp2a.CurrentDb);
+        if (!_suppressForSync)
+          _inner.Show();
+
+        App.Kp2a.UiThreadHandler.Post(() =>
+        {
+          if (!_activity.IsFinishing && !_activity.IsDestroyed)
+            _activity.UpdateSyncIndicator(animateTransitions: true);
+        });
+      }
+
+      public void Hide()
+      {
+        _suppressForSync = false;
+        _inner.Hide();
+        App.Kp2a.UiThreadHandler.Post(() =>
+        {
+          if (!_activity.IsFinishing && !_activity.IsDestroyed)
+            _activity.UpdateSyncIndicator(animateTransitions: true);
+        });
+      }
+
+      public void UpdateMessage(string message)
+      {
+        if (!_suppressForSync)
+          _inner.UpdateMessage(message);
+      }
+
+      public void UpdateSubMessage(string submessage)
+      {
+        if (_suppressForSync && submessage == _activity.GetString(Resource.String.user_interaction_required))
+        {
+          _suppressForSync = false;
+          _inner.Show();
+        }
+
+        if (!_suppressForSync)
+          _inner.UpdateSubMessage(submessage);
+      }
     }
 
     private void LockVault()

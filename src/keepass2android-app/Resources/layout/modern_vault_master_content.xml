@@ -82,17 +82,36 @@
                 app:tint="@color/modern_text_secondary" />
         </LinearLayout>
 
-        <ImageButton
+        <FrameLayout
             android:id="@+id/btn_sync_vault"
             android:layout_width="40dp"
             android:layout_height="40dp"
             android:layout_marginStart="4dp"
             android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
             android:contentDescription="@string/modern_sync_vault"
-            android:padding="8dp"
-            android:scaleType="centerInside"
-            android:src="@drawable/baseline_sync_24"
-            app:tint="@color/modern_text_primary" />
+            android:focusable="true">
+
+            <ImageView
+                android:id="@+id/btn_sync_vault_icon"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_gravity="center"
+                android:importantForAccessibility="no"
+                android:scaleType="centerInside"
+                android:src="@drawable/baseline_sync_24"
+                app:tint="@color/modern_text_primary" />
+
+            <View
+                android:id="@+id/btn_sync_vault_badge"
+                android:layout_width="10dp"
+                android:layout_height="10dp"
+                android:layout_gravity="top|end"
+                android:layout_marginTop="6dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/modern_sync_badge_dot"
+                android:visibility="gone" />
+        </FrameLayout>
 
         <ImageButton
             android:id="@+id/btn_lock_vault"

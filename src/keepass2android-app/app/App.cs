@@ -1271,7 +1271,13 @@ namespace keepass2android
     public void CouldntSaveToRemote(IOConnectionInfo ioc, Exception e)
     {
       var errorMessage = GetErrorMessageForFileStorageException(e);
-      ShowToast(LocaleManager.LocalizedAppContext.GetString(Resource.String.CouldNotSaveToRemote, errorMessage), MessageSeverity.Error);
+      string fullMsg = LocaleManager.LocalizedAppContext.GetString(Resource.String.CouldNotSaveToRemote, errorMessage);
+      if (keepass2android.modern.UiInterfacePreference.IsModern(LocaleManager.LocalizedAppContext))
+      {
+        keepass2android.modern.ModernSyncStatusTracker.ReportError(ioc, fullMsg);
+        return;
+      }
+      ShowToast(fullMsg, MessageSeverity.Error);
     }
 
     private string GetErrorMessageForFileStorageException(Exception e)
@@ -1289,28 +1295,58 @@ namespace keepass2android
     public void CouldntOpenFromRemote(IOConnectionInfo ioc, Exception ex)
     {
       var errorMessage = GetErrorMessageForFileStorageException(ex);
-      ShowToast(LocaleManager.LocalizedAppContext.GetString(Resource.String.CouldNotLoadFromRemote, errorMessage), MessageSeverity.Error);
+      string fullMsg = LocaleManager.LocalizedAppContext.GetString(Resource.String.CouldNotLoadFromRemote, errorMessage);
+      if (keepass2android.modern.UiInterfacePreference.IsModern(LocaleManager.LocalizedAppContext))
+      {
+        keepass2android.modern.ModernSyncStatusTracker.ReportError(ioc, fullMsg);
+        return;
+      }
+      ShowToast(fullMsg, MessageSeverity.Error);
     }
 
     public void UpdatedCachedFileOnLoad(IOConnectionInfo ioc)
     {
-      ShowToast(LocaleManager.LocalizedAppContext.GetString(Resource.String.UpdatedCachedFileOnLoad,
-          new Java.Lang.Object[] { LocaleManager.LocalizedAppContext.GetString(Resource.String.database_file) }), MessageSeverity.Info);
+      string fullMsg = LocaleManager.LocalizedAppContext.GetString(Resource.String.UpdatedCachedFileOnLoad,
+          new Java.Lang.Object[] { LocaleManager.LocalizedAppContext.GetString(Resource.String.database_file) });
+      if (keepass2android.modern.UiInterfacePreference.IsModern(LocaleManager.LocalizedAppContext))
+      {
+        keepass2android.modern.ModernSyncStatusTracker.ReportSynced(ioc, fullMsg);
+        return;
+      }
+      ShowToast(fullMsg, MessageSeverity.Info);
     }
 
     public void UpdatedRemoteFileOnLoad(IOConnectionInfo ioc)
     {
-      ShowToast(LocaleManager.LocalizedAppContext.GetString(Resource.String.UpdatedRemoteFileOnLoad), MessageSeverity.Warning);
+      string fullMsg = LocaleManager.LocalizedAppContext.GetString(Resource.String.UpdatedRemoteFileOnLoad);
+      if (keepass2android.modern.UiInterfacePreference.IsModern(LocaleManager.LocalizedAppContext))
+      {
+        keepass2android.modern.ModernSyncStatusTracker.ReportSynced(ioc, fullMsg);
+        return;
+      }
+      ShowToast(fullMsg, MessageSeverity.Warning);
     }
 
     public void NotifyOpenFromLocalDueToConflict(IOConnectionInfo ioc)
     {
-      ShowToast(LocaleManager.LocalizedAppContext.GetString(Resource.String.NotifyOpenFromLocalDueToConflict), MessageSeverity.Info);
+      string fullMsg = LocaleManager.LocalizedAppContext.GetString(Resource.String.NotifyOpenFromLocalDueToConflict);
+      if (keepass2android.modern.UiInterfacePreference.IsModern(LocaleManager.LocalizedAppContext))
+      {
+        keepass2android.modern.ModernSyncStatusTracker.ReportOutOfSync(ioc, fullMsg);
+        return;
+      }
+      ShowToast(fullMsg, MessageSeverity.Info);
     }
 
     public void LoadedFromRemoteInSync(IOConnectionInfo ioc)
     {
-      ShowToast(LocaleManager.LocalizedAppContext.GetString(Resource.String.LoadedFromRemoteInSync), MessageSeverity.Info);
+      string fullMsg = LocaleManager.LocalizedAppContext.GetString(Resource.String.LoadedFromRemoteInSync);
+      if (keepass2android.modern.UiInterfacePreference.IsModern(LocaleManager.LocalizedAppContext))
+      {
+        keepass2android.modern.ModernSyncStatusTracker.ReportSynced(ioc, fullMsg);
+        return;
+      }
+      ShowToast(fullMsg, MessageSeverity.Info);
     }
 
     public void ClearOfflineCache()

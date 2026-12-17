@@ -211,4 +211,13 @@
     <string name="modern_copy_totp_short">2FA Code</string>
     <string name="modern_entry_ready_text">Quick-copy actions ready</string>
     <string name="modern_totp_ready_text">Tap 2FA Code to copy</string>
+    <string name="modern_sync_status_title">Sync Status</string>
+    <string name="modern_sync_state_idle">Ready to sync</string>
+    <string name="modern_sync_state_syncing">Synchronizing…</string>
+    <string name="modern_sync_state_synced">Up to date</string>
+    <string name="modern_sync_state_out_of_sync">Out of sync (local changes pending)</string>
+    <string name="modern_sync_state_error">Could not sync (offline or unreachable)</string>
+    <string name="modern_sync_last_updated">Last checked: %1$s</string>
+    <string name="modern_sync_now">Sync Now</string>
+    <string name="modern_sync_cancel">Cancel Sync</string>
 </resources>

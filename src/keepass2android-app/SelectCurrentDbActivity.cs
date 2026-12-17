@@ -854,7 +854,10 @@ namespace keepass2android
                 }
                 catch (Exception e)
                 {
-                  App.Kp2a.ShowMessage(this, "Failed to synchronize database", MessageSeverity.Error);
+                  if (keepass2android.modern.UiInterfacePreference.IsModern(this))
+                    keepass2android.modern.ModernSyncStatusTracker.ReportError(pendingSyncIoc, Util.GetErrorMessage(e));
+                  else
+                    App.Kp2a.ShowMessage(this, "Failed to synchronize database", MessageSeverity.Error);
                   Kp2aLog.LogUnexpectedError(e);
                 }
               }

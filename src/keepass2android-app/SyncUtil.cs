@@ -89,6 +89,7 @@ namespace keepass2android
 
             //remember that we should sync as soon as possible (e.g. when wifi is back)
             database.SynchronizationPending = true;
+            keepass2android.modern.ModernSyncStatusTracker.ReportPending(database, null);
 
             Kp2aLog.Log("Not synchronizing because of current network connectivity.");
             return;
@@ -101,6 +102,7 @@ namespace keepass2android
 
       var filestorage = App.Kp2a.GetFileStorage(ioc);
 
+      keepass2android.modern.ModernSyncStatusTracker.ReportSyncStarted(database);
 
       OperationWithFinishHandler task;
       //Deliberately not an ActionInContextInstanceOnOperationFinished: nothing in here needs the
@@ -111,9 +113,11 @@ namespace keepass2android
       //outlives the activity which triggered it, so it would never run at all.
       OnOperationFinishedHandler onOperationFinishedHandler = new ActionOnOperationFinished(App.Kp2a, (success, message, context) =>
       {
+        keepass2android.modern.ModernSyncStatusTracker.ReportSyncFinished(database, success, message);
+
         App.Kp2a.UiThreadHandler.Post(() =>
               {
-                if (!String.IsNullOrEmpty(message))
+                if (!String.IsNullOrEmpty(message) && !keepass2android.modern.UiInterfacePreference.IsModern(App.Context))
                   App.Kp2a.ShowMessage(context, message, success ? MessageSeverity.Info : MessageSeverity.Error);
 
                 // Tell the adapter to refresh it's list
