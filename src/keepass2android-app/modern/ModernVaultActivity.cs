@@ -109,6 +109,7 @@ namespace keepass2android.modern
     private ModernFilterKind _itemsChipKind = ModernFilterKind.AllItems;
     private string? _itemsChipTemplateIdOrName;
     private long _lastItemsTabTapMs;
+    private long _lastBrowseTabTapMs;
 
     private BrowseDrillKind _browseDrillKind = BrowseDrillKind.Root;
     private ModernFilterKind _browseFilterKind = ModernFilterKind.AllItems;
@@ -403,11 +404,14 @@ namespace keepass2android.modern
           else if (id == Resource.Id.nav_modern_tools)
           {
             _activeTab = VaultTab.Tools;
+            HideSearchKeyboard();
           }
 
           RenderActiveTab();
           if (id == Resource.Id.nav_modern_items)
             _lastItemsTabTapMs = SystemClock.ElapsedRealtime();
+          else if (id == Resource.Id.nav_modern_browse)
+            _lastBrowseTabTapMs = SystemClock.ElapsedRealtime();
         };
 
         _navBar.ItemReselected += (sender, args) =>
@@ -426,33 +430,25 @@ namespace keepass2android.modern
             }
             else
             {
-              long nowMs = SystemClock.ElapsedRealtime();
-              bool isDoubleTap = nowMs - _lastItemsTabTapMs <= DoubleTapThresholdMs;
-              bool isScrolledDown = _recyclerView.Visibility == ViewStates.Visible && _recyclerView.CanScrollVertically(-1);
-              _lastItemsTabTapMs = nowMs;
-
-              if (isDoubleTap || !isScrolledDown)
-              {
-                if (isScrolledDown)
-                  _recyclerView.ScrollToPosition(0);
-                FocusSearchAndShowKeyboard();
-              }
-              else
-              {
-                _recyclerView.SmoothScrollToPosition(0);
-              }
+              HandleScrollOrSearchRetap(ref _lastItemsTabTapMs);
             }
           }
           else if (id == Resource.Id.nav_modern_browse)
           {
-            _entryAdapter.ClearSelection();
-            if (AppTask is MoveElementsTask)
+            if (_entryAdapter.IsSelectionMode)
+            {
+              _entryAdapter.ClearSelection();
+              UpdateSelectionBanner();
+              _lastBrowseTabTapMs = SystemClock.ElapsedRealtime();
+            }
+            else if (AppTask is MoveElementsTask)
             {
               _currentFolder = App.Kp2a.CurrentDb?.Root;
               _browseDrillKind = BrowseDrillKind.Folder;
               UpdateTaskBanner();
               RenderActiveTab();
               _recyclerView.SmoothScrollToPosition(0);
+              _lastBrowseTabTapMs = SystemClock.ElapsedRealtime();
             }
             else if (_browseDrillKind != BrowseDrillKind.Root)
             {
@@ -461,10 +457,11 @@ namespace keepass2android.modern
               _currentFolder = App.Kp2a.CurrentDb?.Root;
               RenderActiveTab();
               _recyclerView.ScrollToPosition(0);
+              _lastBrowseTabTapMs = SystemClock.ElapsedRealtime();
             }
             else
             {
-              _recyclerView.SmoothScrollToPosition(0);
+              HandleScrollOrSearchRetap(ref _lastBrowseTabTapMs);
             }
           }
           else if (id == Resource.Id.nav_modern_tools)
@@ -597,6 +594,25 @@ namespace keepass2android.modern
       }
     }
 
+    private void HandleScrollOrSearchRetap(ref long lastTapMs)
+    {
+      long nowMs = SystemClock.ElapsedRealtime();
+      bool isDoubleTap = nowMs - lastTapMs <= DoubleTapThresholdMs;
+      bool isScrolledDown = _recyclerView.Visibility == ViewStates.Visible && _recyclerView.CanScrollVertically(-1);
+      lastTapMs = nowMs;
+
+      if (isDoubleTap || !isScrolledDown)
+      {
+        if (isScrolledDown)
+          _recyclerView.ScrollToPosition(0);
+        FocusSearchAndShowKeyboard();
+      }
+      else
+      {
+        _recyclerView.SmoothScrollToPosition(0);
+      }
+    }
+
     private void FocusSearchAndShowKeyboard()
     {
       if (_searchContainer.Visibility != ViewStates.Visible)
@@ -604,30 +620,73 @@ namespace keepass2android.modern
 
       _searchInput.Focusable = true;
       _searchInput.FocusableInTouchMode = true;
+
+      // Force a genuine focus transition when _searchInput already held stale focus
+      // (e.g. after dismissing the keyboard with Back or returning from another Activity).
+      if (_searchInput.IsFocused)
+      {
+        _searchInput.ClearFocus();
+        FindViewById(Resource.Id.modern_master_root)?.RequestFocus();
+      }
+
       _searchInput.RequestFocus();
       int len = _searchInput.Text?.Length ?? 0;
       _searchInput.SetSelection(len);
 
-      ShowImeForSearchInput();
-      _searchInput.PostDelayed(ShowImeForSearchInput, 40);
+      _searchInput.Post(() => ShowImeForSearchInput(allowRestart: true));
+      _searchInput.PostDelayed(() =>
+      {
+        if (!IsImeVisible())
+          ShowImeForSearchInput(allowRestart: true);
+      }, 120);
     }
 
-    private void ShowImeForSearchInput()
+    private void ShowImeForSearchInput(bool allowRestart)
     {
-      if (IsFinishing || IsDestroyed || !_searchInput.IsAttachedToWindow)
+      if (IsFinishing || IsDestroyed || !_searchInput.IsAttachedToWindow || !_searchInput.HasWindowFocus)
         return;
 
       if (!_searchInput.IsFocused)
         _searchInput.RequestFocus();
+
+      var imm = GetSystemService(InputMethodService) as Android.Views.InputMethods.InputMethodManager;
+      if (imm != null)
+      {
+        if (allowRestart)
+          imm.RestartInput(_searchInput);
+        imm.ShowSoftInput(_searchInput, 0);
+      }
 
       if (Window != null)
       {
         AndroidX.Core.View.WindowCompat.GetInsetsController(Window, _searchInput)
             ?.Show(AndroidX.Core.View.WindowInsetsCompat.Type.Ime());
       }
+    }
+
+    private bool IsImeVisible()
+    {
+      var insets = AndroidX.Core.View.ViewCompat.GetRootWindowInsets(_searchInput);
+      return insets != null && insets.IsVisible(AndroidX.Core.View.WindowInsetsCompat.Type.Ime());
+    }
+
+    private void HideSearchKeyboard()
+    {
+      if (_searchInput.IsFocused)
+      {
+        _searchInput.ClearFocus();
+        FindViewById(Resource.Id.modern_master_root)?.RequestFocus();
+      }
+
+      if (Window != null)
+      {
+        AndroidX.Core.View.WindowCompat.GetInsetsController(Window, _searchInput)
+            ?.Hide(AndroidX.Core.View.WindowInsetsCompat.Type.Ime());
+      }
 
       var imm = GetSystemService(InputMethodService) as Android.Views.InputMethods.InputMethodManager;
-      imm?.ShowSoftInput(_searchInput, 0);
+      if (_searchInput.WindowToken != null)
+        imm?.HideSoftInputFromWindow(_searchInput.WindowToken, Android.Views.InputMethods.HideSoftInputFlags.None);
     }
 
     private void InitializeGeneratorUi()
@@ -748,6 +807,11 @@ namespace keepass2android.modern
       }
 
       App.Kp2a.MessagePresenter = new ChainedSnackbarPresenter(FindViewById(Resource.Id.main_content));
+      if (_searchInput.IsFocused && !IsImeVisible())
+      {
+        _searchInput.ClearFocus();
+        FindViewById(Resource.Id.modern_master_root)?.RequestFocus();
+      }
       RebuildVaultData();
       _tabletDetailRenderer?.ResumeLiveUpdates();
     }

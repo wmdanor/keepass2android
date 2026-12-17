@@ -50,7 +50,7 @@ Keepass2Android Modern UI (`modern-ui`) consolidates vault navigation into **3 d
 - **Self-Contained Navigation Rules**:
   - Tapping any row in **Browse** drills down **inside Browse** (`Filter` list or `Folder` tree) with a cohesive breadcrumb header (`← Back` button, title, item count badge, and `+ Folder` button inside folders). It **never** jumps to `Items` and **never** mutates `Items`'s chip filter.
   - Typing in the search bar while on **Browse** filters the active Browse root directory or drilled-in list **in place** without jumping to `Items`.
-  - **Re-tapping the `Browse` tab** immediately pops back to **Browse Root** from any folder depth or filter drill-down (or resets `MoveElementsTask` target back to Root). System Back steps cleanly `Subfolder → Parent Folder → Browse Root → Items`.
+  - **Re-tapping the `Browse` tab** immediately pops back to **Browse Root** from any folder depth or filter drill-down (or resets `MoveElementsTask` target back to Root). Once at **Browse Root**, re-tapping `Browse` matches `Items`: smooth-scrolls to top if scrolled down, or focuses the search input and opens the soft keyboard when at the top (or on double-tap within `650 ms`). System Back steps cleanly `Subfolder → Parent Folder → Browse Root → Items`.
 
 ### Tab 3 — `Tools` (Generator, Vault Watchtower Summary, & Settings)
 - Interactive Random & Diceware Passphrase generator (`PassphraseGeneratorEngine`).
