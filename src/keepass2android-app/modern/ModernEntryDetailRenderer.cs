@@ -175,6 +175,14 @@ namespace keepass2android.modern
       if (hasPasskey)
         AddPasskeyCard(host);
 
+#if !NoNet
+      // 7b. Linked SimpleLogin Alias Card
+      bool hasSimpleLogin = keepass2android.modern.SimpleLogin.ModernSimpleLoginSession.TryReadLinkedAlias(
+          _entry, out int slAliasId, out string slAliasEmail, out string slInstanceUrl);
+      if (hasSimpleLogin)
+        AddSimpleLoginCard(host, slAliasId, slAliasEmail, slInstanceUrl);
+#endif
+
       // 8. Custom Fields Card (untemplated custom keys + Override URL)
       AddCustomFieldsCard(host, resolvedFields, hasLiveTotp, hasPasskey);
 
@@ -803,6 +811,55 @@ namespace keepass2android.modern
       host.AddView(card, CardLayoutParams());
     }
 
+#if !NoNet
+    private void AddSimpleLoginCard(LinearLayout host, int aliasId, string aliasEmail, string instanceUrl)
+    {
+      var card = CreateCardContainer();
+      card.AddView(CreateSectionHeader(_activity.GetString(Resource.String.modern_sl_title)));
+
+      string displayEmail = !string.IsNullOrWhiteSpace(aliasEmail)
+          ? aliasEmail
+          : CompileSpr(_entry.Strings.ReadSafe(PwDefs.UserNameField));
+
+      if (!string.IsNullOrWhiteSpace(displayEmail))
+      {
+        var emailTv = new TextView(_activity) { Text = displayEmail, TextSize = 15f };
+        emailTv.SetTypeface(null, TypefaceStyle.Bold);
+        emailTv.SetTextColor(ColorToken(Resource.Color.modern_text_primary));
+        emailTv.SetTextIsSelectable(true);
+        emailTv.SetPadding(0, Dp(6), 0, Dp(2));
+        card.AddView(emailTv);
+      }
+
+      if (!string.IsNullOrWhiteSpace(instanceUrl))
+      {
+        var instTv = new TextView(_activity) { Text = instanceUrl, TextSize = 12f };
+        instTv.SetTextColor(ColorToken(Resource.Color.modern_text_secondary));
+        card.AddView(instTv);
+      }
+
+      var actions = new ModernFlowLayout(_activity, Dp(8), Dp(8));
+      actions.SetPadding(0, Dp(10), 0, 0);
+
+      if (!string.IsNullOrWhiteSpace(displayEmail))
+      {
+        var copyBtn = CreateSmallButton(_activity.GetString(Resource.String.modern_copy), isPrimary: false);
+        copyBtn.Click += (s, e) => CopyWithNotice(_activity.GetString(Resource.String.modern_sl_title), displayEmail, isSecret: false);
+        actions.AddView(copyBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
+      }
+
+      if (aliasId > 0)
+      {
+        var manageBtn = CreateSmallButton(_activity.GetString(Resource.String.modern_sl_manage_btn), isPrimary: true);
+        manageBtn.Click += (s, e) => keepass2android.modern.SimpleLogin.ModernSimpleLoginActivity.LaunchManageAlias(_activity, aliasId, _entry);
+        actions.AddView(manageBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
+      }
+
+      card.AddView(actions, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+      host.AddView(card, CardLayoutParams());
+    }
+#endif
+
     private void AddCustomFieldsCard(
         LinearLayout host,
         List<ModernEntryFieldItem> resolvedFields,
@@ -815,6 +872,9 @@ namespace keepass2android.modern
               && !ModernTemplateSchema.IsAdditionalUrlAttributeKey(f.Key)
               && !(hasLiveTotp && ModernTemplateSchema.IsTotpAttributeKey(f.Key))
               && !(hasPasskey && ModernTemplateSchema.IsPasskeyAttributeKey(f.Key))
+#if !NoNet
+              && !Kp2aSimpleLogin.SimpleLoginMetadata.IsSimpleLoginAttributeKey(f.Key)
+#endif
               && !string.IsNullOrEmpty(f.Value))
           .ToList();
 
