@@ -1085,6 +1085,24 @@ namespace keepass2android.modern
 
         row.AddView(edit, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
 
+#if !NoNet
+        if (f.Key == PwDefs.UserNameField)
+        {
+          var aliasBtn = CreateInlineBtn(GetString(Resource.String.modern_sl_alias_btn), primary: false);
+          aliasBtn.Click += (s, e) =>
+          {
+            string title = _titleEdit.Text?.Trim() ?? string.Empty;
+            string url = _primaryBindings.FirstOrDefault(b => b.Key == PwDefs.UrlField)?.Input.Text?.Trim()
+                ?? (_draftStrings.TryGetValue(PwDefs.UrlField, out var uVal) ? uVal.Value : string.Empty);
+            string groupPath = _targetGroup?.GetFullPath() ?? string.Empty;
+            string? entryUuidHex = _existingEntry?.Uuid.ToHexString().ToUpperInvariant();
+            keepass2android.modern.SimpleLogin.ModernSimpleLoginActivity.LaunchForEntryPicker(
+                this, entryUuidHex, title, url, groupPath);
+          };
+          row.AddView(aliasBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginStart = Dp(6) });
+        }
+#endif
+
         if (isProtected)
         {
           var revBtn = CreateInlineBtn(GetString(revealed ? Resource.String.modern_hide : Resource.String.modern_reveal), primary: false);
@@ -1404,8 +1422,61 @@ namespace keepass2android.modern
       if (requestCode == Intents.RequestCodeFileBrowseForBinary && resultCode == Result.Ok && data?.Data != null)
       {
         _pendingAttachUri = data.Data;
+        return;
       }
+
+#if !NoNet
+      if (requestCode == keepass2android.modern.SimpleLogin.ModernSimpleLoginActivity.RequestCodePickOrCreateAlias
+          && resultCode == Result.Ok
+          && data != null)
+      {
+        string? email = data.GetStringExtra(keepass2android.modern.SimpleLogin.ModernSimpleLoginActivity.ExtraResultEmail);
+        int aliasId = data.GetIntExtra(keepass2android.modern.SimpleLogin.ModernSimpleLoginActivity.ExtraResultAliasId, 0);
+        string? instUrl = data.GetStringExtra(keepass2android.modern.SimpleLogin.ModernSimpleLoginActivity.ExtraResultInstanceUrl);
+
+        if (!string.IsNullOrWhiteSpace(email))
+        {
+          var userBinding = _primaryBindings.FirstOrDefault(b => b.Key == PwDefs.UserNameField);
+          if (userBinding != null)
+            userBinding.Input.Text = email;
+          _draftStrings[PwDefs.UserNameField] = new DraftValue { Value = email!, IsProtected = false };
+
+          UpsertCustomDraftRow(Kp2aSimpleLogin.SimpleLoginMetadata.EntryAttrAliasEmail, email!);
+          if (aliasId > 0)
+            UpsertCustomDraftRow(Kp2aSimpleLogin.SimpleLoginMetadata.EntryAttrAliasId, aliasId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+          if (!string.IsNullOrWhiteSpace(instUrl))
+            UpsertCustomDraftRow(Kp2aSimpleLogin.SimpleLoginMetadata.EntryAttrInstance, instUrl!.Trim().TrimEnd('/'));
+
+          RebuildCustomRows();
+          _modified = true;
+        }
+      }
+#endif
     }
+
+#if !NoNet
+    private void UpsertCustomDraftRow(string key, string value)
+    {
+      SyncCustomRowsFromUi();
+      var existing = _customRows.FirstOrDefault(r => string.Equals(r.Key, key, StringComparison.OrdinalIgnoreCase));
+      if (existing != null)
+      {
+        existing.Value = value;
+        existing.IsProtected = false;
+      }
+      else
+      {
+        _customRows.Add(new CustomFieldRow
+        {
+          Key = key,
+          Value = value,
+          IsProtected = false,
+          IsAdditionalUrl = false
+        });
+      }
+      _draftStrings[key] = new DraftValue { Value = value, IsProtected = false };
+    }
+#endif
 
     private void SaveEntry()
     {

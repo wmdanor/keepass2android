@@ -688,6 +688,22 @@
                         android:text="@string/modern_manage_templates" />
 
                     <Button
+                        android:id="@+id/btn_tools_simplelogin"
+                        style="@style/Widget.Kp2a.ModernTonalButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="@string/modern_sl_title" />
+
+                    <Button
+                        android:id="@+id/btn_tools_simplelogin_settings"
+                        style="@style/Widget.Kp2a.ModernOutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="@string/modern_sl_settings_title" />
+
+                    <Button
                         android:id="@+id/btn_tools_new_folder"
                         style="@style/Widget.Kp2a.ModernOutlinedButton"
                         android:layout_width="match_parent"

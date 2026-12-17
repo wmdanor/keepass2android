@@ -574,6 +574,17 @@ namespace keepass2android.modern
       _folderAdapter.EntryMoreClick += (item, anchor) => ShowEntryContextMenu(item, anchor);
 
       FindViewById(Resource.Id.btn_tools_templates)!.Click += (s, e) => ShowTemplatesOverviewDialog();
+      var slBtn = FindViewById(Resource.Id.btn_tools_simplelogin);
+      var slSettingsBtn = FindViewById(Resource.Id.btn_tools_simplelogin_settings);
+#if !NoNet
+      if (slBtn != null)
+        slBtn.Click += (s, e) => keepass2android.modern.SimpleLogin.ModernSimpleLoginActivity.LaunchStandalone(this);
+      if (slSettingsBtn != null)
+        slSettingsBtn.Click += (s, e) => keepass2android.modern.SimpleLogin.ModernSimpleLoginSettingsActivity.Launch(this);
+#else
+      if (slBtn != null) slBtn.Visibility = ViewStates.Gone;
+      if (slSettingsBtn != null) slSettingsBtn.Visibility = ViewStates.Gone;
+#endif
       FindViewById(Resource.Id.btn_tools_new_folder)!.Click += (s, e) =>
       {
         var db = App.Kp2a.CurrentDb;

@@ -220,4 +220,17 @@
     <string name="modern_sync_last_updated">Last checked: %1$s</string>
     <string name="modern_sync_now">Sync Now</string>
     <string name="modern_sync_cancel">Cancel Sync</string>
+    <string name="modern_sl_title">SimpleLogin Aliases</string>
+    <string name="modern_sl_settings_title">SimpleLogin Settings</string>
+    <string name="modern_sl_alias_btn">Alias</string>
+    <string name="modern_sl_create_tab">Create</string>
+    <string name="modern_sl_browse_tab">Browse</string>
+    <string name="modern_sl_manage_title">Manage SimpleLogin Alias</string>
+    <string name="modern_sl_manage_btn">Manage Alias</string>
+    <string name="modern_sl_not_configured">SimpleLogin is not configured for this vault yet. Link an existing SimpleLogin entry or create a new API Key entry in Settings.</string>
+    <string name="modern_sl_configure_btn">Configure SimpleLogin</string>
+    <string name="modern_sl_copied_alias">Alias copied to clipboard</string>
+    <string name="modern_sl_copied_reverse">Reverse-alias copied to clipboard</string>
+    <string name="modern_sl_delete_confirm_title">Delete SimpleLogin Alias?</string>
+    <string name="modern_sl_delete_confirm_msg">Permanently delete %1$s from SimpleLogin? Emails sent to this alias will bounce.</string>
 </resources>
