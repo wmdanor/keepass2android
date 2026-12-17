@@ -1,0 +1,81 @@
+# Agent Development Guide
+
+This repository maintains all fork additions on **`modern-ui`**, branched off upstream Keepass2Android `main` (`5fe3c7d`). Stability and security are the top priority: `modern-ui` is protected so every new change lands via Pull Request with passing automated regression CI and a transparent GitHub Security Audit.
+
+## Branch Topology & Governance
+
+```text
+origin/main                   # Upstream Keepass2Android history (unchanged)
+  └── modern-ui (protected)   # PR-only stabilized Modern UI + Kp2aModern.Core + side-by-side builds
+        ├── fix/...           # Short-lived PR branches for bug fixes
+        ├── security/...      # Short-lived PR branches for security hardening
+        ├── feat/...          # Short-lived PR branches for approved features
+        └── sync/...          # Short-lived PR branches for upstream Keepass2Android syncs
+```
+
+### Stability & Security Priority — Mandatory PR & Transparent Security Audit Policy
+1. **No direct pushes to `modern-ui`:** Branch protection requires a Pull Request targeting `modern-ui`, stale review dismissal on new pushes, resolved review threads, and strict up-to-date status checks.
+2. **Required PR checks before merge:**
+   - `Static Security Hygiene & Audit Gate` (`.github/workflows/modern-ui-ci.yml`: `./scripts/dev/security-hygiene.sh`, `check-pr-security-audit.py --self-test`)
+   - `Unit Tests & Regression Suite` (`.github/workflows/modern-ui-ci.yml`: `./scripts/dev/test.sh`)
+   - `Build & Publish Personal arm64 APKs` (`.github/workflows/modern-ui.yml`: full signed arm64 `Net` + `NoNet` Android build; publishes a versioned GitHub Release only on `push` to `modern-ui`)
+   - `security-audit/transparent-review` (`.github/workflows/security-audit-gate.yml` -> `scripts/dev/check-pr-security-audit.py`)
+3. **Transparent GitHub Security Audit requirement on every PR:**
+   - Before merging any PR into `modern-ui`, an authorized maintainer/auditor (`OWNER`, `MEMBER`, or `COLLABORATOR`) must post a public PR comment or PR review using the transparent format in [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md):
+     - Marker: `<!-- security-audit-report -->` (or `## Security Audit`)
+     - Exact SHA: `Audited-Commit: <current PR head SHA>`
+     - Verdict: `Audit-Status: PASS`
+     - All 5 required audit sections: **Scope & Threat Surface**, **Secrets, Memory & Clipboard**, **Input Validation & UI Safety**, **Regression Verification**, and **Findings**
+   - **No stale approvals:** Pushing new commits to the PR changes `HEAD` and automatically invalidates prior audit comments until a new audit referencing the new SHA is posted.
+4. **Regression tests are mandatory:** Every new feature, security fix, or bug fix targeting `modern-ui` must include matching regression tests in [`src/Kp2aModern.Tests/`](src/Kp2aModern.Tests/) or [`src/Kp2aAutofillParser.Tests/`](src/Kp2aAutofillParser.Tests/) whenever core logic is touched, plus a verified Android APK build when app/UI code is modified.
+5. **Upstream hygiene:** Keep edits to existing upstream files minimal and isolated, never modify Classic manifests (`AndroidManifest_net.xml`, `AndroidManifest_nonet.xml`) with Modern placeholders, and never rewrite shared upstream history on `main`.
+
+---
+
+## Quick Commands
+
+| Task | Command |
+| :--- | :--- |
+| Run unit & KDBX compatibility tests | `./scripts/dev/test.sh` |
+| Static security & fork-invariant diff checks | `./scripts/dev/security-hygiene.sh --base origin/modern-ui` |
+| Offline PR audit-gate parser self-test | `python3 scripts/dev/check-pr-security-audit.py --self-test` |
+| Build signed arm64 `Net` APK locally | `./scripts/dev/install.sh --net --build-only` |
+| Build signed arm64 `NoNet` APK locally | `./scripts/dev/install.sh --nonet --build-only` |
+| Build & install via ADB | `./scripts/dev/install.sh --net` |
+
+---
+
+## Architecture & Module Map
+
+- **`src/Kp2aModern.Core/`**: Platform-independent C# core logic shared across tests and Android (`ModernTemplateSchema`, `ModernVaultFilterEngine`, `PasswordHealthEvaluator`, `PassphraseGeneratorEngine`, `OtpUriHelper`, KDBX template & custom-field compatibility).
+- **`src/Kp2aModern.Tests/`**: xUnit regression suite for Modern Core, search syntax, template parsing, password/passphrase health, and KDBX compatibility.
+- **`src/keepass2android-app/modern/`**:
+  - `ModernVaultActivity.cs`, `ModernVaultAdapters.cs`: 3-tab (`Items | Browse | Tools`) 1Password-style shell, quick filter chips, search IME handling, animated top-bar sync indicator (`ModernSyncStatusTracker.cs`), and tablet 2-pane layout.
+  - `ModernEntryActivity.cs`, `ModernEntryDetailRenderer.cs`: Shared plain-text entry detail renderer with live TOTP countdown + QR modal, timed clipboard copy, and `ScrubSensitiveState()` on pause/lock.
+  - `ModernEntryEditActivity.cs`, `ModernTemplateManagerActivity.cs`, `ModernTemplateEditorActivity.cs`: Template-aware editor and `_etm_*` template manager.
+  - `ModernUiWidgets.cs`, `UiInterfacePreference.cs`: Shared cohesive controls (`ModernFlowLayout`, rounded buttons/inputs, icon tinting) and Modern/Classic UI preference toggle.
+- **Cross-Platform UX & Releases**:
+  - [`docs/CROSS_PLATFORM_UX_DECISIONS.md`](docs/CROSS_PLATFORM_UX_DECISIONS.md): Shared UX architecture contract with `wmdanor/keepassxc`.
+  - [`MODERN_UI.md`](MODERN_UI.md): User install guide, side-by-side package IDs (`keepass2android.modern` / `keepass2android.modern_nonet`), and immutable release convention (`v1.17-modern.<N>`).
+- **CI & Security Gate**:
+  - `.github/workflows/modern-ui-ci.yml`, `.github/workflows/modern-ui.yml`, `.github/workflows/security-audit-gate.yml`
+  - `scripts/dev/security-hygiene.sh`, `scripts/dev/check-pr-security-audit.py`
+
+---
+
+## Android Build & Security Gotchas
+
+1. **BundleTool fixed zip timestamp (`1981-01-01`):** `keepass2android-app.csproj` includes `RefreshSignedUniversalApkTimestamp` after `_CreateUniversalApkFromBundle` so `dotnet publish` always overwrites `publish/*-Signed.apk`.
+2. **Never commit keystores:** Keep local signing keystores outside git (e.g., `~/.config/kp2a-modern/personal.keystore`). CI uses `PERSONAL_KEYSTORE_BASE64` / `PERSONAL_KEYSTORE_PASS` / `PERSONAL_KEY_PASS` secrets.
+3. **Plain-text & timed clipboard hygiene:** Never render untrusted KDBX fields in `WebView` or `Html.FromHtml`, never write secrets directly to `ClipboardManager` (always use `CopyToClipboardService.CopyValueToClipboardWithTimeout`), and scrub revealed secrets on `OnPause`/`OnDestroy`/lock via `ScrubSensitiveState()`.
+4. **Comment hygiene:** Preserve existing comments and docstrings unrelated to your changes.
+
+---
+
+## Definition of Done
+
+- [ ] Changes are on a PR branch targeting protected `modern-ui` (never direct push).
+- [ ] `./scripts/dev/security-hygiene.sh --base origin/modern-ui` and `python3 scripts/dev/check-pr-security-audit.py --self-test` pass cleanly.
+- [ ] `./scripts/dev/test.sh` passes (`Kp2aAutofillParser.Tests` + `Kp2aModern.Tests`) with matching regression tests for any core/logic changes.
+- [ ] Signed arm64 APK builds cleanly (`./scripts/dev/install.sh --net --build-only`) when Android app code or resources are modified.
+- [ ] All GitHub CI checks and a transparent PR Security Audit comment referencing the PR's current `HEAD` commit SHA (`security-audit/transparent-review`) are green.

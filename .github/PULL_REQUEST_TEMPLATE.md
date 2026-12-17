@@ -1,20 +1,42 @@
-## 📝 Description
-## 🔗 Related Issue
-## 🛠️ Type of Change
-- [ ] Bug fix (non-breaking change which fixes an issue)
-- [ ] New feature (non-breaking change which adds functionality)
-- [ ] Breaking change (fix or feature that would cause existing functionality to not work as expected)
-- [ ] Documentation update
+## Change Summary
+<!-- Describe what changed, why, and any affected components (`src/Kp2aModern.Core/`, `src/keepass2android-app/modern/`, shared upstream files, manifests, workflows). -->
 
-## ✅ Checklist
-*Before submitting this PR, please confirm the following:*
+## Regression Tests Added / Updated
+<!-- New features, bug fixes, and security hardening targeting `modern-ui` require matching regression verification. -->
+- [ ] Unit / core tests added or updated (`src/Kp2aModern.Tests/`, `src/Kp2aAutofillParser.Tests/`)
+- [ ] Verified locally (`./scripts/dev/security-hygiene.sh --base origin/modern-ui`, `python3 scripts/dev/check-pr-security-audit.py --self-test`, `./scripts/dev/test.sh`)
+- [ ] Signed arm64 APK build verified (`./scripts/dev/install.sh --net --build-only`) *(if Android app/resources touched)*
 
-- [ ] **My code follows the style guidelines of this project.**
-- [ ] **I have performed a self-review of my own (or any AI generated) code.**
-- [ ] **I have added/updated tests that prove my fix is effective or that my feature works.**
-- [ ] **All new and existing tests passed locally.**
-- [ ] **I have commented my code, particularly in hard-to-understand areas.**
-- [ ] **I have built the app locally, verified that it builds and tested the changes thoroughly.**
+## Type of Change
+- [ ] Bug fix (non-breaking)
+- [ ] Security fix / hardening
+- [ ] New feature / UX enhancement
+- [ ] Upstream sync (`PhilippC/keepass2android`)
+- [ ] Docs / CI / tests only
 
 ---
-## 📸 Screenshots/Videos (if applicable)
+
+## Transparent Security Audit Template (Required PR Comment)
+> Merging into `modern-ui` requires posting a public audit comment (or PR review) covering the PR's **current** `HEAD` commit SHA so `security-audit/transparent-review` turns green. New commits require re-auditing.
+
+```markdown
+<!-- security-audit-report -->
+## Security Audit
+- **Audited-Commit:** `<FULL_OR_SHORT_HEAD_SHA>`
+- **Audit-Status:** `PASS`
+
+### Scope & Threat Surface
+- Audited diff, modified modules, Android IPC/intents, untrusted KDBX inputs, and trust boundaries.
+
+### Secrets, Memory & Clipboard
+- Secret lifetime, `ScrubSensitiveState()`, lock/timeout handling, and `CopyToClipboardService` timed-clear hygiene.
+
+### Input Validation & UI Safety
+- Plain-text rendering, URL scheme allowlisting, manifest/export safety, and bounds/state checks.
+
+### Regression Verification
+- Verification commands and pass counts (`security-hygiene.sh`, `check-pr-security-audit.py --self-test`, `test.sh`, APK build).
+
+### Findings
+- `None` (or detail findings with resolution verified in this PR).
+```

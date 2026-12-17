@@ -1,0 +1,69 @@
+name: "modern-ui CI"
+
+on:
+  pull_request:
+    branches:
+      - modern-ui
+  push:
+    branches:
+      - modern-ui
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  static-hygiene:
+    name: Static Security Hygiene & Audit Gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine diff base commit
+        id: base
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "sha=${{ github.event.pull_request.base.sha }}" >> "$GITHUB_OUTPUT"
+          elif git rev-parse --verify --quiet HEAD~1 >/dev/null; then
+            echo "sha=$(git rev-parse HEAD~1)" >> "$GITHUB_OUTPUT"
+          else
+            echo "sha=5fe3c7d" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run static security hygiene checks
+        run: ./scripts/dev/security-hygiene.sh --base "${{ steps.base.outputs.sha }}"
+
+      - name: Run PR security audit gate self-tests
+        run: python3 scripts/dev/check-pr-security-audit.py --self-test
+
+  unit-tests:
+    name: Unit Tests & Regression Suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 9 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-tests-${{ hashFiles('src/Kp2aModern.Core/*.csproj', 'src/Kp2aModern.Tests/*.csproj', 'src/Kp2aAutofillParser/*.csproj', 'src/Kp2aAutofillParser.Tests/*.csproj') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-tests-
+
+      - name: Run Modern Core & Autofill unit tests
+        run: ./scripts/dev/test.sh
