@@ -875,7 +875,8 @@ namespace keepass2android.modern
       }
       else if (!_activeTemplateUuid.Equals(PwUuid.Zero) && db.EntriesById.TryGetValue(_activeTemplateUuid, out var tmpl))
       {
-        label = tmpl.Strings.ReadSafe(PwDefs.TitleField);
+        string tmplTitle = tmpl.Strings.ReadSafe(PwDefs.TitleField);
+        label = string.IsNullOrWhiteSpace(tmplTitle) ? "Untitled template" : tmplTitle;
       }
       _templateBtn.Text = label;
     }
@@ -980,6 +981,9 @@ namespace keepass2android.modern
       {
         if (!PwDefs.IsStandardField(kvp.Key)
             && !newSchemaKeys.Contains(kvp.Key)
+            && !kvp.Key.StartsWith(ModernTemplateSchema.TemplatePrefix, StringComparison.Ordinal)
+            && kvp.Key != ModernTemplateSchema.Kp2aTemplateIdKey
+            && kvp.Key != ModernTemplateSchema.RememberCmdExecKey
             && !ModernTemplateSchema.IsTotpAttributeKey(kvp.Key)
             && !ModernTemplateSchema.IsPasskeyAttributeKey(kvp.Key)
             && !string.IsNullOrEmpty(kvp.Value.Value)

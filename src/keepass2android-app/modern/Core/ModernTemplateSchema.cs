@@ -176,6 +176,33 @@ namespace keepass2android.modern.Core
       return !IsStandardFieldKey(key) && key.Contains(AdditionalUrlPrefix, StringComparison.Ordinal);
     }
 
+    public static string FormatAdditionalUrlLabel(string? key)
+    {
+      if (string.IsNullOrWhiteSpace(key))
+        return "URL";
+
+      string trimmed = key.Trim();
+      if (trimmed.StartsWith(AdditionalUrlPrefix, StringComparison.Ordinal))
+      {
+        string suffix = trimmed.Substring(AdditionalUrlPrefix.Length).Trim();
+        if (string.IsNullOrEmpty(suffix))
+          return "URL";
+
+        bool allDigits = true;
+        for (int i = 0; i < suffix.Length; i++)
+        {
+          if (!char.IsDigit(suffix[i]))
+          {
+            allDigits = false;
+            break;
+          }
+        }
+        return allDigits ? $"URL {suffix}" : suffix;
+      }
+
+      return trimmed;
+    }
+
     public static bool IsFieldVisibleKey(string? key)
     {
       if (string.IsNullOrEmpty(key))
@@ -184,6 +211,7 @@ namespace keepass2android.modern.Core
       return !key.StartsWith(TemplatePrefix, StringComparison.Ordinal)
           && !IsPasskeyAttributeKey(key)
           && key != RememberCmdExecKey
+          && key != Kp2aTemplateIdKey
           && !IsTotpAttributeKey(key)
           && !IsAdditionalUrlAttributeKey(key);
     }
@@ -502,7 +530,10 @@ namespace keepass2android.modern.Core
         {
           string titleKey = TemplateTitlePrefix + key;
           string label = DefaultLabelForKey(key);
-          if (attributes.TryGetValue(titleKey, out var titleAttr) && !titleAttr.IsProtected && !string.IsNullOrEmpty(titleAttr.Value))
+          if (attributes.TryGetValue(titleKey, out var titleAttr)
+              && !titleAttr.IsProtected
+              && !string.IsNullOrEmpty(titleAttr.Value)
+              && !titleAttr.Value.StartsWith("@", StringComparison.Ordinal))
             label = titleAttr.Value;
 
           attributes.TryGetValue(TemplateTypePrefix + key, out var typeAttr);
@@ -532,7 +563,10 @@ namespace keepass2android.modern.Core
         string key = kvp.Key;
         string titleKey = TemplateTitlePrefix + key;
         string label = key;
-        if (attributes.TryGetValue(titleKey, out var titleAttr) && !titleAttr.IsProtected && !string.IsNullOrEmpty(titleAttr.Value))
+        if (attributes.TryGetValue(titleKey, out var titleAttr)
+            && !titleAttr.IsProtected
+            && !string.IsNullOrEmpty(titleAttr.Value)
+            && !titleAttr.Value.StartsWith("@", StringComparison.Ordinal))
           label = titleAttr.Value;
 
         attributes.TryGetValue(TemplateTypePrefix + key, out var typeAttr);
@@ -627,6 +661,7 @@ namespace keepass2android.modern.Core
             || IsTotpAttributeKey(effectiveKey)
             || IsPasskeyAttributeKey(effectiveKey)
             || IsAdditionalUrlAttributeKey(effectiveKey)
+            || effectiveKey == Kp2aTemplateIdKey
             || effectiveKey == RememberCmdExecKey)
         {
           error = $"Field name '{effectiveKey}' is reserved and cannot be used in a template.";

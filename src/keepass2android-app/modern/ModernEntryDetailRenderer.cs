@@ -861,7 +861,7 @@ namespace keepass2android.modern
       {
         if (i > 0)
           card.AddView(CreateDividerView());
-        AddFieldRow(card, urls[i].Key, urls[i].Value, isProtected: false, isUrl: true);
+        AddFieldRow(card, ModernTemplateSchema.FormatAdditionalUrlLabel(urls[i].Key), urls[i].Value, isProtected: false, isUrl: true);
       }
 
       host.AddView(card, CardLayoutParams());

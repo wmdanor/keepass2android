@@ -218,5 +218,58 @@ namespace Kp2aModern.Tests
       Assert.Equal(6, merged.Count); // 2 DB + 4 remaining built-ins
       Assert.Single(merged, t => string.Equals(t.Name, "Credit Card", StringComparison.OrdinalIgnoreCase));
     }
+
+    [Fact]
+    public void InternalKeys_AreHiddenAndFormattedCleanly()
+    {
+      Assert.False(ModernTemplateSchema.IsFieldVisibleKey(ModernTemplateSchema.Kp2aTemplateIdKey));
+      Assert.False(ModernTemplateSchema.IsCustomFieldKey(ModernTemplateSchema.Kp2aTemplateIdKey));
+
+      var attrs = new Dictionary<string, ModernStringValue>
+      {
+        ["Title"] = new() { Value = "Legacy Entry" },
+        [ModernTemplateSchema.Kp2aTemplateIdKey] = new() { Value = "10F8C25C26AE9B49A47FDA7CDACACEE2" },
+        ["Account Note"] = new() { Value = "Primary" }
+      };
+      var resolved = ModernTemplateSchema.ResolveEntryFields(attrs, null, null);
+      Assert.DoesNotContain(resolved, f => f.Key == ModernTemplateSchema.Kp2aTemplateIdKey);
+      Assert.Contains(resolved, f => f.Key == "Account Note");
+
+      var invalidEdit = new ModernTemplateDefinitionEdit
+      {
+        Name = "Invalid",
+        Fields = new List<ModernTemplateField>
+        {
+          new() { Key = ModernTemplateSchema.Kp2aTemplateIdKey, Label = ModernTemplateSchema.Kp2aTemplateIdKey, IsCustom = true }
+        }
+      };
+      Assert.False(ModernTemplateSchema.TryValidateTemplateEdit(invalidEdit, out _, out var err));
+      Assert.Contains(ModernTemplateSchema.Kp2aTemplateIdKey, err!);
+
+      Assert.Equal("URL 1", ModernTemplateSchema.FormatAdditionalUrlLabel("KP2A_URL_1"));
+      Assert.Equal("URL 12", ModernTemplateSchema.FormatAdditionalUrlLabel("KP2A_URL_12"));
+      Assert.Equal("Work", ModernTemplateSchema.FormatAdditionalUrlLabel("KP2A_URL_Work"));
+      Assert.Equal("URL", ModernTemplateSchema.FormatAdditionalUrlLabel("KP2A_URL_"));
+      Assert.Equal("URL", ModernTemplateSchema.FormatAdditionalUrlLabel(""));
+    }
+
+    [Fact]
+    public void ParseTemplateSchema_PlainFallback_IgnoresLegacyAtResourceTitleTokens()
+    {
+      var attrs = new Dictionary<string, ModernStringValue>
+      {
+        ["UserName"] = new() { Value = "alice" },
+        ["_etm_title_UserName"] = new() { Value = "@entry_user_name" },
+        ["PinCode"] = new() { Value = "1234", IsProtected = true },
+        ["_etm_title_PinCode"] = new() { Value = "@pin_code_label" }
+      };
+
+      var fields = ModernTemplateSchema.ParseTemplateSchema(attrs);
+      var userField = Assert.Single(fields, f => f.Key == "UserName");
+      var pinField = Assert.Single(fields, f => f.Key == "PinCode");
+
+      Assert.Equal("Username", userField.Label);
+      Assert.Equal("PinCode", pinField.Label);
+    }
   }
 }
