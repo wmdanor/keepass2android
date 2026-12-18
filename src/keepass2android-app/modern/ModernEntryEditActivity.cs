@@ -132,6 +132,7 @@ namespace keepass2android.modern
     private CheckBox _genCbIncludeNumber = null!;
 
     // Inline TOTP UI
+    private View _totpCard = null!;
     private TextView _totpStatusText = null!;
     private Button _btnToggleTotpDrawer = null!;
     private Button _btnRemoveTotp = null!;
