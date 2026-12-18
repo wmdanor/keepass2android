@@ -120,6 +120,7 @@ namespace keepass2android.modern.Core
     public const string BuiltInSecureNoteId = "builtin:secure-note";
     public const string BuiltInWifiId = "builtin:wifi";
     public const string BuiltInIdentityId = "builtin:identity";
+    public const string BuiltInSshKeyId = "builtin:ssh-key";
 
     public static readonly IReadOnlyList<string> DefaultAttributeKeys = new[]
     {
@@ -429,6 +430,20 @@ namespace keepass2android.modern.Core
             new ModernTemplateField { Key = "Phone", Label = "Phone", FieldType = ModernFieldType.Inline, IsProtected = false, IsCustom = true, Position = 2 },
             new ModernTemplateField { Key = "Address", Label = "Address", FieldType = ModernFieldType.Multiline, IsProtected = false, IsCustom = true, Position = 3 },
             new ModernTemplateField { Key = "ID Number", Label = "ID Number", FieldType = ModernFieldType.ProtectedInline, IsProtected = true, IsCustom = true, Position = 4 },
+          }
+        },
+        new ModernTemplateInfo
+        {
+          Id = BuiltInSshKeyId,
+          Name = ModernSshKeyHelper.SshKeyTemplateTitle,
+          IconNumber = 30,
+          IsBuiltIn = true,
+          Fields = new List<ModernTemplateField>
+          {
+            new ModernTemplateField { Key = ModernSshKeyHelper.KeyTypeField, Label = "Key Type", FieldType = ModernFieldType.Inline, IsProtected = false, IsCustom = true, Position = 0 },
+            new ModernTemplateField { Key = ModernSshKeyHelper.FingerprintField, Label = "Fingerprint", FieldType = ModernFieldType.Inline, IsProtected = false, IsCustom = true, Position = 1 },
+            new ModernTemplateField { Key = ModernSshKeyHelper.PublicKeyField, Label = "Public Key", FieldType = ModernFieldType.Multiline, IsProtected = false, IsCustom = true, Position = 2 },
+            new ModernTemplateField { Key = PasswordKey, Label = "Passphrase", FieldType = ModernFieldType.ProtectedInline, IsProtected = true, IsCustom = false, Position = 3 },
           }
         }
       };

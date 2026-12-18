@@ -220,4 +220,25 @@
     <string name="modern_sync_last_updated">Last checked: %1$s</string>
     <string name="modern_sync_now">Sync Now</string>
     <string name="modern_sync_cancel">Cancel Sync</string>
+
+    <!-- SSH Key Entry & Private Key Protection -->
+    <string name="modern_ssh_private_key_section">Private Key</string>
+    <string name="modern_ssh_desktop_agent_caption">Desktop SSH Agent key</string>
+    <string name="modern_ssh_attachment_meta">Attachment · %1$s</string>
+    <string name="modern_ssh_external_file_meta">External file · %1$s</string>
+    <string name="modern_ssh_no_private_key">No private key attached yet. Add or generate an SSH key on desktop.</string>
+    <string name="modern_ssh_binary_private_key">Binary private key (%1$d bytes)</string>
+    <string name="modern_ssh_copy_public_key">Copy Public Key</string>
+    <string name="modern_ssh_copy_fingerprint">Copy Fingerprint</string>
+    <string name="modern_ssh_copy_passphrase">Copy Passphrase</string>
+    <string name="modern_ssh_copy_private_key">Copy Private Key</string>
+    <string name="modern_ssh_copy_private_key_confirm_title">Copy Private Key?</string>
+    <string name="modern_ssh_copy_private_key_confirm_msg">This copies your private key to the clipboard as sensitive data and clears it automatically after the clipboard timeout.</string>
+    <string name="modern_ssh_export_private_key_confirm_title">Export Private Key?</string>
+    <string name="modern_ssh_export_private_key_confirm_msg">This saves an unencrypted copy of your private key to a file you choose. Only export to trusted storage.</string>
+    <string name="modern_ssh_private_key_copied">Private Key copied</string>
+    <string name="modern_ssh_actions">More</string>
+    <string name="modern_ssh_passphrase_optional">Passphrase (optional)</string>
+    <string name="modern_ssh_managed_attachments_preserved">SSH private key and KeeAgent settings are managed separately and preserved automatically on save.</string>
+    <string name="modern_ssh_attachment_blocked">SSH private key attachments cannot be opened in external apps.</string>
 </resources>

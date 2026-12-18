@@ -72,6 +72,7 @@ namespace keepass2android.modern.Core
     public bool HasTotp { get; set; }
     public bool HasPasskey { get; set; }
     public bool HasAttachments { get; set; }
+    public bool IsSshKey { get; set; }
     public PasswordQuality PasswordQuality { get; set; } = PasswordQuality.Empty;
     public List<string> Tags { get; set; } = new List<string>();
     public IReadOnlyDictionary<string, ModernStringValue> Attributes { get; set; } =
@@ -129,7 +130,7 @@ namespace keepass2android.modern.Core
             return false;
           break;
         case ModernFilterKind.LoginItems:
-          if (!string.IsNullOrEmpty(entry.TemplateName) || !string.IsNullOrEmpty(entry.TemplateId))
+          if (!string.IsNullOrEmpty(entry.TemplateName) || !string.IsNullOrEmpty(entry.TemplateId) || entry.IsSshKey)
             return false;
           break;
         case ModernFilterKind.Template:
@@ -168,6 +169,11 @@ namespace keepass2android.modern.Core
       var builtIn = ModernTemplateSchema.FindBuiltInById(target);
       if (builtIn != null && !string.IsNullOrEmpty(entry.TemplateName)
           && string.Equals(entry.TemplateName, builtIn.Name, StringComparison.OrdinalIgnoreCase))
+        return true;
+
+      if (entry.IsSshKey
+          && (string.Equals(target, ModernTemplateSchema.BuiltInSshKeyId, StringComparison.OrdinalIgnoreCase)
+              || string.Equals(target, ModernSshKeyHelper.SshKeyTemplateTitle, StringComparison.OrdinalIgnoreCase)))
         return true;
 
       return false;
@@ -265,6 +271,7 @@ namespace keepass2android.modern.Core
             {
               "totp" or "otp" or "2fa" => entry.HasTotp,
               "passkey" => entry.HasPasskey,
+              "ssh" or "sshkey" => entry.IsSshKey,
               "weak" => entry.IsWeak,
               "expired" => entry.IsExpired,
               "favorite" or "fav" => entry.IsFavorite,
@@ -340,6 +347,18 @@ namespace keepass2android.modern.Core
     {
       if (showUsername && !string.IsNullOrWhiteSpace(entry.Username))
         return entry.Username.Trim();
+
+      // SSH Key smart subtitle: "Key Type · <truncated Fingerprint>"
+      if (entry.IsSshKey
+          || string.Equals(entry.TemplateId, ModernTemplateSchema.BuiltInSshKeyId, StringComparison.OrdinalIgnoreCase)
+          || string.Equals(entry.TemplateName, ModernSshKeyHelper.SshKeyTemplateTitle, StringComparison.OrdinalIgnoreCase))
+      {
+        string? keyType = TryGetNonEmptyUnprotectedAttr(entry.Attributes, ModernSshKeyHelper.KeyTypeField);
+        string? fingerprint = TryGetNonEmptyUnprotectedAttr(entry.Attributes, ModernSshKeyHelper.FingerprintField);
+        string? sshSubtitle = ModernSshKeyHelper.FormatSshKeySubtitle(keyType, fingerprint);
+        if (!string.IsNullOrEmpty(sshSubtitle))
+          return sshSubtitle;
+      }
 
       // Credit card last-4 masking
       string? cardNumber = TryGetNonEmptyUnprotectedAttr(entry.Attributes, "Card Number")

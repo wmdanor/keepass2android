@@ -22,6 +22,7 @@
     <Compile Include="..\keepass2android-app\modern\Core\PassphraseGeneratorEngine.cs" Link="Core\PassphraseGeneratorEngine.cs" />
     <Compile Include="..\keepass2android-app\modern\Core\OtpUriHelper.cs" Link="Core\OtpUriHelper.cs" />
     <Compile Include="..\keepass2android-app\modern\Core\ModernVaultFilterEngine.cs" Link="Core\ModernVaultFilterEngine.cs" />
+    <Compile Include="..\keepass2android-app\modern\Core\ModernSshKeyHelper.cs" Link="Core\ModernSshKeyHelper.cs" />
   </ItemGroup>
 
 </Project>

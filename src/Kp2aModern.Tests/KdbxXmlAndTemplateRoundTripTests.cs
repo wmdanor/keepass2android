@@ -10,10 +10,10 @@ namespace Kp2aModern.Tests
   public class KdbxXmlAndTemplateRoundTripTests
   {
     [Fact]
-    public void AllFiveBuiltInTemplates_RoundTripThroughKdbx4EntryXmlWithExactFidelity()
+    public void AllBuiltInTemplates_RoundTripThroughKdbx4EntryXmlWithExactFidelity()
     {
       var builtIns = ModernTemplateSchema.BuiltInTemplates();
-      Assert.Equal(5, builtIns.Count);
+      Assert.Equal(6, builtIns.Count);
 
       foreach (var builtIn in builtIns)
       {

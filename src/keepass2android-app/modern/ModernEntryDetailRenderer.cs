@@ -67,11 +67,13 @@ namespace keepass2android.modern
 
     private readonly PasswordFont _passwordFont = new PasswordFont();
     private readonly List<Action<bool>> _secretVisibilitySetters = new List<Action<bool>>();
+    private readonly List<Action> _privateKeyScrubbers = new List<Action>();
     private readonly List<Dialog> _activeDialogs = new List<Dialog>();
 
     private bool _allSecretsRevealed;
     private bool _maskPasswordByDefault = true;
     private bool _maskNotesByDefault;
+    private bool _addedFlagSecureForPrivateKey;
 
     private Handler? _totpHandler;
     private Java.Lang.IRunnable? _totpRunnable;
@@ -119,7 +121,9 @@ namespace keepass2android.modern
     public void Render(LinearLayout host)
     {
       StopTotpTimer();
+      RestoreFlagSecureIfAdded();
       _secretVisibilitySetters.Clear();
+      _privateKeyScrubbers.Clear();
       host.RemoveAllViews();
 
       var prefs = PreferenceManager.GetDefaultSharedPreferences(_activity);
@@ -144,17 +148,29 @@ namespace keepass2android.modern
       if (_entry.Expires)
         AddExpiryBanner(host);
 
-      // 3. Header Card
+      // 3. Header Card & SSH Key detection
+      var attrs = ModernTemplateDbAdapter.ToAttributeDictionary(_entry);
+      var binaryKeys = _entry.Binaries.Select(b => b.Key).ToList();
       var templateEntry = ModernTemplateDbAdapter.FindTemplateEntry(_db, _entry);
       var templateSchema = templateEntry != null
           ? ModernTemplateSchema.ParseTemplateSchema(ModernTemplateDbAdapter.ToAttributeDictionary(templateEntry))
           : null;
       string templateName = templateEntry?.Strings.ReadSafe(PwDefs.TitleField) ?? string.Empty;
 
-      AddHeaderCard(host, templateName);
+      bool isSshKey = ModernSshKeyHelper.IsSshKeyEntry(attrs, templateName, binaryKeys);
+      var keeAgentSettings = ModernTemplateDbAdapter.ParseKeeAgentSettings(_entry);
+      if (isSshKey)
+      {
+        if (string.IsNullOrWhiteSpace(templateName))
+          templateName = ModernSshKeyHelper.SshKeyTemplateTitle;
+        if (templateSchema == null)
+          templateSchema = ModernTemplateSchema.FindBuiltInById(ModernTemplateSchema.BuiltInSshKeyId)?.Fields;
+      }
+
+      AddHeaderCard(host, templateName, isSshKey);
 
       // 4. Quick Actions Row
-      AddQuickActionsRow(host);
+      AddQuickActionsRow(host, isSshKey);
 
       // 5. Live TOTP Card
       var pwOutput = new PwEntryOutput(_entry, _db);
@@ -164,11 +180,14 @@ namespace keepass2android.modern
         AddTotpCard(host);
 
       // 6. Resolved Template & Standard Fields Card
-      var attrs = ModernTemplateDbAdapter.ToAttributeDictionary(_entry);
       string? customOrderJson = _entry.CustomData.Get(ModernTemplateSchema.CustomFieldOrderKey);
       var resolvedFields = ModernTemplateSchema.ResolveEntryFields(attrs, templateSchema, customOrderJson);
 
-      AddPrimaryFieldsCard(host, resolvedFields, pwOutput, hasLiveTotp);
+      AddPrimaryFieldsCard(host, resolvedFields, pwOutput, hasLiveTotp, isSshKey);
+
+      // 6b. Dedicated SSH Private Key / Desktop Agent Card
+      if (isSshKey)
+        AddSshPrivateKeyCard(host, keeAgentSettings);
 
       // 7. Passkey Card
       bool hasPasskey = !string.IsNullOrEmpty(PasskeyStorage.GetCredentialIdField(_entry));
@@ -186,9 +205,9 @@ namespace keepass2android.modern
       if (!string.IsNullOrEmpty(rawNotes))
         AddNotesCard(host, rawNotes);
 
-      // 11. Attachments Card
+      // 11. Attachments Card (excludes KeeAgent.settings and managed SSH private key)
       if (_entry.Binaries.UCount > 0)
-        AddAttachmentsCard(host);
+        AddAttachmentsCard(host, keeAgentSettings);
 
       // 12. History & Metadata Card
       AddHistoryAndMetadataCard(host);
@@ -200,6 +219,14 @@ namespace keepass2android.modern
       _totpRevealed = _allSecretsRevealed;
       foreach (var setter in _secretVisibilitySetters)
         setter(_allSecretsRevealed);
+      if (!_allSecretsRevealed)
+      {
+        foreach (var scrub in _privateKeyScrubbers)
+        {
+          try { scrub(); } catch { }
+        }
+        RestoreFlagSecureIfAdded();
+      }
       RefreshTotpUi();
     }
 
@@ -210,8 +237,8 @@ namespace keepass2android.modern
     }
 
     /// <summary>
-    /// Called on OnPause / OnDestroy / lock transitions so revealed secrets, TOTP timers,
-    /// and QR modals do not linger in memory or view hierarchy.
+    /// Called on OnPause / OnDestroy / lock transitions so revealed secrets, SSH private keys,
+    /// TOTP timers, and QR/confirmation modals do not linger in memory or view hierarchy.
     /// </summary>
     public void ScrubSensitiveState()
     {
@@ -223,6 +250,12 @@ namespace keepass2android.modern
       {
         try { setter(false); } catch { }
       }
+
+      foreach (var scrub in _privateKeyScrubbers)
+      {
+        try { scrub(); } catch { }
+      }
+      RestoreFlagSecureIfAdded();
 
       if (_totpCodeView != null && !_totpRevealed)
         _totpCodeView.Text = MaskedPlaceholder;
@@ -237,6 +270,30 @@ namespace keepass2android.modern
         catch { }
       }
       _activeDialogs.Clear();
+    }
+
+    private void EnsureFlagSecureForPrivateKey()
+    {
+      var win = _activity.Window;
+      if (win == null)
+        return;
+      if ((win.Attributes?.Flags & WindowManagerFlags.Secure) == 0)
+      {
+        win.AddFlags(WindowManagerFlags.Secure);
+        _addedFlagSecureForPrivateKey = true;
+      }
+    }
+
+    private void RestoreFlagSecureIfAdded()
+    {
+      if (!_addedFlagSecureForPrivateKey)
+        return;
+      _addedFlagSecureForPrivateKey = false;
+      try
+      {
+        _activity.Window?.ClearFlags(WindowManagerFlags.Secure);
+      }
+      catch { }
     }
 
     private void AddHistoryBanner(LinearLayout host)
@@ -300,7 +357,7 @@ namespace keepass2android.modern
       host.AddView(banner, CardLayoutParams());
     }
 
-    private void AddHeaderCard(LinearLayout host, string templateName)
+    private void AddHeaderCard(LinearLayout host, string templateName, bool isSshKey)
     {
       var card = CreateCardContainer();
 
@@ -334,11 +391,18 @@ namespace keepass2android.modern
       titleCol.AddView(titleView);
 
       string subtitleUser = CompileSpr(_entry.Strings.ReadSafe(PwDefs.UserNameField));
-      if (!string.IsNullOrWhiteSpace(subtitleUser))
+      string? headerSubtitle = !string.IsNullOrWhiteSpace(subtitleUser)
+          ? subtitleUser
+          : (isSshKey
+              ? ModernSshKeyHelper.FormatSshKeySubtitle(
+                  _entry.Strings.ReadSafe(ModernSshKeyHelper.KeyTypeField),
+                  _entry.Strings.ReadSafe(ModernSshKeyHelper.FingerprintField))
+              : null);
+      if (!string.IsNullOrWhiteSpace(headerSubtitle))
       {
         var subView = new TextView(_activity)
         {
-          Text = subtitleUser,
+          Text = headerSubtitle,
           TextSize = 13f
         };
         subView.SetTextColor(ColorToken(Resource.Color.modern_text_secondary));
@@ -413,7 +477,7 @@ namespace keepass2android.modern
       host.AddView(card, CardLayoutParams());
     }
 
-    private void AddQuickActionsRow(LinearLayout host)
+    private void AddQuickActionsRow(LinearLayout host, bool isSshKey)
     {
       string username = CompileSpr(_entry.Strings.ReadSafe(PwDefs.UserNameField));
       string password = CompileSpr(_entry.Strings.ReadSafe(PwDefs.PasswordField));
@@ -421,6 +485,29 @@ namespace keepass2android.modern
 
       var flow = new ModernFlowLayout(_activity, Dp(8), Dp(8));
       bool any = false;
+      bool hasPrimaryAction = false;
+
+      if (isSshKey)
+      {
+        string publicKey = _entry.Strings.ReadSafe(ModernSshKeyHelper.PublicKeyField);
+        if (!string.IsNullOrWhiteSpace(publicKey))
+        {
+          var btn = CreateSmallButton(_activity.GetString(Resource.String.modern_ssh_copy_public_key), isPrimary: true);
+          btn.Click += (s, e) => CopyWithNotice(ModernSshKeyHelper.PublicKeyField, publicKey, isSecret: false);
+          flow.AddView(btn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
+          any = true;
+          hasPrimaryAction = true;
+        }
+
+        string fingerprint = _entry.Strings.ReadSafe(ModernSshKeyHelper.FingerprintField);
+        if (!string.IsNullOrWhiteSpace(fingerprint))
+        {
+          var btn = CreateSmallButton(_activity.GetString(Resource.String.modern_ssh_copy_fingerprint), isPrimary: false);
+          btn.Click += (s, e) => CopyWithNotice(ModernSshKeyHelper.FingerprintField, fingerprint, isSecret: false);
+          flow.AddView(btn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
+          any = true;
+        }
+      }
 
       if (!string.IsNullOrEmpty(username))
       {
@@ -432,8 +519,14 @@ namespace keepass2android.modern
 
       if (!string.IsNullOrEmpty(password))
       {
-        var btn = CreateSmallButton(_activity.GetString(Resource.String.modern_copy_password), isPrimary: true);
-        btn.Click += (s, e) => CopyWithNotice(_activity.GetString(Resource.String.entry_password), password, isSecret: true);
+        string passBtnLabel = isSshKey
+            ? _activity.GetString(Resource.String.modern_ssh_copy_passphrase)
+            : _activity.GetString(Resource.String.modern_copy_password);
+        string passCopyName = isSshKey
+            ? "Passphrase"
+            : _activity.GetString(Resource.String.entry_password);
+        var btn = CreateSmallButton(passBtnLabel, isPrimary: !hasPrimaryAction);
+        btn.Click += (s, e) => CopyWithNotice(passCopyName, password, isSecret: true);
         flow.AddView(btn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
         any = true;
       }
@@ -680,7 +773,8 @@ namespace keepass2android.modern
         LinearLayout host,
         List<ModernEntryFieldItem> resolvedFields,
         PwEntryOutput pwOutput,
-        bool hasLiveTotp)
+        bool hasLiveTotp,
+        bool isSshKey)
     {
       var items = new List<ModernEntryFieldItem>();
       foreach (var item in resolvedFields)
@@ -757,11 +851,247 @@ namespace keepass2android.modern
 
         bool isUrl = field.FieldType == ModernFieldType.Url || field.Key == PwDefs.UrlField;
         bool isPasswordField = field.Key == PwDefs.PasswordField;
-        AddFieldRow(card, field.Label, displayValue, field.IsProtected, isUrl, showStrengthBadge: isPasswordField);
+        string displayLabel = (isSshKey && isPasswordField) ? "Passphrase" : field.Label;
+        bool isSshFingerprint = isSshKey && string.Equals(field.Key, ModernSshKeyHelper.FingerprintField, StringComparison.Ordinal);
+        bool isSshPublicKey = isSshKey && string.Equals(field.Key, ModernSshKeyHelper.PublicKeyField, StringComparison.Ordinal);
+
+        AddFieldRow(
+            card,
+            displayLabel,
+            displayValue,
+            field.IsProtected,
+            isUrl,
+            showStrengthBadge: isPasswordField,
+            useMonospace: isSshFingerprint || isSshPublicKey,
+            fullWidthMultilineValue: isSshPublicKey,
+            copyButtonText: isSshPublicKey ? _activity.GetString(Resource.String.modern_ssh_copy_public_key) : null,
+            isCopyPrimary: isSshPublicKey);
         addedFirst = true;
       }
 
       host.AddView(card, CardLayoutParams());
+    }
+
+    private void AddSshPrivateKeyCard(LinearLayout host, KeeAgentSettingsInfo keeAgentSettings)
+    {
+      var card = CreateCardContainer();
+      card.AddView(CreateSectionHeader(_activity.GetString(Resource.String.modern_ssh_private_key_section)));
+
+      // Read-only caption indicating Desktop SSH Agent key (no Android SSH agent controls)
+      var caption = new TextView(_activity)
+      {
+        Text = _activity.GetString(Resource.String.modern_ssh_desktop_agent_caption),
+        TextSize = 12f
+      };
+      caption.SetTextColor(ColorToken(Resource.Color.modern_text_secondary));
+      caption.SetPadding(0, Dp(4), 0, Dp(6));
+      card.AddView(caption);
+
+      // Optional read-only KeeAgent policy chips
+      var policyChips = ModernSshKeyHelper.GetPolicyChips(keeAgentSettings);
+      if (policyChips.Count > 0)
+      {
+        var policyFlow = new ModernFlowLayout(_activity, Dp(6), Dp(6));
+        policyFlow.SetPadding(0, 0, 0, Dp(8));
+        foreach (string chipText in policyChips)
+          policyFlow.AddView(CreatePill(chipText, accent: false));
+        card.AddView(policyFlow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+      }
+
+      var binaryKeys = _entry.Binaries.Select(b => b.Key).ToList();
+      string? managedKeyName = ModernSshKeyHelper.FindManagedPrivateKeyAttachmentKey(binaryKeys, keeAgentSettings);
+      ProtectedBinary? managedBinary = managedKeyName != null ? _entry.Binaries.Get(managedKeyName) : null;
+
+      if (managedKeyName != null && managedBinary != null)
+      {
+        var metaView = new TextView(_activity)
+        {
+          Text = $"{_activity.GetString(Resource.String.modern_ssh_attachment_meta, managedKeyName)} · {FormatByteSize(managedBinary.Length)}",
+          TextSize = 12f
+        };
+        metaView.SetTextColor(ColorToken(Resource.Color.modern_text_secondary));
+        metaView.SetPadding(0, 0, 0, Dp(8));
+        card.AddView(metaView);
+
+        // Strictly masked by default; never opens in external apps or writes cache temp files
+        bool isRevealed = false;
+        var keyBox = new TextView(_activity)
+        {
+          Text = ModernSshKeyHelper.PrivateKeyMaskedPlaceholder,
+          TextSize = 13f,
+          Typeface = Typeface.Monospace
+        };
+        keyBox.SetTextColor(ColorToken(Resource.Color.modern_text_primary));
+        keyBox.SetBackgroundResource(Resource.Drawable.modern_search_bar_bg);
+        keyBox.SetPadding(Dp(12), Dp(10), Dp(12), Dp(10));
+        keyBox.SetTextIsSelectable(false);
+        keyBox.SetSingleLine(false);
+        card.AddView(keyBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+        {
+          BottomMargin = Dp(10)
+        });
+
+        var actionsRow = new ModernFlowLayout(_activity, Dp(8), Dp(8));
+        var revealBtn = CreateSmallButton(_activity.GetString(Resource.String.modern_reveal), isPrimary: false);
+
+        void MaskPrivateKey()
+        {
+          isRevealed = false;
+          keyBox.Text = ModernSshKeyHelper.PrivateKeyMaskedPlaceholder;
+          keyBox.TextSize = 13f;
+          keyBox.SetTextIsSelectable(false);
+          revealBtn.Text = _activity.GetString(Resource.String.modern_reveal);
+          RestoreFlagSecureIfAdded();
+        }
+
+        revealBtn.Click += (s, e) =>
+        {
+          if (isRevealed)
+          {
+            MaskPrivateKey();
+            return;
+          }
+
+          EnsureFlagSecureForPrivateKey();
+          byte[] rawBytes = managedBinary.ReadData();
+          try
+          {
+            if (ModernSshKeyHelper.TryDecodePrivateKeyUtf8(rawBytes, out string? decodedText) && decodedText != null)
+            {
+              keyBox.Text = decodedText;
+              keyBox.TextSize = 11.5f;
+            }
+            else
+            {
+              keyBox.Text = _activity.GetString(Resource.String.modern_ssh_binary_private_key, rawBytes.Length);
+              keyBox.TextSize = 13f;
+            }
+            isRevealed = true;
+            revealBtn.Text = _activity.GetString(Resource.String.modern_hide);
+          }
+          finally
+          {
+            MemUtil.ZeroByteArray(rawBytes);
+          }
+        };
+        actionsRow.AddView(revealBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
+        _privateKeyScrubbers.Add(MaskPrivateKey);
+
+        // Secondary overflow menu for guarded Copy Private Key & optional SAF Export
+        var moreBtn = CreateSmallButton(_activity.GetString(Resource.String.modern_ssh_actions), isPrimary: false);
+        moreBtn.Click += (s, e) => ShowPrivateKeyOverflowMenu(moreBtn, managedKeyName, managedBinary);
+        actionsRow.AddView(moreBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent));
+
+        card.AddView(actionsRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+      }
+      else if (keeAgentSettings.HasValidSettings
+          && keeAgentSettings.LocationType == KeeAgentLocationType.File
+          && !string.IsNullOrWhiteSpace(keeAgentSettings.FileName))
+      {
+        var extView = new TextView(_activity)
+        {
+          Text = _activity.GetString(Resource.String.modern_ssh_external_file_meta, keeAgentSettings.FileName),
+          TextSize = 13f,
+          Typeface = Typeface.Monospace
+        };
+        extView.SetTextColor(ColorToken(Resource.Color.modern_text_primary));
+        extView.SetBackgroundResource(Resource.Drawable.modern_search_bar_bg);
+        extView.SetPadding(Dp(12), Dp(10), Dp(12), Dp(10));
+        card.AddView(extView);
+      }
+      else
+      {
+        var emptyView = new TextView(_activity)
+        {
+          Text = _activity.GetString(Resource.String.modern_ssh_no_private_key),
+          TextSize = 13f
+        };
+        emptyView.SetTextColor(ColorToken(Resource.Color.modern_text_secondary));
+        emptyView.SetPadding(0, Dp(2), 0, Dp(2));
+        card.AddView(emptyView);
+      }
+
+      host.AddView(card, CardLayoutParams());
+    }
+
+    private void ShowPrivateKeyOverflowMenu(View anchor, string attachmentKey, ProtectedBinary binary)
+    {
+      var popup = new PopupMenu(_activity, anchor);
+      const int IdCopyKey = 1;
+      const int IdExportKey = 2;
+
+      popup.Menu.Add(0, IdCopyKey, 0, Resource.String.modern_ssh_copy_private_key);
+      if (_onExportAttachmentClicked != null && !_isEmbeddedPane)
+        popup.Menu.Add(0, IdExportKey, 1, Resource.String.modern_export_attachment);
+
+      popup.MenuItemClick += (s, args) =>
+      {
+        switch (args.Item!.ItemId)
+        {
+          case IdCopyKey:
+            ConfirmAndCopyPrivateKey(binary);
+            break;
+          case IdExportKey:
+            ConfirmAndExportPrivateKey(attachmentKey);
+            break;
+        }
+      };
+      popup.Show();
+    }
+
+    private void ConfirmAndCopyPrivateKey(ProtectedBinary binary)
+    {
+      var dialog = new MaterialAlertDialogBuilder(_activity)
+          .SetTitle(Resource.String.modern_ssh_copy_private_key_confirm_title)
+          .SetMessage(Resource.String.modern_ssh_copy_private_key_confirm_msg)
+          .SetNegativeButton(Android.Resource.String.Cancel, (s, e) => { })
+          .SetPositiveButton(Resource.String.modern_ssh_copy_private_key, (s, e) =>
+          {
+            byte[] rawBytes = binary.ReadData();
+            try
+            {
+              if (ModernSshKeyHelper.TryDecodePrivateKeyUtf8(rawBytes, out string? decodedText) && decodedText != null)
+              {
+                // CopyToClipboardService sets ClipDescription EXTRA_IS_SENSITIVE=true and enforces auto-clear timeout
+                CopyToClipboardService.CopyValueToClipboardWithTimeout(_activity, decodedText, true);
+                App.Kp2a.ShowMessage(_activity, _activity.GetString(Resource.String.modern_ssh_private_key_copied), MessageSeverity.Info);
+              }
+              else
+              {
+                App.Kp2a.ShowMessage(_activity, _activity.GetString(Resource.String.modern_ssh_binary_private_key, rawBytes.Length), MessageSeverity.Warning);
+              }
+            }
+            finally
+            {
+              MemUtil.ZeroByteArray(rawBytes);
+            }
+          })
+          .Create();
+
+      dialog.DismissEvent += (s, e) => _activeDialogs.Remove(dialog);
+      _activeDialogs.Add(dialog);
+      dialog.Show();
+    }
+
+    private void ConfirmAndExportPrivateKey(string attachmentKey)
+    {
+      if (_onExportAttachmentClicked == null)
+        return;
+
+      var dialog = new MaterialAlertDialogBuilder(_activity)
+          .SetTitle(Resource.String.modern_ssh_export_private_key_confirm_title)
+          .SetMessage(Resource.String.modern_ssh_export_private_key_confirm_msg)
+          .SetNegativeButton(Android.Resource.String.Cancel, (s, e) => { })
+          .SetPositiveButton(Resource.String.modern_export_attachment, (s, e) =>
+          {
+            // Uses Android Storage Access Framework (ACTION_CREATE_DOCUMENT) in ModernEntryActivity
+            _onExportAttachmentClicked.Invoke(attachmentKey);
+          })
+          .Create();
+
+      dialog.DismissEvent += (s, e) => _activeDialogs.Remove(dialog);
+      _activeDialogs.Add(dialog);
+      dialog.Show();
     }
 
     private void AddPasskeyCard(LinearLayout host)
@@ -918,12 +1248,17 @@ namespace keepass2android.modern
       host.AddView(card, CardLayoutParams());
     }
 
-    private void AddAttachmentsCard(LinearLayout host)
+    private void AddAttachmentsCard(LinearLayout host, KeeAgentSettingsInfo keeAgentSettings)
     {
+      var keys = ModernSshKeyHelper.FilterGenericAttachments(
+          _entry.Binaries.Select(b => b.Key),
+          keeAgentSettings);
+      if (keys.Count == 0)
+        return;
+
       var card = CreateCardContainer();
       card.AddView(CreateSectionHeader(_activity.GetString(Resource.String.modern_attachments)));
 
-      var keys = _entry.Binaries.Select(b => b.Key).ToList();
       for (int i = 0; i < keys.Count; i++)
       {
         if (i > 0)
@@ -1079,7 +1414,11 @@ namespace keepass2android.modern
         string value,
         bool isProtected,
         bool isUrl,
-        bool showStrengthBadge = false)
+        bool showStrengthBadge = false,
+        bool useMonospace = false,
+        bool fullWidthMultilineValue = false,
+        string? copyButtonText = null,
+        bool isCopyPrimary = false)
     {
       var block = new LinearLayout(_activity) { Orientation = Orientation.Vertical };
       block.SetPadding(0, Dp(8), 0, Dp(8));
@@ -1111,6 +1450,32 @@ namespace keepass2android.modern
         }
       }
 
+      string effectiveCopyLabel = !string.IsNullOrEmpty(copyButtonText)
+          ? copyButtonText!
+          : _activity.GetString(Resource.String.modern_copy);
+
+      if (fullWidthMultilineValue && !isProtected && !isUrl)
+      {
+        var topCopyBtn = CreateSmallButton(effectiveCopyLabel, isPrimary: isCopyPrimary);
+        topCopyBtn.Click += (s, e) => CopyWithNotice(label, value, isProtected);
+        topRow.AddView(topCopyBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginStart = Dp(8) });
+        block.AddView(topRow);
+
+        var valView = new TextView(_activity)
+        {
+          Text = value,
+          TextSize = useMonospace ? 12.5f : 15f,
+          Typeface = useMonospace ? Typeface.Monospace : Typeface.Default
+        };
+        valView.SetSingleLine(false);
+        valView.SetTextColor(ColorToken(Resource.Color.modern_text_primary));
+        valView.SetTextIsSelectable(true);
+        valView.SetPadding(0, Dp(6), 0, 0);
+        block.AddView(valView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+        parent.AddView(block);
+        return;
+      }
+
       block.AddView(topRow);
 
       var valueRow = new LinearLayout(_activity) { Orientation = Orientation.Horizontal };
@@ -1118,22 +1483,24 @@ namespace keepass2android.modern
       valueRow.SetPadding(0, Dp(4), 0, 0);
 
       bool revealed = !isProtected || !_maskPasswordByDefault;
-      var valView = new TextView(_activity)
+      bool mono = isProtected || useMonospace;
+      var valViewInline = new TextView(_activity)
       {
         Text = revealed ? value : MaskedPlaceholder,
-        TextSize = 15f,
-        Typeface = isProtected ? Typeface.Monospace : Typeface.Default
+        TextSize = useMonospace && !isProtected ? 13f : 15f,
+        Typeface = mono ? Typeface.Monospace : Typeface.Default
       };
       if (isProtected)
-        _passwordFont.ApplyTo(valView);
-      valView.SetTextColor(ColorToken(isUrl ? Resource.Color.modern_info : Resource.Color.modern_text_primary));
-      valView.SetTextIsSelectable(revealed);
-      valueRow.AddView(valView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+        _passwordFont.ApplyTo(valViewInline);
+      valViewInline.SetSingleLine(false);
+      valViewInline.SetTextColor(ColorToken(isUrl ? Resource.Color.modern_info : Resource.Color.modern_text_primary));
+      valViewInline.SetTextIsSelectable(revealed);
+      valueRow.AddView(valViewInline, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
 
       if (isUrl && !string.IsNullOrWhiteSpace(value))
       {
-        valView.Clickable = true;
-        valView.Click += (s, e) => LaunchUrlSafe(value);
+        valViewInline.Clickable = true;
+        valViewInline.Click += (s, e) => LaunchUrlSafe(value);
 
         var openBtn = CreateSmallButton(_activity.GetString(Resource.String.modern_open_url), isPrimary: false);
         openBtn.Click += (s, e) => LaunchUrlSafe(value);
@@ -1148,8 +1515,8 @@ namespace keepass2android.modern
         revBtn.Click += (s, e) =>
         {
           revealed = !revealed;
-          valView.Text = revealed ? value : MaskedPlaceholder;
-          valView.SetTextIsSelectable(revealed);
+          valViewInline.Text = revealed ? value : MaskedPlaceholder;
+          valViewInline.SetTextIsSelectable(revealed);
           revBtn.Text = _activity.GetString(revealed ? Resource.String.modern_hide : Resource.String.modern_reveal);
         };
         valueRow.AddView(revBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginStart = Dp(6) });
@@ -1157,13 +1524,13 @@ namespace keepass2android.modern
         _secretVisibilitySetters.Add(reveal =>
         {
           revealed = reveal;
-          valView.Text = revealed ? value : MaskedPlaceholder;
-          valView.SetTextIsSelectable(revealed);
+          valViewInline.Text = revealed ? value : MaskedPlaceholder;
+          valViewInline.SetTextIsSelectable(revealed);
           revBtn.Text = _activity.GetString(revealed ? Resource.String.modern_hide : Resource.String.modern_reveal);
         });
       }
 
-      var copyBtn = CreateSmallButton(_activity.GetString(Resource.String.modern_copy), isPrimary: false);
+      var copyBtn = CreateSmallButton(effectiveCopyLabel, isPrimary: isCopyPrimary);
       copyBtn.Click += (s, e) => CopyWithNotice(label, value, isProtected);
       valueRow.AddView(copyBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginStart = Dp(6) });
 
