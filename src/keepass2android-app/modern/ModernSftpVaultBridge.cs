@@ -165,11 +165,6 @@ namespace keepass2android.modern
         if (keyBytes == null || keyBytes.Length == 0)
           continue;
 
-        byte[]? pubBytes = null;
-        string pubText = match.Entry.Strings.ReadSafe(ModernSshKeyHelper.PublicKeyField);
-        if (!string.IsNullOrWhiteSpace(pubText))
-          pubBytes = Encoding.UTF8.GetBytes(pubText.Trim());
-
         byte[]? passBytes = null;
         var pwdProtected = match.Entry.Strings.Get(PwDefs.PasswordField);
         if (pwdProtected != null && !pwdProtected.IsEmpty)
@@ -179,11 +174,17 @@ namespace keepass2android.modern
             passBytes = utf8;
         }
 
+        string displayName = !string.IsNullOrWhiteSpace(item.Title)
+            ? item.Title.Trim()
+            : item.AttachmentName;
+
+        // Pass PublicKey = null so JSch derives the exact public key blob directly from PrivateKey
+        // (matching jsch.addIdentity(keyFilePath) behavior and avoiding Public Key text format mismatches).
         materials.Add(new VaultSshIdentityMaterial
         {
-          Name = item.UuidHex,
+          Name = displayName,
           PrivateKey = keyBytes,
-          PublicKey = pubBytes,
+          PublicKey = null,
           Passphrase = passBytes
         });
       }

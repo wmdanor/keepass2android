@@ -493,6 +493,7 @@ public class SftpStorage extends JavaFileStorageBase {
 			}
 
 			int loadedCount = 0;
+			List<String> loadedNames = new ArrayList<>();
 			JSchException lastLoadError = null;
 			try {
 				for (VaultSshIdentity id : identities) {
@@ -503,6 +504,7 @@ public class SftpStorage extends JavaFileStorageBase {
 					try {
 						localJsch.addIdentity(identityName, id.privateKey, id.publicKey, id.passphrase);
 						loadedCount++;
+						loadedNames.add(identityName);
 					} catch (JSchException je) {
 						lastLoadError = je;
 					}
@@ -510,7 +512,7 @@ public class SftpStorage extends JavaFileStorageBase {
 
 				if (loadedCount == 0) {
 					if (lastLoadError != null) {
-						throw lastLoadError;
+						throw new JSchException("Failed to load vault SSH key (" + lastLoadError.getMessage() + ")", lastLoadError);
 					}
 					throw new JSchException("No valid SSH private key could be loaded from the vault.");
 				}
@@ -518,7 +520,14 @@ public class SftpStorage extends JavaFileStorageBase {
 				Log.e(THREAD_TAG, "getting session...");
 				Session session = localJsch.getSession(cInfo.username, cInfo.host, cInfo.port);
 				sessionConfigure(session, cInfo);
-				sessionConnect(session, cInfo);
+				try {
+					sessionConnect(session, cInfo);
+				} catch (JSchException connectEx) {
+					String detail = " (vault:" + selector + ", tried " + loadedCount + "/" + identities.length
+							+ ": " + String.join(", ", loadedNames)
+							+ (lastLoadError != null ? "; loadErr=" + lastLoadError.getMessage() : "") + ")";
+					throw new JSchException(connectEx.getMessage() + detail, connectEx);
+				}
 
 				Channel channel = session.openChannel("sftp");
 				channel.connect();
@@ -747,7 +756,7 @@ public class SftpStorage extends JavaFileStorageBase {
 			ci.username = decode(userPwd.substring(0, sepIdx));
 			ci.password = decode(userPwd.substring(sepIdx + 1));
 		} else {
-			ci.username = userPwd;
+			ci.username = decode(userPwd);
 			ci.password = null;
 		}
 
