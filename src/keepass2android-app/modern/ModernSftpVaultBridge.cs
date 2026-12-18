@@ -365,7 +365,10 @@ namespace keepass2android.modern
 
       string existingKeyFile = App.Kp2a.FileDbHelper.GetKeyFileForFile(db.Ioc.Path) ?? string.Empty;
       App.Kp2a.StoreOpenedFileAsRecent(sftpIoc, existingKeyFile, updateTimestamp: true);
-      db.KpDatabase.IOConnectionInfo = sftpIoc;
+      db.KpDatabase.IOConnectionInfo.Path = sftpIoc.Path;
+      db.KpDatabase.IOConnectionInfo.UserName = string.Empty;
+      db.KpDatabase.IOConnectionInfo.Password = string.Empty;
+      db.KpDatabase.IOConnectionInfo.CredSaveMode = IOCredSaveMode.NoSave;
       return true;
     }
 
