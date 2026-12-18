@@ -274,9 +274,9 @@ namespace keepass2android.modern
 
         if (ci.ConfigOpts != null)
         {
-          if (ci.ConfigOpts.ContainsKey(Keepass2android.Javafilestorage.SftpStorage.SshCfgKex))
+          if (ci.ConfigOpts.Contains(Keepass2android.Javafilestorage.SftpStorage.SshCfgKex))
             config.KexAlgorithms = ci.ConfigOpts[Keepass2android.Javafilestorage.SftpStorage.SshCfgKex]?.ToString();
-          if (ci.ConfigOpts.ContainsKey(Keepass2android.Javafilestorage.SftpStorage.SshCfgServerHostKey))
+          if (ci.ConfigOpts.Contains(Keepass2android.Javafilestorage.SftpStorage.SshCfgServerHostKey))
             config.ServerHostKeyAlgorithms = ci.ConfigOpts[Keepass2android.Javafilestorage.SftpStorage.SshCfgServerHostKey]?.ToString();
         }
         return true;
@@ -365,7 +365,7 @@ namespace keepass2android.modern
 
       string existingKeyFile = App.Kp2a.FileDbHelper.GetKeyFileForFile(db.Ioc.Path) ?? string.Empty;
       App.Kp2a.StoreOpenedFileAsRecent(sftpIoc, existingKeyFile, updateTimestamp: true);
-      db.Ioc = sftpIoc;
+      db.KpDatabase.IOConnectionInfo = sftpIoc;
       return true;
     }
 
