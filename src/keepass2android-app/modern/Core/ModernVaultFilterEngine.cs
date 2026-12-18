@@ -173,6 +173,59 @@ namespace keepass2android.modern.Core
       return false;
     }
 
+    /// <summary>
+    /// Resolves a human-readable display name for a template filter key (UUID hex, built-in ID, or name).
+    /// Never returns a raw UUID hex string or internal "builtin:*" identifier.
+    /// </summary>
+    public static string ResolveTemplateDisplayName(
+        string? templateIdOrName,
+        IEnumerable<ModernTemplateInfo>? availableTemplates,
+        string fallbackLabel = "Template")
+    {
+      if (string.IsNullOrWhiteSpace(templateIdOrName))
+        return fallbackLabel;
+
+      string target = templateIdOrName.Trim();
+      if (availableTemplates != null)
+      {
+        ModernTemplateInfo? nameMatch = null;
+        foreach (var t in availableTemplates)
+        {
+          if (t == null)
+            continue;
+
+          if (!string.IsNullOrEmpty(t.Id)
+              && string.Equals(t.Id, target, StringComparison.OrdinalIgnoreCase)
+              && !string.IsNullOrWhiteSpace(t.Name))
+          {
+            return t.Name;
+          }
+
+          if (nameMatch == null
+              && !string.IsNullOrWhiteSpace(t.Name)
+              && string.Equals(t.Name, target, StringComparison.OrdinalIgnoreCase))
+          {
+            nameMatch = t;
+          }
+        }
+
+        if (nameMatch != null)
+          return nameMatch.Name;
+      }
+
+      var builtIn = ModernTemplateSchema.FindBuiltInById(target);
+      if (builtIn != null && !string.IsNullOrWhiteSpace(builtIn.Name))
+        return builtIn.Name;
+
+      if (target.StartsWith(ModernTemplateSchema.BuiltInPrefix, StringComparison.OrdinalIgnoreCase)
+          || ModernTemplateSchema.TryParseTemplateUuidBytes(target, out _))
+      {
+        return fallbackLabel;
+      }
+
+      return target;
+    }
+
     public static bool MatchesQuery(ModernVaultEntrySummary entry, string? rawQuery)
     {
       if (string.IsNullOrWhiteSpace(rawQuery))

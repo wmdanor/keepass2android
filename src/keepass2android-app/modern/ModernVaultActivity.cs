@@ -1266,7 +1266,7 @@ namespace keepass2android.modern
       // BrowseDrillKind.Filter
       _filterBar.Visibility = ViewStates.Visible;
       _browseNewSubfolderBtn.Visibility = ViewStates.Gone;
-      _filterLabel.Text = BuildBrowseFilterTitle();
+      _filterLabel.Text = BuildBrowseFilterTitle(db);
       int count = RenderFilteredEntryList(
           db,
           _browseFilterKind,
@@ -1388,7 +1388,7 @@ namespace keepass2android.modern
       }
     }
 
-    private string BuildBrowseFilterTitle()
+    private string BuildBrowseFilterTitle(Database db)
     {
       if (_browseExtraHealthMode == ExtraHealthFilterMode.Reused)
         return "Reused Passwords";
@@ -1404,8 +1404,10 @@ namespace keepass2android.modern
         ModernFilterKind.WeakPasswords => "Weak Passwords",
         ModernFilterKind.Expired => "Expired",
         ModernFilterKind.RecycleBin => "Recycle Bin",
-        ModernFilterKind.Template => _browseTemplateIdOrName ?? "Template",
-        ModernFilterKind.Tag => $"Tag: {_browseTagName}",
+        ModernFilterKind.Template => ModernVaultFilterEngine.ResolveTemplateDisplayName(
+            _browseTemplateIdOrName,
+            ModernTemplateDbAdapter.GetTemplates(db)),
+        ModernFilterKind.Tag => string.IsNullOrWhiteSpace(_browseTagName) ? "Tags" : $"Tag: {_browseTagName}",
         _ => GetString(Resource.String.modern_tab_all_items)
       };
     }

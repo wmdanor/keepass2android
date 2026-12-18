@@ -111,5 +111,34 @@ namespace Kp2aModern.Tests
       Assert.Equal("octocat", ModernVaultFilterEngine.BuildEntrySubtitle(items[0]));
       Assert.Equal("•••• 9876", ModernVaultFilterEngine.BuildEntrySubtitle(items[1]));
     }
+
+    [Fact]
+    public void ResolveTemplateDisplayName_ResolvesUuidBuiltInAndNeverLeaksRawIds()
+    {
+      var templates = new List<ModernTemplateInfo>
+      {
+        new() { Id = "10F8C25C26AE9B49A47FDA7CDACACEE2", Name = "Secure Note", IsBuiltIn = false },
+        new() { Id = ModernTemplateSchema.BuiltInCreditCardId, Name = "Credit Card", IsBuiltIn = true }
+      };
+
+      // DB template UUID (exact & lowercase) resolves to human-readable name
+      Assert.Equal("Secure Note", ModernVaultFilterEngine.ResolveTemplateDisplayName("10F8C25C26AE9B49A47FDA7CDACACEE2", templates));
+      Assert.Equal("Secure Note", ModernVaultFilterEngine.ResolveTemplateDisplayName("10f8c25c26ae9b49a47fda7cdacacee2", templates));
+
+      // Built-in ID resolves to built-in display name (both via templates list and standalone)
+      Assert.Equal("Credit Card", ModernVaultFilterEngine.ResolveTemplateDisplayName(ModernTemplateSchema.BuiltInCreditCardId, templates));
+      Assert.Equal("Bank Account", ModernVaultFilterEngine.ResolveTemplateDisplayName(ModernTemplateSchema.BuiltInBankAccountId, Array.Empty<ModernTemplateInfo>()));
+
+      // Plain name passes through cleanly
+      Assert.Equal("Secure Note", ModernVaultFilterEngine.ResolveTemplateDisplayName("secure note", templates));
+      Assert.Equal("Custom Category", ModernVaultFilterEngine.ResolveTemplateDisplayName("Custom Category", templates));
+
+      // Unresolved UUID, GUID, or builtin:* ID must never leak raw gibberish
+      Assert.Equal("Template", ModernVaultFilterEngine.ResolveTemplateDisplayName("AABBCCDDEEFF00112233445566778899", templates));
+      Assert.Equal("Template", ModernVaultFilterEngine.ResolveTemplateDisplayName("10f8c25c-26ae-9b49-a47f-da7cdacacee2", templates));
+      Assert.Equal("Template", ModernVaultFilterEngine.ResolveTemplateDisplayName("builtin:deleted-type", templates));
+      Assert.Equal("Template", ModernVaultFilterEngine.ResolveTemplateDisplayName(null, templates));
+      Assert.Equal("Template", ModernVaultFilterEngine.ResolveTemplateDisplayName("   ", templates));
+    }
   }
 }
