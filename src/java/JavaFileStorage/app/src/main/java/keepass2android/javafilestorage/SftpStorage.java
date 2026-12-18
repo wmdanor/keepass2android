@@ -60,6 +60,7 @@ import android.util.Log;
 @SuppressWarnings("unused")  // Exposed by JavaFileStorageBindings
 public class SftpStorage extends JavaFileStorageBase {
 	private static volatile boolean sEd25519Configured = false;
+	private static volatile String sEd25519Status = "uninitialized";
 
 	private static void ensureAndroidEd25519Configured() {
 		if (sEd25519Configured) {
@@ -72,12 +73,15 @@ public class SftpStorage extends JavaFileStorageBase {
 			try {
 				// JSch 2.27.2 ships com.jcraft.jsch.jce.SignatureEd25519 as a Multi-Release JAR
 				// class whose base version throws UnsupportedOperationException on Android D8/R8.
-				// Register AndroidSignatureEd25519 when the platform JCA provider supports Ed25519.
+				// JSch looks up the Ed25519 SignatureEdDSA implementation under the config key
+				// "ssh-ed25519" (used by both KeyPairEdDSA and Session CheckSignatures).
 				Signature.getInstance("Ed25519");
 				KeyFactory.getInstance("Ed25519");
-				JSch.setConfig("signature.ed25519", AndroidSignatureEd25519.class.getName());
+				JSch.setConfig("ssh-ed25519", AndroidSignatureEd25519.class.getName());
+				sEd25519Status = "android-jca";
 			} catch (Throwable t) {
-				Log.w(TAG, "Platform Ed25519 JCA unavailable; leaving default JSch signature.ed25519: " + t.getMessage());
+				sEd25519Status = "default(" + t.getClass().getSimpleName() + ")";
+				Log.w(TAG, "Platform Ed25519 JCA unavailable; leaving default JSch ssh-ed25519: " + t.getMessage());
 			}
 			sEd25519Configured = true;
 		}
@@ -574,6 +578,7 @@ public class SftpStorage extends JavaFileStorageBase {
 				} catch (JSchException connectEx) {
 					String detail = " (vault:" + selector + ", tried " + loadedCount + "/" + identities.length
 							+ ": " + String.join(", ", identityDetails)
+							+ ", ed25519=" + sEd25519Status
 							+ (lastLoadError != null ? "; loadErr=" + lastLoadError.getMessage() : "") + ")";
 					throw new JSchException(connectEx.getMessage() + detail, connectEx);
 				}
