@@ -28,6 +28,8 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.UnknownHostException;
+import java.security.KeyFactory;
+import java.security.Signature;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -35,10 +37,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.Vector;
 
 import com.jcraft.jsch.Channel;
 import com.jcraft.jsch.ChannelSftp;
 import com.jcraft.jsch.ChannelSftp.LsEntry;
+import com.jcraft.jsch.Identity;
 import com.jcraft.jsch.JSch;
 import com.jcraft.jsch.JSchException;
 import com.jcraft.jsch.Logger;
@@ -55,6 +59,30 @@ import android.util.Log;
 
 @SuppressWarnings("unused")  // Exposed by JavaFileStorageBindings
 public class SftpStorage extends JavaFileStorageBase {
+	private static volatile boolean sEd25519Configured = false;
+
+	private static void ensureAndroidEd25519Configured() {
+		if (sEd25519Configured) {
+			return;
+		}
+		synchronized (SftpStorage.class) {
+			if (sEd25519Configured) {
+				return;
+			}
+			try {
+				// JSch 2.27.2 ships com.jcraft.jsch.jce.SignatureEd25519 as a Multi-Release JAR
+				// class whose base version throws UnsupportedOperationException on Android D8/R8.
+				// Register AndroidSignatureEd25519 when the platform JCA provider supports Ed25519.
+				Signature.getInstance("Ed25519");
+				KeyFactory.getInstance("Ed25519");
+				JSch.setConfig("signature.ed25519", AndroidSignatureEd25519.class.getName());
+			} catch (Throwable t) {
+				Log.w(TAG, "Platform Ed25519 JCA unavailable; leaving default JSch signature.ed25519: " + t.getMessage());
+			}
+			sEd25519Configured = true;
+		}
+	}
+
 	@FunctionalInterface
 	interface ValueResolver<T> {
 		/**
@@ -475,6 +503,7 @@ public class SftpStorage extends JavaFileStorageBase {
 
 	ChannelSftp init(ConnectionInfo cInfo) throws JSchException, UnsupportedEncodingException {
 		Log.d(TAG, "init SFTP");
+		ensureAndroidEd25519Configured();
 
 		String base_dir = getBaseDir();
 
@@ -493,7 +522,6 @@ public class SftpStorage extends JavaFileStorageBase {
 			}
 
 			int loadedCount = 0;
-			List<String> loadedNames = new ArrayList<>();
 			JSchException lastLoadError = null;
 			try {
 				for (VaultSshIdentity id : identities) {
@@ -504,7 +532,6 @@ public class SftpStorage extends JavaFileStorageBase {
 					try {
 						localJsch.addIdentity(identityName, id.privateKey, id.publicKey, id.passphrase);
 						loadedCount++;
-						loadedNames.add(identityName);
 					} catch (JSchException je) {
 						lastLoadError = je;
 					}
@@ -517,6 +544,28 @@ public class SftpStorage extends JavaFileStorageBase {
 					throw new JSchException("No valid SSH private key could be loaded from the vault.");
 				}
 
+				int decryptedCount = 0;
+				List<String> identityDetails = new ArrayList<>();
+				Vector<Identity> repoIdentities = localJsch.getIdentityRepository().getIdentities();
+				if (repoIdentities != null) {
+					for (Identity repoId : repoIdentities) {
+						if (repoId == null) {
+							continue;
+						}
+						boolean encrypted = repoId.isEncrypted();
+						if (!encrypted) {
+							decryptedCount++;
+						}
+						String alg = repoId.getAlgName();
+						identityDetails.add(repoId.getName() + "[" + (alg != null ? alg : "unknown") + ",enc=" + encrypted + "]");
+					}
+				}
+
+				if (decryptedCount == 0 && !identityDetails.isEmpty()) {
+					throw new JSchException("Vault SSH key is encrypted and could not be decrypted with the entry's Passphrase ("
+							+ String.join(", ", identityDetails) + ").");
+				}
+
 				Log.e(THREAD_TAG, "getting session...");
 				Session session = localJsch.getSession(cInfo.username, cInfo.host, cInfo.port);
 				sessionConfigure(session, cInfo);
@@ -524,7 +573,7 @@ public class SftpStorage extends JavaFileStorageBase {
 					sessionConnect(session, cInfo);
 				} catch (JSchException connectEx) {
 					String detail = " (vault:" + selector + ", tried " + loadedCount + "/" + identities.length
-							+ ": " + String.join(", ", loadedNames)
+							+ ": " + String.join(", ", identityDetails)
 							+ (lastLoadError != null ? "; loadErr=" + lastLoadError.getMessage() : "") + ")";
 					throw new JSchException(connectEx.getMessage() + detail, connectEx);
 				}

@@ -22,6 +22,7 @@ using System.Linq;
 using System.Text;
 using Android.App;
 using Android.Content;
+using KeePass.Util.Spr;
 using KeePassLib;
 using KeePassLib.Serialization;
 using KeePassLib.Utility;
@@ -92,8 +93,8 @@ namespace keepass2android.modern
       if (databases.Count == 0)
         return Array.Empty<VaultSshIdentityMaterial>();
 
-      var candidateEntries = new List<(SshKeyCandidateInfo Info, PwEntry Entry)>();
-      var candidateLookup = new Dictionary<string, (SshKeyCandidateInfo Info, PwEntry Entry)>(StringComparer.OrdinalIgnoreCase);
+      var candidateEntries = new List<(SshKeyCandidateInfo Info, PwEntry Entry, Database Db)>();
+      var candidateLookup = new Dictionary<string, (SshKeyCandidateInfo Info, PwEntry Entry, Database Db)>(StringComparer.OrdinalIgnoreCase);
 
       foreach (var db in databases)
       {
@@ -140,8 +141,8 @@ namespace keepass2android.modern
             IsTemplateDefinition = false
           };
 
-          candidateEntries.Add((info, entry));
-          candidateLookup[uuidHex] = (info, entry);
+          candidateEntries.Add((info, entry, db));
+          candidateLookup[uuidHex] = (info, entry, db);
         }
       }
 
@@ -171,7 +172,26 @@ namespace keepass2android.modern
         {
           byte[] utf8 = pwdProtected.ReadUtf8();
           if (utf8 != null && utf8.Length > 0)
-            passBytes = utf8;
+          {
+            if (Array.IndexOf(utf8, (byte)'{') >= 0)
+            {
+              try
+              {
+                string raw = Encoding.UTF8.GetString(utf8);
+                string compiled = SprEngine.Compile(raw, new SprContext(match.Entry, match.Db.KpDatabase, SprCompileFlags.All));
+                if (!string.IsNullOrEmpty(compiled))
+                  passBytes = Encoding.UTF8.GetBytes(compiled);
+              }
+              finally
+              {
+                Array.Clear(utf8, 0, utf8.Length);
+              }
+            }
+            else
+            {
+              passBytes = utf8;
+            }
+          }
         }
 
         string displayName = !string.IsNullOrWhiteSpace(item.Title)
