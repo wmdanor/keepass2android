@@ -241,4 +241,21 @@
     <string name="modern_ssh_passphrase_optional">Passphrase (optional)</string>
     <string name="modern_ssh_managed_attachments_preserved">SSH private key and KeeAgent settings are managed separately and preserved automatically on save.</string>
     <string name="modern_ssh_attachment_blocked">SSH private key attachments cannot be opened in external apps.</string>
+
+    <!-- Self-Bootstrapping SFTP Vault Sync -->
+    <string name="modern_sftp_bootstrap_menu">SFTP Sync (Vault SSH Key)…</string>
+    <string name="modern_sftp_bootstrap_short">SFTP Sync…</string>
+    <string name="modern_sftp_bootstrap_title">SFTP Sync with Vault SSH Key</string>
+    <string name="modern_sftp_bootstrap_note">Private keys stay strictly inside your encrypted database and are never saved to phone storage.</string>
+    <string name="modern_sftp_host_label">SFTP Host</string>
+    <string name="modern_sftp_host_hint">sftp.example.com</string>
+    <string name="modern_sftp_port_label">Port</string>
+    <string name="modern_sftp_user_label">Username</string>
+    <string name="modern_sftp_path_label">Remote Database Path</string>
+    <string name="modern_sftp_path_hint">/path/to/vault.kdbx</string>
+    <string name="modern_sftp_key_label">SSH Key from Vault</string>
+    <string name="modern_sftp_key_auto">Auto (match SSH keys from vault)</string>
+    <string name="modern_sftp_no_keys_warning">No SSH Key entries with an attached private key were found in this vault yet.</string>
+    <string name="modern_sftp_link_and_sync">Link &amp; Sync</string>
+    <string name="modern_sftp_linked_notice">Linked to SFTP sync. Starting synchronization…</string>
 </resources>

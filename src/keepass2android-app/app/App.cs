@@ -1008,7 +1008,11 @@ namespace keepass2android
       {
         IFileStorage innerFileStorage = GetCloudFileStorage(iocInfo);
 
-        if (DatabaseCacheEnabled && allowCache)
+        bool forceVaultSftpCache = false;
+#if !EXCLUDE_JAVAFILESTORAGE && !NoNet
+        forceVaultSftpCache = SftpFileStorage.IsVaultKeyPath(iocInfo);
+#endif
+        if ((DatabaseCacheEnabled || forceVaultSftpCache) && allowCache)
         {
           fileStorage = new CachingFileStorage(innerFileStorage, LocaleManager.LocalizedAppContext, this);
         }
@@ -1050,6 +1054,10 @@ namespace keepass2android
       {
         if (_fileStorages == null)
         {
+#if !EXCLUDE_JAVAFILESTORAGE && !NoNet
+          SftpFileStorage.VaultIdentityResolver = keepass2android.modern.ModernSftpVaultBridge.ResolveIdentities;
+          SftpFileStorage.IsVaultUnlockedForSftp = () => DatabaseIsUnlocked && !QuickLocked;
+#endif
           _fileStorages = new List<IFileStorage>
                         {
 

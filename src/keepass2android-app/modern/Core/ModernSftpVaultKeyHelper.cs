@@ -1,0 +1,225 @@
+// This file is part of Keepass2Android, Copyright 2026 Keepass2Android Modern UI Contributors.
+//
+//   Keepass2Android is free software: you can redistribute it and/or modify
+//   it under the terms of the GNU General Public License as published by
+//   the Free Software Foundation, either version 3 of the License, or
+//   (at your option) any later version.
+//
+//   Keepass2Android is distributed in the hope that it will be useful,
+//   but WITHOUT ANY WARRANTY; without even the implied warranty of
+//   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//   GNU General Public License for more details.
+//
+//   You should have received a copy of the GNU General Public License
+//   along with Keepass2Android.  If not, see <http://www.gnu.org/licenses/>.
+
+#nullable enable
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace keepass2android.modern.Core
+{
+  public sealed class SshKeyCandidateInfo
+  {
+    public string UuidHex { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+    public string Username { get; set; } = string.Empty;
+    public string Url { get; set; } = string.Empty;
+    public string Notes { get; set; } = string.Empty;
+    public string KeyType { get; set; } = string.Empty;
+    public string Fingerprint { get; set; } = string.Empty;
+    public string? AttachmentName { get; set; }
+    public bool AllowUseOfSshKey { get; set; } = true;
+    public bool AddAtDatabaseOpen { get; set; }
+    public bool IsRecycled { get; set; }
+    public bool IsTemplateDefinition { get; set; }
+  }
+
+  /// <summary>
+  /// Pure C# helper for vault-backed SFTP SSH key selectors (vault:auto / vault:&lt;UUID&gt;),
+  /// URI detection, and deterministic candidate ranking respecting SSH MaxAuthTries.
+  /// Zero Android or KeePassLib dependencies so it can be exhaustively unit-tested on net9.0.
+  /// </summary>
+  public static class ModernSftpVaultKeyHelper
+  {
+    public const string VaultKeyPrefix = "vault:";
+    public const string AutoSelector = "auto";
+    public const string AutoKeyName = VaultKeyPrefix + AutoSelector;
+    public const int MaxAutoCandidates = 5;
+
+    public static bool IsVaultKeyName(string? keyName)
+    {
+      if (string.IsNullOrWhiteSpace(keyName))
+        return false;
+
+      return keyName.Trim().StartsWith(VaultKeyPrefix, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static string BuildVaultKeyName(string? entryUuidHex)
+    {
+      if (string.IsNullOrWhiteSpace(entryUuidHex)
+          || string.Equals(entryUuidHex.Trim(), AutoSelector, StringComparison.OrdinalIgnoreCase))
+      {
+        return AutoKeyName;
+      }
+
+      string trimmed = entryUuidHex.Trim();
+      if (ModernTemplateSchema.TryParseTemplateUuidBytes(trimmed, out byte[] bytes))
+        return VaultKeyPrefix + ModernTemplateSchema.ToUppercaseHexUuid(bytes);
+
+      return AutoKeyName;
+    }
+
+    public static bool TryExtractVaultKeySelector(string? keyName, out string selector)
+    {
+      selector = string.Empty;
+      if (!IsVaultKeyName(keyName))
+        return false;
+
+      string raw = keyName!.Trim().Substring(VaultKeyPrefix.Length).Trim();
+      if (string.IsNullOrEmpty(raw))
+      {
+        selector = AutoSelector;
+        return true;
+      }
+
+      if (string.Equals(raw, AutoSelector, StringComparison.OrdinalIgnoreCase))
+      {
+        selector = AutoSelector;
+        return true;
+      }
+
+      if (ModernTemplateSchema.TryParseTemplateUuidBytes(raw, out byte[] bytes))
+      {
+        selector = ModernTemplateSchema.ToUppercaseHexUuid(bytes);
+        return true;
+      }
+
+      return false;
+    }
+
+    /// <summary>
+    /// Returns true if an IOConnectionInfo path is an sftp:// URI configured with key=vault:*.
+    /// Handles both raw ("key=vault:auto") and URL-encoded ("key=vault%3Aauto") query parameters.
+    /// </summary>
+    public static bool IsVaultKeySftpPath(string? path)
+    {
+      if (string.IsNullOrWhiteSpace(path))
+        return false;
+
+      string trimmed = path.Trim();
+      if (!trimmed.StartsWith("sftp://", StringComparison.OrdinalIgnoreCase))
+        return false;
+
+      int qIdx = trimmed.IndexOf('?');
+      if (qIdx < 0 || qIdx >= trimmed.Length - 1)
+        return false;
+
+      string query = trimmed.Substring(qIdx + 1);
+      foreach (string part in query.Split('&'))
+      {
+        int eq = part.IndexOf('=');
+        if (eq <= 0)
+          continue;
+
+        string rawKey = part.Substring(0, eq);
+        string rawVal = part.Substring(eq + 1);
+        string decodedKey = SafeUrlDecode(rawKey);
+        if (!string.Equals(decodedKey, "key", StringComparison.OrdinalIgnoreCase))
+          continue;
+
+        string decodedVal = SafeUrlDecode(rawVal);
+        return IsVaultKeyName(decodedVal);
+      }
+
+      return false;
+    }
+
+    /// <summary>
+    /// Selects and orders eligible SSH Key candidates from the unlocked vault for a given
+    /// vault selector ("auto" or 32-char uppercase UUID hex) and SFTP target.
+    /// Never returns recycled entries, template definitions, or entries without a private key attachment.
+    /// </summary>
+    public static List<SshKeyCandidateInfo> SelectCandidates(
+        IEnumerable<SshKeyCandidateInfo>? entries,
+        string? selector,
+        string? host,
+        string? username,
+        string? lastWorkingUuidHex = null,
+        int maxAutoCandidates = MaxAutoCandidates)
+    {
+      var result = new List<SshKeyCandidateInfo>();
+      if (entries == null)
+        return result;
+
+      var eligible = entries
+          .Where(e => e != null
+              && !e.IsRecycled
+              && !e.IsTemplateDefinition
+              && !string.IsNullOrWhiteSpace(e.UuidHex)
+              && !string.IsNullOrWhiteSpace(e.AttachmentName))
+          .ToList();
+
+      if (eligible.Count == 0)
+        return result;
+
+      string cleanSelector = (selector ?? AutoSelector).Trim();
+      if (!string.IsNullOrEmpty(cleanSelector)
+          && !string.Equals(cleanSelector, AutoSelector, StringComparison.OrdinalIgnoreCase))
+      {
+        string normalizedTarget = ModernTemplateSchema.TryParseTemplateUuidBytes(cleanSelector, out byte[] targetBytes)
+            ? ModernTemplateSchema.ToUppercaseHexUuid(targetBytes)
+            : cleanSelector;
+
+        var exact = eligible.FirstOrDefault(e =>
+            string.Equals(e.UuidHex.Trim(), normalizedTarget, StringComparison.OrdinalIgnoreCase));
+        if (exact != null)
+          result.Add(exact);
+        return result;
+      }
+
+      string cleanHost = (host ?? string.Empty).Trim();
+      string cleanUser = (username ?? string.Empty).Trim();
+      string cleanLastWorking = (lastWorkingUuidHex ?? string.Empty).Trim();
+
+      var ranked = eligible
+          .OrderByDescending(e => !string.IsNullOrEmpty(cleanLastWorking)
+              && string.Equals(e.UuidHex.Trim(), cleanLastWorking, StringComparison.OrdinalIgnoreCase))
+          .ThenByDescending(e => e.AllowUseOfSshKey)
+          .ThenByDescending(e => MatchesTarget(e, cleanHost))
+          .ThenByDescending(e => MatchesTarget(e, cleanUser))
+          .ThenByDescending(e => e.AddAtDatabaseOpen)
+          .ThenBy(e => e.Title, StringComparer.OrdinalIgnoreCase)
+          .ThenBy(e => e.UuidHex, StringComparer.OrdinalIgnoreCase);
+
+      int cap = maxAutoCandidates > 0 ? maxAutoCandidates : MaxAutoCandidates;
+      result.AddRange(ranked.Take(cap));
+      return result;
+    }
+
+    private static bool MatchesTarget(SshKeyCandidateInfo entry, string needle)
+    {
+      if (string.IsNullOrWhiteSpace(needle))
+        return false;
+
+      return (!string.IsNullOrEmpty(entry.Url) && entry.Url.Contains(needle, StringComparison.OrdinalIgnoreCase))
+          || (!string.IsNullOrEmpty(entry.Title) && entry.Title.Contains(needle, StringComparison.OrdinalIgnoreCase))
+          || (!string.IsNullOrEmpty(entry.Username) && entry.Username.Contains(needle, StringComparison.OrdinalIgnoreCase))
+          || (!string.IsNullOrEmpty(entry.Notes) && entry.Notes.Contains(needle, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string SafeUrlDecode(string raw)
+    {
+      try
+      {
+        return Uri.UnescapeDataString(raw.Replace('+', ' '));
+      }
+      catch
+      {
+        return raw;
+      }
+    }
+  }
+}
