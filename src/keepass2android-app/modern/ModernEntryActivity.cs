@@ -436,6 +436,13 @@ namespace keepass2android.modern
 
     private void ViewAttachment(string key)
     {
+      var keeAgentSettings = Core.ModernTemplateDbAdapter.ParseKeeAgentSettings(Entry);
+      if (Core.ModernSshKeyHelper.IsProtectedSshAttachment(key, keeAgentSettings))
+      {
+        App.Kp2a.ShowMessage(this, Resource.String.modern_ssh_attachment_blocked, MessageSeverity.Warning);
+        return;
+      }
+
       ProtectedBinary? pb = Entry.Binaries.Get(key);
       if (pb == null)
         return;

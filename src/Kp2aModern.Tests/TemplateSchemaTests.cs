@@ -12,19 +12,28 @@ namespace Kp2aModern.Tests
     public void BuiltInTemplates_MatchKeePassXcModernDefinitions()
     {
       var templates = ModernTemplateSchema.BuiltInTemplates();
-      Assert.Equal(5, templates.Count);
+      Assert.Equal(6, templates.Count);
 
       Assert.Contains(templates, t => t.Id == ModernTemplateSchema.BuiltInCreditCardId && t.Name == "Credit Card" && t.IconNumber == 66);
       Assert.Contains(templates, t => t.Id == ModernTemplateSchema.BuiltInBankAccountId && t.Name == "Bank Account" && t.IconNumber == 37);
       Assert.Contains(templates, t => t.Id == ModernTemplateSchema.BuiltInSecureNoteId && t.Name == "Secure Note" && t.IconNumber == 44);
       Assert.Contains(templates, t => t.Id == ModernTemplateSchema.BuiltInWifiId && t.Name == "Wi-Fi Network" && t.IconNumber == 1);
       Assert.Contains(templates, t => t.Id == ModernTemplateSchema.BuiltInIdentityId && t.Name == "Identity" && t.IconNumber == 9);
+      Assert.Contains(templates, t => t.Id == ModernTemplateSchema.BuiltInSshKeyId && t.Name == "SSH Key" && t.IconNumber == 30);
 
       var card = templates.Single(t => t.Id == ModernTemplateSchema.BuiltInCreditCardId);
       Assert.Equal(new[] { "Cardholder", "Card Number", "Expiration Date", "CVV", "PIN", "Issuer" },
           card.Fields.Select(f => f.Key).ToArray());
       Assert.True(card.Fields.Single(f => f.Key == "CVV").IsProtected);
       Assert.False(card.Fields.Single(f => f.Key == "Card Number").IsProtected);
+
+      var ssh = templates.Single(t => t.Id == ModernTemplateSchema.BuiltInSshKeyId);
+      Assert.Equal(new[] { "Key Type", "Fingerprint", "Public Key", "Password" },
+          ssh.Fields.Select(f => f.Key).ToArray());
+      Assert.Equal("Passphrase", ssh.Fields.Single(f => f.Key == "Password").Label);
+      Assert.Equal(ModernFieldType.Multiline, ssh.Fields.Single(f => f.Key == "Public Key").FieldType);
+      Assert.True(ssh.Fields.Single(f => f.Key == "Password").IsProtected);
+      Assert.False(ssh.Fields.Single(f => f.Key == "Public Key").IsProtected);
     }
 
     [Fact]
@@ -215,7 +224,7 @@ namespace Kp2aModern.Tests
       };
 
       var merged = ModernTemplateSchema.MergeTemplates(dbTemplates);
-      Assert.Equal(6, merged.Count); // 2 DB + 4 remaining built-ins
+      Assert.Equal(7, merged.Count); // 2 DB + 5 remaining built-ins
       Assert.Single(merged, t => string.Equals(t.Name, "Credit Card", StringComparison.OrdinalIgnoreCase));
     }
 

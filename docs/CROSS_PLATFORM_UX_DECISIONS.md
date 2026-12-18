@@ -100,9 +100,30 @@ When updating the [`wmdanor/keepassxc`](https://github.com/wmdanor/keepassxc) de
 
 UX convergence is strictly a **UI presentation & discovery layer**. Both Android and Desktop must preserve full KDBX interoperability with each other and upstream KeePassXC / Keepass2Android:
 - **KDBX Groups Always Intact**: Even when users organize primarily via Templates and Search, all KDBX group UUIDs, parent hierarchies, and entry group memberships remain untouched during reads, edits, and cloud sync.
-- **Templates**: Stored as entries under `EntryTemplatesGroup` with `_etm_template = 1`. Built-in KeePassXC templates (`Credit Card` icon `66`, `Bank Account` icon `37`, `Secure Note` icon `44`, `Wi-Fi Network` icon `1`, `Identity` icon `9`) are shown virtually and **materialized lazily** only on first entry creation or template customization.
+- **Templates**: Stored as entries under `EntryTemplatesGroup` with `_etm_template = 1`. Built-in KeePassXC templates (`Credit Card` icon `66`, `Bank Account` icon `37`, `Secure Note` icon `44`, `Wi-Fi Network` icon `1`, `Identity` icon `9`, `SSH Key` icon `30`) are shown virtually and **materialized lazily** only on first entry creation or template customization.
 - **Template Linkage & Field Order**: `_etm_template_uuid` (both 32-char uppercase hex and hyphenated/braced GUID forms accepted; `KP2A_TemplateId` also supported on Android) and `KeePassXC.CustomFieldOrder` JSON array in `PwEntry.CustomData`.
 - **Metadata Attributes**:
   - Favorites: `"Favorite"` tag in `Entry::tags`.
   - TOTP: Standard `otp` URI string (with legacy `TOTP Seed` / `TOTP Settings` read compatibility).
   - Passkeys: `KPEX_PASSKEY_*` protected/string fields.
+
+---
+
+## 6. Shared SSH Key (`builtin:ssh-key`) & `KeeAgent.settings` Contract
+
+Desktop (`wmdanor/keepassxc` `modern-ui`) and Android (`wmdanor/keepass2android` `modern-ui`) share a unified native **SSH Key** entry contract built on standard KeePassXC / KeeAgent KDBX storage:
+
+- **Entry Detection**: An entry is treated as an `SSH Key` if **any** of the following hold:
+  1. `KP2A_TemplateId` equals `"builtin:ssh-key"` (case-insensitive),
+  2. Resolved KDBX template (`_etm_template_uuid`) has title `"SSH Key"` (case-insensitive), or
+  3. The entry contains a binary attachment named `KeeAgent.settings` (preserving compatibility with legacy/Classic KeePassXC SSH entries).
+- **Built-in Schema (`builtin:ssh-key`, icon `30` Terminal)**:
+  - Ordered fields: `0: Key Type` (Inline), `1: Fingerprint` (Inline), `2: Public Key` (Multiline), `3: Password` (labeled **Passphrase**, Protected Inline).
+  - Empty login fields (`Username`, `URL`, `TOTP`) remain hidden unless populated; in the editor, `Password` is labeled **Passphrase (optional)**.
+- **Smart List Subtitle**: When `Username` is empty, list rows display `Key Type · <Fingerprint>`, truncating fingerprints longer than 22 characters to the first 18 characters + `…` (e.g., `Ed25519 · SHA256:AqTp1vvRRg…`).
+- **Private Key Attachment Protection (Mobile & Desktop)**:
+  - `KeeAgent.settings` XML is parsed defensively (DTDs and external entities prohibited; malformed XML fails safely without crashing or hiding unrelated attachments).
+  - Both `KeeAgent.settings` and the referenced private key attachment (`<SelectedType>attachment</SelectedType>` → `<AttachmentName>`) are **hidden from generic Attachments** in view and edit flows, and **preserved byte-for-byte** on mobile edits.
+  - On Android, the private key is rendered in a dedicated **Private Key** card (masked by default as `••••••••`, read-only *"Desktop SSH Agent key"* caption + read-only policy chips). It **never** triggers `ACTION_VIEW`, external app intents, or cache temp files; Reveal renders UTF-8 PEM/OpenSSH text strictly inline inside the `FLAG_SECURE` window (or `Binary private key (<N> bytes)` for non-UTF-8 keys) and re-masks on background/lock/pause; Copy Private Key requires explicit confirmation and uses `CopyToClipboardService` (`EXTRA_IS_SENSITIVE = true` + auto-clear timeout); optional Export uses Android Storage Access Framework (`ACTION_CREATE_DOCUMENT`) behind a confirmation warning.
+  - **Scope boundary**: Android does not implement an SSH agent daemon or inline key generation/PEM import editor; those remain desktop workflows.
+
