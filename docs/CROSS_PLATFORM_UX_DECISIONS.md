@@ -127,3 +127,12 @@ Desktop (`wmdanor/keepassxc` `modern-ui`) and Android (`wmdanor/keepass2android`
   - On Android, the private key is rendered in a dedicated **Private Key** card (masked by default as `••••••••`, read-only *"Desktop SSH Agent key"* caption + read-only policy chips). It **never** triggers `ACTION_VIEW`, external app intents, or cache temp files; Reveal renders UTF-8 PEM/OpenSSH text strictly inline inside the `FLAG_SECURE` window (or `Binary private key (<N> bytes)` for non-UTF-8 keys) and re-masks on background/lock/pause; Copy Private Key requires explicit confirmation and uses `CopyToClipboardService` (`EXTRA_IS_SENSITIVE = true` + auto-clear timeout); optional Export uses Android Storage Access Framework (`ACTION_CREATE_DOCUMENT`) behind a confirmation warning.
   - **Scope boundary**: Android does not implement an SSH agent daemon or inline key generation/PEM import editor; those remain desktop workflows.
 
+---
+
+## 7. Android Self-Bootstrapping SFTP Sync (In-Database SSH Keys)
+
+Android Modern UI supports bootstrapping SFTP vault synchronization directly from an unlocked local `.kdbx` seed file using an `SSH Key` entry stored inside the database itself:
+- **Zero-Disk-Persistence Invariant**: Private keys and passphrases never leave the encrypted `.kdbx` (never written to `user_keys/`, cache, or `SharedPreferences`). SFTP `key=vault:auto` or `key=vault:<ENTRY_UUID>` selectors resolve ephemeral `byte[]` identities from the unlocked `Database` into an isolated JSch session in memory and zero all key buffers immediately after handshake.
+- **Unlock-First Local Cache**: Opening a `key=vault:*` SFTP database always decrypts the local cached `.kdbx` first (preserving master password, key file, and hardware key credentials) and defers `SynchronizeCachedDatabase` until immediately after unlock. Locking the vault revokes access to vault SSH identities immediately.
+
+
