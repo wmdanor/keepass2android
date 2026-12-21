@@ -918,6 +918,15 @@ namespace keepass2android
       else Kp2aLog.Log("Secure display disabled by user preference.");
     }
 
+    /// <summary>
+    /// Dialogs have their own window which does not inherit FLAG_SECURE from the activity. Call before Show().
+    /// </summary>
+    public static void MakeSecureDialog(Dialog dialog, Activity context)
+    {
+      if (SecureDisplayConfigured(context))
+        dialog.Window?.SetFlags(WindowManagerFlags.Secure, WindowManagerFlags.Secure);
+    }
+
     public static bool SecureDisplayConfigured(Activity context)
     {
       return PreferenceManager.GetDefaultSharedPreferences(context).GetBoolean(

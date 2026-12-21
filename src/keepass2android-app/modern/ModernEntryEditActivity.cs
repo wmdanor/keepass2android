@@ -494,6 +494,12 @@ namespace keepass2android.modern
       _btnRemoveTotp = FindViewById<Button>(Resource.Id.btn_remove_totp)!;
       _totpDrawer = FindViewById(Resource.Id.modern_totp_drawer)!;
       _totpSecretInput = FindViewById<EditText>(Resource.Id.modern_totp_secret_input)!;
+      // The otpauth URI contains the TOTP secret: keep it out of the saved instance state and mask it unless it is edited
+      _totpSecretInput.SaveEnabled = false;
+      _totpSecretInput.FocusChange += (s, e) =>
+      {
+        _totpSecretInput.TransformationMethod = MaskSecretInputs && !e.HasFocus ? PasswordTransformationMethod.Instance : null;
+      };
       _totpEncRfc = FindViewById<RadioButton>(Resource.Id.modern_totp_enc_rfc)!;
       _totpEncSteam = FindViewById<RadioButton>(Resource.Id.modern_totp_enc_steam)!;
       _totpEncCustom = FindViewById<RadioButton>(Resource.Id.modern_totp_enc_custom)!;
@@ -836,7 +842,7 @@ namespace keepass2android.modern
         {
           Key = k,
           Value = dv.Value,
-          IsProtected = false,
+          IsProtected = dv.IsProtected,
           IsAdditionalUrl = true
         });
       }
@@ -1137,11 +1143,12 @@ namespace keepass2android.modern
         row.SetGravity(GravityFlags.CenterVertical);
 
         var edit = ModernUiWidgets.CreateInputBox(this, initialVal, displayLabel, textSizeSp: 14f);
-        edit.ImeOptions = Android.Views.InputMethods.ImeAction.Next;
+        ModernUiWidgets.SetImeAction(edit, Android.Views.InputMethods.ImeAction.Next);
 
         if (f.FieldType == ModernFieldType.Multiline || f.FieldType == ModernFieldType.ProtectedMultiline)
         {
-          edit.InputType = InputTypes.ClassText | InputTypes.TextFlagMultiLine;
+          edit.InputType = InputTypes.ClassText | InputTypes.TextFlagMultiLine
+              | (isProtected ? InputTypes.TextFlagNoSuggestions : 0);
           edit.SetMinLines(2);
         }
         else if (f.FieldType == ModernFieldType.Url)
@@ -1330,6 +1337,7 @@ namespace keepass2android.modern
         valEdit.InputType = rowModel.IsAdditionalUrl
             ? (InputTypes.ClassText | InputTypes.TextVariationUri)
             : (InputTypes.ClassText | InputTypes.TextFlagMultiLine);
+        BindCustomValueMask(rowModel, valEdit);
         valEdit.TextChanged += (s, e) => { _modified = true; };
         rowModel.ValueEdit = valEdit;
         valRow.AddView(valEdit, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
@@ -1338,7 +1346,11 @@ namespace keepass2android.modern
         {
           var protCb = new CheckBox(this) { Text = "Protected", Checked = rowModel.IsProtected, TextSize = 11f };
           ModernUiWidgets.StyleCheckBox(this, protCb);
-          protCb.CheckedChange += (s, e) => { _modified = true; };
+          protCb.CheckedChange += (s, e) =>
+          {
+            _modified = true;
+            ApplyCustomValueProtection(valEdit, e.IsChecked);
+          };
           rowModel.ProtectCb = protCb;
           valRow.AddView(protCb, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginStart = Dp(6) });
         }
@@ -1350,6 +1362,34 @@ namespace keepass2android.modern
         });
       }
     }
+
+    /// <summary>
+    /// Masks a protected custom value until the user starts editing it, like the password field.
+    /// </summary>
+    private void BindCustomValueMask(CustomFieldRow row, EditText valEdit)
+    {
+      ApplyCustomValueProtection(valEdit, row.IsProtected);
+      valEdit.FocusChange += (s, e) =>
+      {
+        bool isProtected = row.ProtectCb?.Checked ?? row.IsProtected;
+        valEdit.TransformationMethod = MaskSecretInputs && isProtected && !e.HasFocus ? PasswordTransformationMethod.Instance : null;
+      };
+    }
+
+    private void ApplyCustomValueProtection(EditText valEdit, bool isProtected)
+    {
+      if (isProtected)
+        valEdit.InputType |= InputTypes.TextFlagNoSuggestions;
+      else
+        valEdit.InputType &= ~InputTypes.TextFlagNoSuggestions;
+      // set last: changing the input type can reset the transformation
+      valEdit.TransformationMethod = MaskSecretInputs && isProtected && !valEdit.HasFocus ? PasswordTransformationMethod.Instance : null;
+    }
+
+    private bool MaskSecretInputs =>
+        PreferenceManager.GetDefaultSharedPreferences(this)?.GetBoolean(
+            GetString(Resource.String.maskpass_key),
+            Resources!.GetBoolean(Resource.Boolean.maskpass_default)) ?? true;
 
     private void UpdateTotpSummaryUi()
     {
@@ -1365,6 +1405,8 @@ namespace keepass2android.modern
         _totpCard.Visibility = ViewStates.Visible;
         _totpStatusText.Text = "2FA TOTP configured (stored securely in 'otp' attribute).";
         _totpSecretInput.Text = _totpUriValue;
+        if (MaskSecretInputs && !_totpSecretInput.HasFocus)
+          _totpSecretInput.TransformationMethod = PasswordTransformationMethod.Instance;
         _btnRemoveTotp.Visibility = ViewStates.Visible;
       }
     }

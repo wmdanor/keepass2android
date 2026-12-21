@@ -72,6 +72,23 @@ for no_install_manifest in \
     fi
 done
 
+# 2c. Lock screen and IPC invariants which unit tests cannot cover
+app_dir="src/keepass2android-app"
+if grep -q 'AppSettingsActivity' "$app_dir/QuickUnlock.cs"; then
+    fail "QuickUnlock.cs must not open the settings: the user is not authenticated yet."
+fi
+if ! grep -q 'SettingsAccessPolicy.IsScreenAllowed' "$app_dir/settings/AppSettingsActivity.cs"; then
+    fail "AppSettingsActivity.cs must check SettingsAccessPolicy before showing a screen."
+fi
+if ! grep -q 'ContentProvider(.*Exported = false' "$app_dir/AttachmentContentProvider.cs"; then
+    fail "AttachmentContentProvider must not be exported: decrypted attachments are shared by URI grant only."
+fi
+
+# 2d. The workflow holding the signing key must only use actions pinned to a commit
+if grep -E '^[[:space:]]*(-[[:space:]]*)?uses:' .github/workflows/modern-ui.yml | grep -vqE '@[0-9a-f]{40}([[:space:]]|$)'; then
+    fail ".github/workflows/modern-ui.yml uses an action which is not pinned to a commit SHA."
+fi
+
 # 3. Collect added lines across committed branch delta + working tree and check Android/KP2A security invariants
 python3 - "$base_ref" <<'PY' || fail "Diff static hygiene checks failed."
 import re

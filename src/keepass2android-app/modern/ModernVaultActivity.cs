@@ -2148,7 +2148,7 @@ namespace keepass2android.modern
             }
             break;
           case IdOpenUrl:
-            Util.GotoUrl(this, item.Summary.Url);
+            ModernUiWidgets.LaunchEntryUrl(this, item.Summary.Url);
             break;
           case IdEdit:
             EntryEditActivity.Launch(this, item.Entry, new NullTask());

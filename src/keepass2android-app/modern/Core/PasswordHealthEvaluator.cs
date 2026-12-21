@@ -96,6 +96,13 @@ namespace keepass2android.modern.Core
       return evaluated;
     }
 
+    /// <summary>
+    /// Forgets the password digests. Must be called when the database is locked.
+    /// </summary>
+    public static void ClearCache() => s_cache.Clear();
+
+    internal static bool IsCached(string password) => s_cache.ContainsKey(ComputeDigestKey(password));
+
     public static string ComputeDigestKey(string password)
     {
       byte[] bytes = Encoding.UTF8.GetBytes(password);

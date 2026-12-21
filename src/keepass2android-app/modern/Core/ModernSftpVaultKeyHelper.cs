@@ -184,6 +184,11 @@ namespace keepass2android.modern.Core
       string cleanUser = (username ?? string.Empty).Trim();
       string cleanLastWorking = (lastWorkingUuidHex ?? string.Empty).Trim();
 
+      // Do not offer keys which are disabled for the SSH agent to a server they are not meant for.
+      // If no key is enabled, the user never configured this, so all of them remain candidates.
+      if (eligible.Any(e => e.AllowUseOfSshKey))
+        eligible = eligible.Where(e => e.AllowUseOfSshKey || MatchesTarget(e, cleanHost)).ToList();
+
       var ranked = eligible
           .OrderByDescending(e => !string.IsNullOrEmpty(cleanLastWorking)
               && string.Equals(e.UuidHex.Trim(), cleanLastWorking, StringComparison.OrdinalIgnoreCase))
