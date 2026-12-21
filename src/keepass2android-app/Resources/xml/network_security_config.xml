@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
   <base-config cleartextTrafficPermitted="true">
     <trust-anchors>
@@ -6,4 +6,15 @@
       <certificates src="user" />
     </trust-anchors>
   </base-config>
+  <!-- Pin GitHub release & API hosts strictly to HTTPS + system CAs (no cleartext, no user CAs) -->
+  <domain-config cleartextTrafficPermitted="false">
+    <domain includeSubdomains="false">api.github.com</domain>
+    <domain includeSubdomains="false">github.com</domain>
+    <domain includeSubdomains="false">release-assets.githubusercontent.com</domain>
+    <domain includeSubdomains="false">objects.githubusercontent.com</domain>
+    <domain includeSubdomains="false">github-releases.githubusercontent.com</domain>
+    <trust-anchors>
+      <certificates src="system" />
+    </trust-anchors>
+  </domain-config>
 </network-security-config>

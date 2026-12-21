@@ -258,4 +258,42 @@
     <string name="modern_sftp_no_keys_warning">No SSH Key entries with an attached private key were found in this vault yet.</string>
     <string name="modern_sftp_link_and_sync">Link &amp; Sync</string>
     <string name="modern_sftp_linked_notice">Linked to SFTP sync. Starting synchronization…</string>
+
+    <!-- Verified In-App GitHub Releases Updater & Previews -->
+    <string name="modern_updates_card_title">App Updates &amp; Previews</string>
+    <string name="modern_updates_check_button">Check for Updates &amp; Previews</string>
+    <string name="modern_updates_auto_check_toggle">Check for stable updates on launch</string>
+    <string name="modern_updates_trust_caption">Source: github.com/wmdanor/keepass2android · Verified via HTTPS, SHA-256, and your personal signing key</string>
+    <string name="modern_updates_banner_title">Update available: %1$s</string>
+    <string name="modern_updates_banner_action">Update</string>
+    <string name="modern_updates_banner_dismiss">Dismiss</string>
+    <string name="modern_updates_tab_stable">Stable</string>
+    <string name="modern_updates_tab_previews">Previews (PR)</string>
+    <string name="modern_updates_refresh">Refresh</string>
+    <string name="modern_updates_close">Close</string>
+    <string name="modern_updates_cancel">Cancel</string>
+    <string name="modern_updates_checking">Checking GitHub Releases…</string>
+    <string name="modern_updates_up_to_date">You are up to date.</string>
+    <string name="modern_updates_available_summary">Update available: %1$s</string>
+    <string name="modern_updates_no_stable">No verified stable releases found.</string>
+    <string name="modern_updates_no_previews">No active PR preview builds right now.</string>
+    <string name="modern_updates_badge_installed">Installed</string>
+    <string name="modern_updates_badge_update">Update</string>
+    <string name="modern_updates_badge_reinstall">Reinstall</string>
+    <string name="modern_updates_badge_older">Older build</string>
+    <string name="modern_updates_install_update">Download &amp; Install</string>
+    <string name="modern_updates_install_preview">Install Preview</string>
+    <string name="modern_updates_reinstall">Reinstall Build</string>
+    <string name="modern_updates_older_hint">Android prevents in-place downgrades below build %1$d.</string>
+    <string name="modern_updates_downloading">Downloading %1$s (%2$d%% · %3$s / %4$s)…</string>
+    <string name="modern_updates_verifying">Verifying SHA-256 digest &amp; personal signing certificate…</string>
+    <string name="modern_updates_launching_installer">Verified! Opening Android installer…</string>
+    <string name="modern_updates_permission_title">Allow App Updates</string>
+    <string name="modern_updates_permission_msg">Android requires permission for KP2A Modern to launch the verified APK installer. Enable \"Allow from this source\", then return here to install.</string>
+    <string name="modern_updates_open_settings">Open Settings</string>
+    <string name="modern_updates_install_verified_now">Install Verified APK</string>
+    <string name="modern_updates_error_rate_limit">GitHub API rate limit reached. Please try again in a few minutes.</string>
+    <string name="modern_updates_error_network">Could not reach GitHub Releases. Check your internet connection.</string>
+    <string name="modern_updates_error_security">Security check blocked this package: %1$s</string>
+    <string name="modern_updates_signing_key_label">Personal signing key: %1$s</string>
 </resources>
