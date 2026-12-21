@@ -101,10 +101,13 @@
         <item name="android:textAllCaps">true</item>
     </style>
 
+    <!-- Medium (500) weight, matching Material 3 list headlines. Bold (700) on top of
+         TitleMedium's sans-serif-medium made row titles visibly heavier than the rest of the UI. -->
     <style name="TextAppearance.Kp2a.ModernItemTitle" parent="TextAppearance.Material3.TitleMedium">
         <item name="android:textColor">@color/modern_text_primary</item>
         <item name="android:textSize">15sp</item>
-        <item name="android:textStyle">bold</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textStyle">normal</item>
     </style>
 
     <style name="TextAppearance.Kp2a.ModernItemSubtitle" parent="TextAppearance.Material3.BodySmall">
