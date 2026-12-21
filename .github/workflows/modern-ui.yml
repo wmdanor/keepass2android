@@ -16,7 +16,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: write
@@ -92,16 +92,32 @@ jobs:
           PERSONAL_KEYSTORE_BASE64: ${{ secrets.PERSONAL_KEYSTORE_BASE64 }}
           PERSONAL_KEYSTORE_PASS: ${{ secrets.PERSONAL_KEYSTORE_PASS }}
           PERSONAL_KEY_PASS: ${{ secrets.PERSONAL_KEY_PASS }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          WORKFLOW_ACTOR: ${{ github.actor }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          THIS_REPO: ${{ github.repository }}
         run: |
-          if [ -n "$PERSONAL_KEYSTORE_BASE64" ] && [ -n "$PERSONAL_KEYSTORE_PASS" ]; then
+          AUTHORIZED_FOR_PERSONAL_SIGNING="false"
+          if [ "$REPO_OWNER" = "wmdanor" ] && [ "$WORKFLOW_ACTOR" = "wmdanor" ]; then
+            if [ "$EVENT_NAME" != "pull_request" ]; then
+              AUTHORIZED_FOR_PERSONAL_SIGNING="true"
+            elif [ "$PR_AUTHOR" = "wmdanor" ] && [ "$PR_HEAD_REPO" = "$THIS_REPO" ]; then
+              AUTHORIZED_FOR_PERSONAL_SIGNING="true"
+            fi
+          fi
+
+          if [ "$AUTHORIZED_FOR_PERSONAL_SIGNING" = "true" ] && [ -n "$PERSONAL_KEYSTORE_BASE64" ] && [ -n "$PERSONAL_KEYSTORE_PASS" ]; then
             printf '%s' "$PERSONAL_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/personal.keystore"
             chmod 600 "$RUNNER_TEMP/personal.keystore"
             {
               echo "KeyStore=$RUNNER_TEMP/personal.keystore"
               echo "MyAndroidSigningStorePass=$PERSONAL_KEYSTORE_PASS"
               echo "MyAndroidSigningKeyPass=${PERSONAL_KEY_PASS:-$PERSONAL_KEYSTORE_PASS}"
+              echo "PERSONAL_KEYSTORE_READY=true"
             } >> "$GITHUB_ENV"
-            echo "Using persistent personal signing keystore from GitHub Actions secrets."
+            echo "Using persistent personal signing keystore from GitHub Actions secrets (authorized actor: wmdanor)."
           else
             EPHEMERAL_PASS="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
             export EPHEMERAL_PASS
@@ -120,9 +136,10 @@ jobs:
               echo "KeyStore=$RUNNER_TEMP/ephemeral.keystore"
               echo "MyAndroidSigningStorePass=$EPHEMERAL_PASS"
               echo "MyAndroidSigningKeyPass=$EPHEMERAL_PASS"
+              echo "PERSONAL_KEYSTORE_READY=false"
             } >> "$GITHUB_ENV"
             unset EPHEMERAL_PASS
-            echo "::notice::PERSONAL_KEYSTORE_BASE64 secret not set; signed with an ephemeral keystore."
+            echo "::notice::Signed with an ephemeral CI verification keystore (release publishing disabled)."
           fi
 
       - name: Compute release version metadata
@@ -163,7 +180,12 @@ jobs:
           path: dist/*.apk
 
       - name: Publish versioned GitHub Release
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/modern-ui'
+        if: >-
+          github.event_name != 'pull_request' &&
+          github.ref == 'refs/heads/modern-ui' &&
+          github.repository_owner == 'wmdanor' &&
+          github.actor == 'wmdanor' &&
+          env.PERSONAL_KEYSTORE_READY == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -215,14 +237,22 @@ jobs:
           fi
 
       - name: Publish PR Preview Release (1-click APK download)
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.repository_owner == 'wmdanor' &&
+          github.actor == 'wmdanor' &&
+          github.event.pull_request.user.login == 'wmdanor' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          env.PERSONAL_KEYSTORE_READY == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
           PR_SHORT_SHA="${PR_HEAD_SHA:0:7}"
           PR_TAG="pr-${PR_NUMBER}"
+          PR_TITLE_SAFE="$(printf '%s' "$PR_TITLE" | tr '\r\n' '  ' | sed 's/[[:space:]]\+/ /g')"
           NET_APK="kp2a-modern-pr-${PR_NUMBER}-arm64.apk"
           NONET_APK="kp2a-modern-offline-pr-${PR_NUMBER}-arm64.apk"
 
@@ -236,6 +266,7 @@ jobs:
 
           {
             printf 'Temporary preview APKs for PR #%s (automatically deleted when this PR is merged or closed).\n\n' "$PR_NUMBER"
+            printf '**PR Title:** %s\n' "$PR_TITLE_SAFE"
             printf '**Commit:** `%s`\n' "$PR_HEAD_SHA"
             printf '**Version:** `%s` (Android build `%s`)\n' "$MODERN_VERSION_NAME" "$MODERN_VERSION_CODE"
             printf '\n### 1-Click APK Downloads\n'
@@ -283,7 +314,11 @@ jobs:
 
   cleanup-pr-preview:
     name: Cleanup PR Preview Release
-    if: github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.action == 'closed' &&
+      github.repository_owner == 'wmdanor' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

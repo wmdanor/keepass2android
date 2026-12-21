@@ -29,14 +29,25 @@ Each `modern-ui` CI build publishes a permanent versioned release `v1.17-modern.
 
 ## Installing & Updating on Your Phone
 
-### Method 1: 1-Tap Phone Install via GitHub Releases (No Android SDK Needed)
+### Method 1: Verified In-App Updates & PR Previews (`Net` Edition)
+Once KP2A Modern (`keepass2android.modern`) is installed, you can update to the latest stable release or install active PR preview builds directly inside the app:
+1. Open the **Tools** tab -> **App Updates & Previews** -> **Check for Updates & Previews**.
+2. Switch between **Stable** (`v1.17-modern.<N>`) and **Previews (PR)** (`pr-<N>`) builds, then tap **Download & Install** / **Install Preview**.
+3. Optionally enable **Check for stable updates on launch** (throttled to at most once every 12 hours; checks stable releases only and never auto-installs).
+4. **Zero-third-party supply-chain verification:**
+   - Hardcoded solely to `github.com/wmdanor/keepass2android` over HTTPS using system CAs only (cleartext and user CAs blocked via `network_security_config.xml`), with strict redirect allowlisting to official GitHub release asset hosts.
+   - CI signing with `PERSONAL_KEYSTORE_BASE64` and release/PR-preview publishing are gated strictly to repository owner `wmdanor` (ephemeral CI keys are never published).
+   - Before launching Android's package installer via a cache-scoped `FileProvider`, the app verifies the APK's SHA-256 digest against GitHub's release digest/checksums, confirms the package ID matches `keepass2android.modern`, blocks downgrades, and verifies the APK's signing certificate SHA-256 **exactly matches** your installed personal signing key.
+   - The strict offline edition (`keepass2android.modern_nonet`) omits the updater, `INTERNET`, and `REQUEST_INSTALL_PACKAGES` entirely.
+
+### Method 2: 1-Tap Phone Install via GitHub Releases (First Install or Offline Edition)
 1. Open [Latest Release](https://github.com/wmdanor/keepass2android/releases/latest) (or browse all builds at [Releases](https://github.com/wmdanor/keepass2android/releases)) on your phone.
 2. Download `kp2a-modern-1.17-modern.<N>-arm64.apk` (or `kp2a-modern-offline-1.17-modern.<N>-arm64.apk`).
 3. Tap the downloaded APK and choose **Install / Update**.
    - *Checking your installed build:* Look at the footer of the **Tools** tab or **Settings -> About** to see your exact `1.17-modern.<N>+<sha> (build <versionCode>)`.
    - *Android 13+ Autofill note:* If Autofill or Keyboard settings show *"Restricted setting"*, open **Android Settings -> Apps -> KP2A Modern -> ⋮ -> Allow restricted settings**, unlock once, then enable Autofill.
 
-### Method 2: 1-Command Local Linux Build & ADB Install
+### Method 3: 1-Command Local Linux Build & ADB Install
 On a Linux workstation with `.NET 9 SDK` (`dotnet workload install android`), `OpenJDK 17`, `Android SDK` (`platforms;android-26`, `platforms;android-35`, `platforms;android-36`, `build-tools;35.0.0`, `ndk;28.2.13676358`), and `adb`:
 
 ```bash

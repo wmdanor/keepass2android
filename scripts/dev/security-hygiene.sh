@@ -62,6 +62,16 @@ for classic_manifest in \
     fi
 done
 
+# 2b. Ensure Offline & Classic manifests never request REQUEST_INSTALL_PACKAGES
+for no_install_manifest in \
+    "src/keepass2android-app/Manifests/AndroidManifest_modern_nonet.xml" \
+    "src/keepass2android-app/Manifests/AndroidManifest_net.xml" \
+    "src/keepass2android-app/Manifests/AndroidManifest_nonet.xml"; do
+    if [[ -f "$no_install_manifest" ]] && grep -q 'REQUEST_INSTALL_PACKAGES' "$no_install_manifest"; then
+        fail "Manifest $no_install_manifest must not declare REQUEST_INSTALL_PACKAGES."
+    fi
+done
+
 # 3. Collect added lines across committed branch delta + working tree and check Android/KP2A security invariants
 python3 - "$base_ref" <<'PY' || fail "Diff static hygiene checks failed."
 import re

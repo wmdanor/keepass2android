@@ -18,6 +18,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
@@ -174,6 +176,17 @@ namespace keepass2android.modern
     private Button _btnGenPassphrase = null!;
     private LinearLayout _healthContainer = null!;
 
+    // In-app GitHub Releases updater views & state (Net edition only)
+    private View? _updateBanner;
+    private TextView? _updateBannerText;
+    private View? _toolsUpdatesCard;
+    private TextView? _toolsUpdatesSubtitle;
+    private CheckBox? _chkToolsAutoCheckUpdates;
+    private ModernReleaseCatalog? _cachedUpdateCatalog;
+    private ModernReleaseInfo? _bannerStableRelease;
+    private CancellationTokenSource? _autoUpdateCheckCts;
+    private bool _suppressAutoCheckToggle;
+
     private ModernEntryAdapter _entryAdapter = null!;
     private ModernCategoryAdapter _categoryAdapter = null!;
     private ModernFolderAdapter _folderAdapter = null!;
@@ -280,6 +293,7 @@ namespace keepass2android.modern
       SetupInsets();
       SetupListeners();
       InitializeGeneratorUi();
+      InitializeUpdaterUi();
       RegisterDataReceiver();
 
       if (!string.IsNullOrEmpty(_searchQuery))
@@ -290,6 +304,7 @@ namespace keepass2android.modern
 
       SyncNavSelection();
       RebuildVaultData();
+      MaybeRunAutoStableUpdateCheck();
     }
 
     private PwGroup? ResolveGroupFromHex(string? hex)
@@ -361,6 +376,12 @@ namespace keepass2android.modern
       _btnGenRandom = FindViewById<Button>(Resource.Id.btn_gen_mode_random)!;
       _btnGenPassphrase = FindViewById<Button>(Resource.Id.btn_gen_mode_passphrase)!;
       _healthContainer = FindViewById<LinearLayout>(Resource.Id.health_metrics_container)!;
+
+      _updateBanner = FindViewById(Resource.Id.modern_update_banner);
+      _updateBannerText = FindViewById<TextView>(Resource.Id.modern_update_banner_text);
+      _toolsUpdatesCard = FindViewById(Resource.Id.modern_tools_updates_card);
+      _toolsUpdatesSubtitle = FindViewById<TextView>(Resource.Id.modern_tools_updates_subtitle);
+      _chkToolsAutoCheckUpdates = FindViewById<CheckBox>(Resource.Id.chk_tools_auto_check_updates);
 
       _entryAdapter = new ModernEntryAdapter(this);
       _categoryAdapter = new ModernCategoryAdapter(this);
@@ -810,6 +831,182 @@ namespace keepass2android.modern
       _genStrength.Text = $"{PasswordHealthEvaluator.QualityLabel(strength.Quality)} · {strength.Entropy:F0} bits";
     }
 
+    private void InitializeUpdaterUi()
+    {
+      if (!ModernAppUpdater.IsSupportedInThisBuild)
+      {
+        if (_toolsUpdatesCard != null)
+          _toolsUpdatesCard.Visibility = ViewStates.Gone;
+        if (_updateBanner != null)
+          _updateBanner.Visibility = ViewStates.Gone;
+        return;
+      }
+
+      ModernAppUpdater.CleanupCachedUpdates(this);
+
+      ModernInstalledAppIdentity installed = ModernAppUpdater.GetInstalledAppIdentity(this);
+      if (_toolsUpdatesSubtitle != null)
+      {
+        _toolsUpdatesSubtitle.Text = $"{installed.VersionName} (build {installed.VersionCode}) · Key {installed.PrimaryShortFingerprint}";
+      }
+
+      if (FindViewById<Button>(Resource.Id.btn_tools_check_updates) is Button checkBtn)
+      {
+        checkBtn.Click += (s, e) => OpenUpdatesDialog();
+      }
+
+      if (FindViewById<Button>(Resource.Id.btn_update_banner_open) is Button bannerOpenBtn)
+      {
+        bannerOpenBtn.Click += (s, e) => OpenUpdatesDialog();
+      }
+
+      if (FindViewById<Button>(Resource.Id.btn_update_banner_dismiss) is Button bannerDismissBtn)
+      {
+        bannerDismissBtn.Click += (s, e) =>
+        {
+          if (_bannerStableRelease != null)
+            ModernAppUpdater.SetDismissedStableTag(this, _bannerStableRelease.TagName);
+          if (_updateBanner != null)
+            _updateBanner.Visibility = ViewStates.Gone;
+        };
+      }
+
+      if (_chkToolsAutoCheckUpdates != null)
+      {
+        SyncAutoCheckToggleState();
+        _chkToolsAutoCheckUpdates.CheckedChange += (s, e) =>
+        {
+          if (_suppressAutoCheckToggle)
+            return;
+          ModernAppUpdater.SetAutoCheckStableEnabled(this, e.IsChecked);
+          if (e.IsChecked)
+            MaybeRunAutoStableUpdateCheck();
+        };
+      }
+    }
+
+    private void SyncAutoCheckToggleState()
+    {
+      if (_chkToolsAutoCheckUpdates == null || !ModernAppUpdater.IsSupportedInThisBuild)
+        return;
+      _suppressAutoCheckToggle = true;
+      _chkToolsAutoCheckUpdates.Checked = ModernAppUpdater.IsAutoCheckStableEnabled(this);
+      _suppressAutoCheckToggle = false;
+    }
+
+    private void OpenUpdatesDialog()
+    {
+      if (!ModernAppUpdater.IsSupportedInThisBuild)
+        return;
+
+      ModernUpdateDialog.Show(
+          this,
+          initialCatalog: _cachedUpdateCatalog,
+          initialChannel: ModernReleaseChannel.Stable,
+          onCatalogUpdated: catalog =>
+          {
+            RunOnUiThread(() =>
+            {
+              if (IsFinishing || IsDestroyed)
+                return;
+              ApplyCatalogToUpdaterUi(catalog);
+              SyncAutoCheckToggleState();
+            });
+          });
+    }
+
+    private void MaybeRunAutoStableUpdateCheck()
+    {
+      if (!ModernAppUpdater.IsSupportedInThisBuild)
+        return;
+
+      long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+      long lastMs = ModernAppUpdater.GetLastAutoCheckUtcMs(this);
+      if (!ModernReleaseUpdateHelper.ShouldRunAutoCheck(
+              ModernAppUpdater.IsAutoCheckStableEnabled(this),
+              lastMs,
+              nowMs))
+      {
+        return;
+      }
+
+      ModernAppUpdater.RecordAutoCheckTimestamp(this, nowMs);
+      CancelAutoUpdateCheck();
+      _autoUpdateCheckCts = new CancellationTokenSource();
+      CancellationToken ct = _autoUpdateCheckCts.Token;
+
+      _ = Task.Run(async () =>
+      {
+        try
+        {
+          ModernReleaseCatalog catalog = await ModernAppUpdater.FetchCatalogAsync(this, ct).ConfigureAwait(false);
+          if (ct.IsCancellationRequested)
+            return;
+
+          RunOnUiThread(() =>
+          {
+            if (IsFinishing || IsDestroyed)
+              return;
+            ApplyCatalogToUpdaterUi(catalog);
+          });
+        }
+        catch
+        {
+          // Auto-check is strictly best-effort and silent on network/rate-limit errors.
+        }
+      }, ct);
+    }
+
+    private void ApplyCatalogToUpdaterUi(ModernReleaseCatalog catalog)
+    {
+      _cachedUpdateCatalog = catalog;
+      ModernInstalledAppIdentity installed = ModernAppUpdater.GetInstalledAppIdentity(this);
+      ModernReleaseInfo? latestStable = catalog.LatestStable;
+      string? dismissedTag = ModernAppUpdater.GetDismissedStableTag(this);
+
+      bool showBanner = ModernReleaseUpdateHelper.ShouldShowStableUpdateBanner(
+          latestStable, installed.VersionCode, installed.VersionName, dismissedTag);
+
+      if (showBanner && latestStable != null)
+      {
+        _bannerStableRelease = latestStable;
+        if (_updateBannerText != null)
+          _updateBannerText.Text = GetString(Resource.String.modern_updates_banner_title, latestStable.TagName);
+        if (_updateBanner != null)
+          _updateBanner.Visibility = ViewStates.Visible;
+      }
+      else
+      {
+        _bannerStableRelease = null;
+        if (_updateBanner != null)
+          _updateBanner.Visibility = ViewStates.Gone;
+      }
+
+      if (_toolsUpdatesSubtitle != null)
+      {
+        if (latestStable != null &&
+            ModernReleaseUpdateHelper.EvaluateInstallState(latestStable, installed.VersionCode, installed.VersionName) == ModernReleaseInstallState.UpdateAvailable)
+        {
+          _toolsUpdatesSubtitle.Text = $"{GetString(Resource.String.modern_updates_available_summary, latestStable.TagName)} · Key {installed.PrimaryShortFingerprint}";
+        }
+        else
+        {
+          _toolsUpdatesSubtitle.Text = $"{installed.VersionName} (build {installed.VersionCode}) · {GetString(Resource.String.modern_updates_up_to_date)}";
+        }
+      }
+    }
+
+    private void CancelAutoUpdateCheck()
+    {
+      try
+      {
+        _autoUpdateCheckCts?.Cancel();
+        _autoUpdateCheckCts?.Dispose();
+      }
+      catch { }
+      _autoUpdateCheckCts = null;
+    }
+
     protected override void OnResume()
     {
       base.OnResume();
@@ -839,6 +1036,7 @@ namespace keepass2android.modern
       ModernSyncStatusTracker.StatusChanged += OnSyncStatusChanged;
       RebuildVaultData();
       UpdateSyncIndicator(animateTransitions: false);
+      SyncAutoCheckToggleState();
       _tabletDetailRenderer?.ResumeLiveUpdates();
     }
 
@@ -853,6 +1051,7 @@ namespace keepass2android.modern
 
     protected override void OnDestroy()
     {
+      CancelAutoUpdateCheck();
       ModernSyncStatusTracker.StatusChanged -= OnSyncStatusChanged;
       StopSyncAnimator();
       _tabletDetailRenderer?.ScrubSensitiveState();

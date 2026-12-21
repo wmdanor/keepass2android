@@ -24,6 +24,7 @@
     <Compile Include="..\keepass2android-app\modern\Core\ModernVaultFilterEngine.cs" Link="Core\ModernVaultFilterEngine.cs" />
     <Compile Include="..\keepass2android-app\modern\Core\ModernSshKeyHelper.cs" Link="Core\ModernSshKeyHelper.cs" />
     <Compile Include="..\keepass2android-app\modern\Core\ModernSftpVaultKeyHelper.cs" Link="Core\ModernSftpVaultKeyHelper.cs" />
+    <Compile Include="..\keepass2android-app\modern\Core\ModernReleaseUpdateHelper.cs" Link="Core\ModernReleaseUpdateHelper.cs" />
   </ItemGroup>
 
 </Project>
