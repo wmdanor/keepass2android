@@ -45,6 +45,27 @@ namespace keepass2android.modern.Core
     FolderAsc
   }
 
+  /// <summary>
+  /// Converts the item list sort order to and from its stored preference value. Names are stored
+  /// instead of numbers, so reordering the enum cannot change a saved choice.
+  /// </summary>
+  public static class ModernSortOrderSetting
+  {
+    public const ModernSortOrder Default = ModernSortOrder.TitleAsc;
+
+    public static string ToStoredValue(ModernSortOrder order) => order.ToString();
+
+    public static ModernSortOrder FromStoredValue(string? stored)
+    {
+      foreach (ModernSortOrder order in Enum.GetValues<ModernSortOrder>())
+      {
+        if (string.Equals(ToStoredValue(order), stored, StringComparison.Ordinal))
+          return order;
+      }
+      return Default;
+    }
+  }
+
   public sealed class ModernVaultFilter
   {
     public ModernFilterKind Kind { get; set; } = ModernFilterKind.AllItems;

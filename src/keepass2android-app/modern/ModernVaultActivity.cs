@@ -68,7 +68,6 @@ namespace keepass2android.modern
     private const string StateBrowseTagKey = "modern_browse_tag";
     private const string StateBrowseExtraModeKey = "modern_browse_extra_mode";
     private const string StateFolderUuidKey = "modern_folder_uuid";
-    private const string StateSortOrderKey = "modern_sort_order";
     private const string StateQueryKey = "modern_query";
     private const long DoubleTapThresholdMs = 650;
 
@@ -106,7 +105,7 @@ namespace keepass2android.modern
 
     private VaultTab _activeTab = VaultTab.Items;
     private string _searchQuery = string.Empty;
-    private ModernSortOrder _sortOrder = ModernSortOrder.TitleAsc;
+    private ModernSortOrder _sortOrder = ModernSortOrderSetting.Default;
 
     private ModernFilterKind _itemsChipKind = ModernFilterKind.AllItems;
     private string? _itemsChipTemplateIdOrName;
@@ -250,6 +249,8 @@ namespace keepass2android.modern
       SetContentView(Resource.Layout.modern_vault);
       SetResult(KeePass.ExitNormal);
 
+      _sortOrder = UiInterfacePreference.GetSortOrder(this);
+
       if (savedInstanceState != null)
       {
         AppTask = AppTask.GetTaskInOnCreate(savedInstanceState, Intent);
@@ -263,7 +264,6 @@ namespace keepass2android.modern
         _browseTemplateIdOrName = savedInstanceState.GetString(StateBrowseTemplateKey);
         _browseTagName = savedInstanceState.GetString(StateBrowseTagKey);
         _browseExtraHealthMode = (ExtraHealthFilterMode)savedInstanceState.GetInt(StateBrowseExtraModeKey, 0);
-        _sortOrder = (ModernSortOrder)savedInstanceState.GetInt(StateSortOrderKey, 0);
         _searchQuery = savedInstanceState.GetString(StateQueryKey) ?? string.Empty;
         string? folderHex = savedInstanceState.GetString(StateFolderUuidKey);
         _currentFolder = ResolveGroupFromHex(folderHex) ?? App.Kp2a.CurrentDb.Root;
@@ -1076,7 +1076,6 @@ namespace keepass2android.modern
       outState.PutString(StateBrowseTemplateKey, _browseTemplateIdOrName);
       outState.PutString(StateBrowseTagKey, _browseTagName);
       outState.PutInt(StateBrowseExtraModeKey, (int)_browseExtraHealthMode);
-      outState.PutInt(StateSortOrderKey, (int)_sortOrder);
       outState.PutString(StateQueryKey, _searchQuery);
       if (_currentFolder != null)
         outState.PutString(StateFolderUuidKey, _currentFolder.Uuid.ToHexString());
@@ -2409,6 +2408,7 @@ namespace keepass2android.modern
           .SetSingleChoiceItems(names, Math.Max(0, checkedIdx), (s, args) =>
           {
             _sortOrder = orders[args.Which];
+            UiInterfacePreference.SetSortOrder(this, _sortOrder);
             RenderActiveTab();
             ((Dialog?)s)?.Dismiss();
           })

@@ -18,6 +18,7 @@
 using System;
 using Android.Content;
 using Android.Preferences;
+using keepass2android.modern.Core;
 
 namespace keepass2android.modern
 {
@@ -25,6 +26,7 @@ namespace keepass2android.modern
   {
     public const string ModernValue = "modern";
     public const string ClassicValue = "classic";
+    private const string KeySortOrder = "modern_sort_order";
 
     public static bool IsModern(Context context)
     {
@@ -74,6 +76,22 @@ namespace keepass2android.modern
         return;
 
       editor.PutBoolean(key, compact);
+      editor.Commit();
+    }
+
+    public static ModernSortOrder GetSortOrder(Context context)
+    {
+      var prefs = PreferenceManager.GetDefaultSharedPreferences(context);
+      return ModernSortOrderSetting.FromStoredValue(prefs?.GetString(KeySortOrder, null));
+    }
+
+    public static void SetSortOrder(Context context, ModernSortOrder order)
+    {
+      var editor = PreferenceManager.GetDefaultSharedPreferences(context)?.Edit();
+      if (editor == null)
+        return;
+
+      editor.PutString(KeySortOrder, ModernSortOrderSetting.ToStoredValue(order));
       editor.Commit();
     }
   }

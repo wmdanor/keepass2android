@@ -140,5 +140,28 @@ namespace Kp2aModern.Tests
       Assert.Equal("Template", ModernVaultFilterEngine.ResolveTemplateDisplayName(null, templates));
       Assert.Equal("Template", ModernVaultFilterEngine.ResolveTemplateDisplayName("   ", templates));
     }
+
+    [Theory]
+    [InlineData(ModernSortOrder.TitleAsc, "TitleAsc")]
+    [InlineData(ModernSortOrder.TitleDesc, "TitleDesc")]
+    [InlineData(ModernSortOrder.ModifiedDesc, "ModifiedDesc")]
+    [InlineData(ModernSortOrder.CreatedDesc, "CreatedDesc")]
+    [InlineData(ModernSortOrder.FolderAsc, "FolderAsc")]
+    public void SortOrderSetting_RoundTripsThroughStableStoredValue(ModernSortOrder order, string stored)
+    {
+      Assert.Equal(stored, ModernSortOrderSetting.ToStoredValue(order));
+      Assert.Equal(order, ModernSortOrderSetting.FromStoredValue(stored));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("2")]
+    [InlineData("99")]
+    [InlineData("RemovedOrder")]
+    public void SortOrderSetting_FallsBackToTitleForUnknownValue(string? stored)
+    {
+      Assert.Equal(ModernSortOrder.TitleAsc, ModernSortOrderSetting.FromStoredValue(stored));
+    }
   }
 }
