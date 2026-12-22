@@ -89,8 +89,15 @@ namespace keepass2android.services
         outputFields.TryAdd(ChooseForAutofillActivity.GetKp2aKeyFromHint(p.Key), p.Value.ValueToString());
 
       }
-      if (query != null)
+      if (!string.IsNullOrEmpty(query?.WebDomain))
+      {
         outputFields.TryAdd(PwDefs.UrlField, query.WebDomain);
+      }
+      else if (!string.IsNullOrEmpty(query?.PackageName) && !CompatBrowsers.Contains(query.PackageName))
+      {
+        // Never link a browser itself: the login would be suggested on every website whose domain is unknown
+        outputFields.TryAdd("AndroidApp1", query.PackageNameWithPseudoSchema);
+      }
 
       JSONObject jsonOutput = new JSONObject(outputFields);
       var jsonOutputStr = jsonOutput.ToString();

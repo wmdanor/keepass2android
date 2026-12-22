@@ -79,6 +79,8 @@ namespace keepass2android.modern
 
     private readonly Dictionary<string, DraftValue> _draftStrings = new Dictionary<string, DraftValue>(StringComparer.Ordinal);
     private readonly List<CustomFieldRow> _customRows = new List<CustomFieldRow>();
+    private readonly List<LinkRow> _links = new List<LinkRow>();
+    private bool _linksChanged;
     private readonly Dictionary<string, ProtectedBinary> _binaries = new Dictionary<string, ProtectedBinary>(StringComparer.Ordinal);
 
     private string _totpUriValue = string.Empty;
@@ -101,6 +103,7 @@ namespace keepass2android.modern
     private Button _templateBtn = null!;
     private LinearLayout _fieldsContainer = null!;
     private LinearLayout _customFieldsContainer = null!;
+    private LinearLayout _linksContainer = null!;
     private EditText _notesEdit = null!;
     private View _tagsContainer = null!;
     private EditText _tagsEdit = null!;
@@ -165,10 +168,22 @@ namespace keepass2android.modern
       public string Key { get; set; } = string.Empty;
       public string Value { get; set; } = string.Empty;
       public bool IsProtected { get; set; }
-      public bool IsAdditionalUrl { get; set; }
       public EditText? KeyEdit { get; set; }
       public EditText? ValueEdit { get; set; }
       public CheckBox? ProtectCb { get; set; }
+    }
+
+    private sealed class LinkRow
+    {
+      public LinkRow(EntryLink link)
+      {
+        Link = link;
+        OriginalValue = link.Value;
+      }
+
+      public EntryLink Link { get; }
+      public string OriginalValue { get; }
+      public EditText? ValueEdit { get; set; }
     }
 
     public ModernEntryEditActivity()
@@ -330,6 +345,7 @@ namespace keepass2android.modern
       _templateBtn = FindViewById<Button>(Resource.Id.modern_edit_template_btn)!;
       _fieldsContainer = FindViewById<LinearLayout>(Resource.Id.modern_edit_fields_container)!;
       _customFieldsContainer = FindViewById<LinearLayout>(Resource.Id.modern_edit_custom_fields_container)!;
+      _linksContainer = FindViewById<LinearLayout>(Resource.Id.modern_edit_links_container)!;
       _notesEdit = FindViewById<EditText>(Resource.Id.modern_edit_notes)!;
       _tagsContainer = FindViewById(Resource.Id.modern_edit_tags_container)!;
       _tagsEdit = FindViewById<EditText>(Resource.Id.modern_edit_tags)!;
@@ -363,28 +379,20 @@ namespace keepass2android.modern
         {
           Key = string.Empty,
           Value = string.Empty,
-          IsProtected = false,
-          IsAdditionalUrl = false
+          IsProtected = false
         });
         _modified = true;
         RebuildCustomRows();
       };
 
-      FindViewById<Button>(Resource.Id.btn_add_additional_url)!.Click += (s, e) =>
+      FindViewById<Button>(Resource.Id.btn_add_link)!.Click += (s, e) =>
       {
-        SyncCustomRowsFromUi();
-        int idx = 1;
-        while (_customRows.Any(r => string.Equals(r.Key, ModernTemplateSchema.AdditionalUrlPrefix + idx, StringComparison.OrdinalIgnoreCase)))
-          idx++;
-        _customRows.Add(new CustomFieldRow
-        {
-          Key = ModernTemplateSchema.AdditionalUrlPrefix + idx,
-          Value = "https://",
-          IsProtected = false,
-          IsAdditionalUrl = true
-        });
+        SyncLinksFromUi();
+        _links.Add(new LinkRow(new EntryLink()));
+        _linksChanged = true;
         _modified = true;
-        RebuildCustomRows();
+        RebuildLinkRows();
+        _links[_links.Count - 1].ValueEdit?.RequestFocus();
       };
 
       FindViewById<Button>(Resource.Id.btn_modern_attach_file)!.Click += (s, e) => LaunchAttachFilePicker();
@@ -820,7 +828,7 @@ namespace keepass2android.modern
           .ToList();
 
       var orderedCustom = CustomFieldOrderHelper.OrderKeys(
-          rawCustomKeys.Where(k => !ModernTemplateSchema.IsAdditionalUrlAttributeKey(k)),
+          rawCustomKeys.Where(k => !EntryLinkFields.IsLinkKey(k) && !EntryLinkFields.IsAppSignatureKey(k)),
           entry.CustomData.Get(ModernTemplateSchema.CustomFieldOrderKey));
 
       foreach (string k in orderedCustom)
@@ -830,23 +838,27 @@ namespace keepass2android.modern
         {
           Key = k,
           Value = dv.Value,
-          IsProtected = dv.IsProtected,
-          IsAdditionalUrl = false
+          IsProtected = dv.IsProtected
         });
       }
 
-      foreach (string k in rawCustomKeys.Where(ModernTemplateSchema.IsAdditionalUrlAttributeKey).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
-      {
-        var dv = _draftStrings[k];
-        _customRows.Add(new CustomFieldRow
-        {
-          Key = k,
-          Value = dv.Value,
-          IsProtected = dv.IsProtected,
-          IsAdditionalUrl = true
-        });
-      }
+      LoadLinksFromDraft(schemaKeys);
     }
+
+    private void LoadLinksFromDraft(HashSet<string> schemaKeys)
+    {
+      _links.Clear();
+      _links.AddRange(EntryLinkFields.Read(GetDraftLinkFields(schemaKeys)).Select(l => new LinkRow(l)));
+      _linksChanged = false;
+    }
+
+    /// <summary>
+    /// Returns the saved fields of linked websites and apps, without those which are shown as template fields.
+    /// </summary>
+    private Dictionary<string, ModernStringValue> GetDraftLinkFields(ICollection<string> primaryKeys) =>
+        _draftStrings
+            .Where(d => (EntryLinkFields.IsLinkKey(d.Key) || EntryLinkFields.IsAppSignatureKey(d.Key)) && !primaryKeys.Contains(d.Key))
+            .ToDictionary(d => d.Key, d => new ModernStringValue { Value = d.Value.Value, IsProtected = d.Value.IsProtected });
 
     private void PopulateAllUi(Database db)
     {
@@ -866,6 +878,7 @@ namespace keepass2android.modern
       UpdateExpiryButton();
 
       RebuildPrimaryFields();
+      RebuildLinkRows();
       RebuildCustomRows();
       UpdateTotpSummaryUi();
       RebuildBinariesUi();
@@ -1004,6 +1017,8 @@ namespace keepass2android.modern
             && kvp.Key != ModernTemplateSchema.RememberCmdExecKey
             && !ModernTemplateSchema.IsTotpAttributeKey(kvp.Key)
             && !ModernTemplateSchema.IsPasskeyAttributeKey(kvp.Key)
+            && !EntryLinkFields.IsLinkKey(kvp.Key)
+            && !EntryLinkFields.IsAppSignatureKey(kvp.Key)
             && !string.IsNullOrEmpty(kvp.Value.Value)
             && !_customRows.Any(r => string.Equals(r.Key, kvp.Key, StringComparison.Ordinal)))
         {
@@ -1011,8 +1026,7 @@ namespace keepass2android.modern
           {
             Key = kvp.Key,
             Value = kvp.Value.Value,
-            IsProtected = kvp.Value.IsProtected,
-            IsAdditionalUrl = ModernTemplateSchema.IsAdditionalUrlAttributeKey(kvp.Key)
+            IsProtected = kvp.Value.IsProtected
           });
         }
       }
@@ -1020,9 +1034,17 @@ namespace keepass2android.modern
       // Remove custom rows that are now promoted into primary template fields
       _customRows.RemoveAll(r => newSchemaKeys.Contains(r.Key) && !string.IsNullOrEmpty(r.Key));
 
+      SyncLinksFromUi();
+      _links.RemoveAll(r => r.Link.Key != null && newSchemaKeys.Contains(r.Link.Key));
+      _links.AddRange(EntryLinkFields.Read(GetDraftLinkFields(newSchemaKeys))
+          .Where(l => !_links.Any(r => r.Link.Key == l.Key))
+          .Select(l => new LinkRow(l))
+          .ToList());
+
       _modified = true;
       UpdateTemplateButton(db);
       RebuildPrimaryFields();
+      RebuildLinkRows();
       RebuildCustomRows();
       UpdateTotpSummaryUi();
       RebuildBinariesUi();
@@ -1249,6 +1271,99 @@ namespace keepass2android.modern
       }
     }
 
+    private void SyncLinksFromUi()
+    {
+      foreach (var row in _links)
+      {
+        if (row.ValueEdit != null)
+          row.Link.Value = row.ValueEdit.Text?.Trim() ?? string.Empty;
+      }
+    }
+
+    private void RebuildLinkRows()
+    {
+      _linksContainer.RemoveAllViews();
+      foreach (var row in _links)
+      {
+        var link = row.Link;
+        var card = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        card.SetBackgroundResource(Resource.Drawable.modern_search_bar_bg);
+        int pad = Dp(10);
+        card.SetPadding(pad, pad, pad, pad);
+
+        if (link.Key != null)
+        {
+          var label = new TextView(this)
+          {
+            Text = link.IsApp
+                ? GetString(link.IsVerifiedApp ? Resource.String.modern_link_app_verified : Resource.String.modern_link_app)
+                : EntryLinkFields.GetCustomLabel(link.Key) ?? GetString(Resource.String.modern_link_website),
+            TextSize = 12f
+          };
+          label.SetTextColor(ColorToken(Resource.Color.modern_text_secondary));
+          card.AddView(label);
+        }
+
+        var valueRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        valueRow.SetGravity(GravityFlags.CenterVertical);
+
+        row.ValueEdit = null;
+        if (link.IsApp)
+        {
+          // A package name is no text to correct by hand. To link another app, this one can be removed.
+          var value = new TextView(this) { Text = link.Value, TextSize = 14f };
+          value.SetTextColor(ColorToken(Resource.Color.modern_text_primary));
+          valueRow.AddView(value, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+        }
+        else
+        {
+          var valueEdit = ModernUiWidgets.CreateInputBox(
+              this,
+              link.Value,
+              GetString(Resource.String.modern_link_hint),
+              textSizeSp: 14f,
+              onAltSurface: true);
+          valueEdit.InputType = InputTypes.ClassText | InputTypes.TextVariationUri;
+          ApplyCustomValueProtection(valueEdit, link.IsProtected);
+          valueEdit.FocusChange += (s, e) => ApplyCustomValueProtection(valueEdit, link.IsProtected);
+          valueEdit.TextChanged += (s, e) =>
+          {
+            _linksChanged = true;
+            _modified = true;
+          };
+          row.ValueEdit = valueEdit;
+          valueRow.AddView(valueEdit, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+        }
+
+        var removeBtn = ModernUiWidgets.CreateButton(
+            this,
+            "✕",
+            ModernButtonVariant.Danger,
+            textSizeSp: 12f,
+            minHeightDp: 34,
+            horizPadDp: 10);
+        removeBtn.ContentDescription = GetString(Resource.String.modern_link_remove);
+        removeBtn.Click += (s, e) =>
+        {
+          SyncLinksFromUi();
+          _links.Remove(row);
+          // Otherwise the link would be back after choosing another template
+          if (link.Key != null)
+            _draftStrings.Remove(link.Key);
+          _linksChanged = true;
+          _modified = true;
+          RebuildLinkRows();
+        };
+        valueRow.AddView(removeBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginStart = Dp(4) });
+
+        card.AddView(valueRow);
+        _linksContainer.AddView(card, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+        {
+          BottomMargin = Dp(8)
+        });
+      }
+    }
+
     private void RebuildCustomRows()
     {
       _customFieldsContainer.RemoveAllViews();
@@ -1275,36 +1390,33 @@ namespace keepass2android.modern
         rowModel.KeyEdit = keyEdit;
         topRow.AddView(keyEdit, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
 
-        if (!rowModel.IsAdditionalUrl)
+        var upBtn = CreateInlineBtn(GetString(Resource.String.modern_move_up), primary: false);
+        upBtn.Enabled = rowIdx > 0;
+        upBtn.Click += (s, e) =>
         {
-          var upBtn = CreateInlineBtn(GetString(Resource.String.modern_move_up), primary: false);
-          upBtn.Enabled = rowIdx > 0;
-          upBtn.Click += (s, e) =>
+          if (rowIdx > 0)
           {
-            if (rowIdx > 0)
-            {
-              SyncCustomRowsFromUi();
-              (_customRows[rowIdx - 1], _customRows[rowIdx]) = (_customRows[rowIdx], _customRows[rowIdx - 1]);
-              _modified = true;
-              RebuildCustomRows();
-            }
-          };
-          topRow.AddView(upBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginStart = Dp(4) });
+            SyncCustomRowsFromUi();
+            (_customRows[rowIdx - 1], _customRows[rowIdx]) = (_customRows[rowIdx], _customRows[rowIdx - 1]);
+            _modified = true;
+            RebuildCustomRows();
+          }
+        };
+        topRow.AddView(upBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginStart = Dp(4) });
 
-          var downBtn = CreateInlineBtn(GetString(Resource.String.modern_move_down), primary: false);
-          downBtn.Enabled = rowIdx < _customRows.Count - 1;
-          downBtn.Click += (s, e) =>
+        var downBtn = CreateInlineBtn(GetString(Resource.String.modern_move_down), primary: false);
+        downBtn.Enabled = rowIdx < _customRows.Count - 1;
+        downBtn.Click += (s, e) =>
+        {
+          if (rowIdx < _customRows.Count - 1)
           {
-            if (rowIdx < _customRows.Count - 1)
-            {
-              SyncCustomRowsFromUi();
-              (_customRows[rowIdx + 1], _customRows[rowIdx]) = (_customRows[rowIdx], _customRows[rowIdx + 1]);
-              _modified = true;
-              RebuildCustomRows();
-            }
-          };
-          topRow.AddView(downBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginStart = Dp(4) });
-        }
+            SyncCustomRowsFromUi();
+            (_customRows[rowIdx + 1], _customRows[rowIdx]) = (_customRows[rowIdx], _customRows[rowIdx + 1]);
+            _modified = true;
+            RebuildCustomRows();
+          }
+        };
+        topRow.AddView(downBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginStart = Dp(4) });
 
         var delBtn = ModernUiWidgets.CreateButton(
             this,
@@ -1334,26 +1446,21 @@ namespace keepass2android.modern
             "Value",
             textSizeSp: 14f,
             onAltSurface: true);
-        valEdit.InputType = rowModel.IsAdditionalUrl
-            ? (InputTypes.ClassText | InputTypes.TextVariationUri)
-            : (InputTypes.ClassText | InputTypes.TextFlagMultiLine);
+        valEdit.InputType = InputTypes.ClassText | InputTypes.TextFlagMultiLine;
         BindCustomValueMask(rowModel, valEdit);
         valEdit.TextChanged += (s, e) => { _modified = true; };
         rowModel.ValueEdit = valEdit;
         valRow.AddView(valEdit, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
 
-        if (!rowModel.IsAdditionalUrl)
+        var protCb = new CheckBox(this) { Text = "Protected", Checked = rowModel.IsProtected, TextSize = 11f };
+        ModernUiWidgets.StyleCheckBox(this, protCb);
+        protCb.CheckedChange += (s, e) =>
         {
-          var protCb = new CheckBox(this) { Text = "Protected", Checked = rowModel.IsProtected, TextSize = 11f };
-          ModernUiWidgets.StyleCheckBox(this, protCb);
-          protCb.CheckedChange += (s, e) =>
-          {
-            _modified = true;
-            ApplyCustomValueProtection(valEdit, e.IsChecked);
-          };
-          rowModel.ProtectCb = protCb;
-          valRow.AddView(protCb, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginStart = Dp(6) });
-        }
+          _modified = true;
+          ApplyCustomValueProtection(valEdit, e.IsChecked);
+        };
+        rowModel.ProtectCb = protCb;
+        valRow.AddView(protCb, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginStart = Dp(6) });
 
         card.AddView(valRow);
         _customFieldsContainer.AddView(card, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
@@ -1565,7 +1672,17 @@ namespace keepass2android.modern
         return;
       }
 
-      var seenCustomKeys = new HashSet<string>(StringComparer.Ordinal);
+      SyncLinksFromUi();
+      foreach (var row in _links)
+      {
+        if (!EntryLinkFields.IsAcceptedEdit(row.OriginalValue, row.Link))
+        {
+          App.Kp2a.ShowMessage(this, GetString(Resource.String.modern_link_invalid, row.Link.Value), MessageSeverity.Error);
+          return;
+        }
+      }
+
+      var seenCustomKeys = new HashSet<string>(_links.Where(r => r.Link.Key != null).Select(r => r.Link.Key!), StringComparer.Ordinal);
       foreach (var r in _customRows)
       {
         if (string.IsNullOrWhiteSpace(r.Key))
@@ -1712,10 +1829,16 @@ namespace keepass2android.modern
         if (string.IsNullOrWhiteSpace(r.Key))
           continue;
         entry.Strings.Set(r.Key, new ProtectedString(r.IsProtected, r.Value));
-        if (!r.IsAdditionalUrl)
-          orderedCustomKeys.Add(r.Key);
+        orderedCustomKeys.Add(r.Key);
       }
       ModernTemplateDbAdapter.SetCustomFieldOrder(entry, orderedCustomKeys);
+
+      // Linked websites and apps
+      var linkFields = GetDraftLinkFields(primaryKeys);
+      if (_linksChanged)
+        linkFields = EntryLinkFields.Write(linkFields, _links.Select(r => r.Link), entry.Strings.GetKeys());
+      foreach (var field in linkFields)
+        entry.Strings.Set(field.Key, new ProtectedString(field.Value.IsProtected, field.Value.Value));
 
       // Tags, Override URL, Expiry, Binaries
       if (db.DatabaseFormat.SupportsTags)

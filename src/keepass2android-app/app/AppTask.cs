@@ -983,7 +983,10 @@ namespace keepass2android
     {
       if (Url != null)
       {
-        Util.SetNextFreeUrlField(newEntry, Url);
+        if (!Url.StartsWith(KeePass.AndroidAppScheme) && String.IsNullOrEmpty(newEntry.Strings.ReadSafe(PwDefs.UrlField)))
+          newEntry.Strings.Set(PwDefs.UrlField, new ProtectedString(false, Url));
+        else
+          Util.SetNextFreeUrlField(newEntry, Url);
       }
       if (AllFields != null)
       {

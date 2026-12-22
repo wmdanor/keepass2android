@@ -100,8 +100,11 @@ namespace keepass2android
       return queryHost.EndsWith("." + entryHost, StringComparison.Ordinal) ? entryHost.Length : 0;
     }
 
+    /// <summary>
+    /// Returns the package name of an "androidapp://" link, or null if it is no such link.
+    /// </summary>
     // This is an identifier and no URL: Uri would change it to lower case, but package names are case-sensitive
-    private static string? GetPackageName(string value)
+    public static string? GetPackageName(string value)
     {
       if (!value.StartsWith(AndroidAppScheme, StringComparison.OrdinalIgnoreCase))
         return null;

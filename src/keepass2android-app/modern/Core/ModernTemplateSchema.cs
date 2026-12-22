@@ -111,7 +111,6 @@ namespace keepass2android.modern.Core
     public const string SpecialExpDateKey = "@exp_date";
     public const string SpecialConfirmType = "@confirm";
     public const string Kp2aTemplateIdKey = "KP2A_TemplateId";
-    public const string AdditionalUrlPrefix = "KP2A_URL_";
     public const string RememberCmdExecKey = "KPH: RememberCmdExec";
 
     public const string BuiltInPrefix = "builtin:";
@@ -169,41 +168,6 @@ namespace keepass2android.modern.Core
           || key.StartsWith("KPXC_PASSKEY_", StringComparison.Ordinal);
     }
 
-    public static bool IsAdditionalUrlAttributeKey(string? key)
-    {
-      if (string.IsNullOrEmpty(key))
-        return false;
-
-      return !IsStandardFieldKey(key) && key.Contains(AdditionalUrlPrefix, StringComparison.Ordinal);
-    }
-
-    public static string FormatAdditionalUrlLabel(string? key)
-    {
-      if (string.IsNullOrWhiteSpace(key))
-        return "URL";
-
-      string trimmed = key.Trim();
-      if (trimmed.StartsWith(AdditionalUrlPrefix, StringComparison.Ordinal))
-      {
-        string suffix = trimmed.Substring(AdditionalUrlPrefix.Length).Trim();
-        if (string.IsNullOrEmpty(suffix))
-          return "URL";
-
-        bool allDigits = true;
-        for (int i = 0; i < suffix.Length; i++)
-        {
-          if (!char.IsDigit(suffix[i]))
-          {
-            allDigits = false;
-            break;
-          }
-        }
-        return allDigits ? $"URL {suffix}" : suffix;
-      }
-
-      return trimmed;
-    }
-
     public static bool IsFieldVisibleKey(string? key)
     {
       if (string.IsNullOrEmpty(key))
@@ -214,7 +178,8 @@ namespace keepass2android.modern.Core
           && key != RememberCmdExecKey
           && key != Kp2aTemplateIdKey
           && !IsTotpAttributeKey(key)
-          && !IsAdditionalUrlAttributeKey(key);
+          && !EntryLinkFields.IsLinkKey(key)
+          && !EntryLinkFields.IsAppSignatureKey(key);
     }
 
     public static bool IsCustomFieldKey(string? key)
@@ -675,7 +640,8 @@ namespace keepass2android.modern.Core
         if (effectiveKey.StartsWith(TemplatePrefix, StringComparison.Ordinal)
             || IsTotpAttributeKey(effectiveKey)
             || IsPasskeyAttributeKey(effectiveKey)
-            || IsAdditionalUrlAttributeKey(effectiveKey)
+            || EntryLinkFields.IsLinkKey(effectiveKey)
+            || EntryLinkFields.IsAppSignatureKey(effectiveKey)
             || effectiveKey == Kp2aTemplateIdKey
             || effectiveKey == RememberCmdExecKey)
         {

@@ -197,8 +197,8 @@ namespace keepass2android.modern
       // 8. Custom Fields Card (untemplated custom keys + Override URL)
       AddCustomFieldsCard(host, resolvedFields, hasLiveTotp, hasPasskey);
 
-      // 9. Additional URLs Card (KP2A_URL_*)
-      AddAdditionalUrlsCard(host);
+      // 9. Linked websites and apps, apart from the main URL
+      AddLinksCard(host, attrs);
 
       // 10. Notes Card
       string rawNotes = _entry.Strings.ReadSafe(PwDefs.NotesField);
@@ -788,7 +788,7 @@ namespace keepass2android.modern
           continue;
         if (ModernTemplateSchema.IsPasskeyAttributeKey(item.Key))
           continue;
-        if (ModernTemplateSchema.IsAdditionalUrlAttributeKey(item.Key))
+        if (EntryLinkFields.IsLinkKey(item.Key) || EntryLinkFields.IsAppSignatureKey(item.Key))
           continue;
         if (item.FieldType != ModernFieldType.Divider && string.IsNullOrEmpty(item.Value))
           continue;
@@ -1143,7 +1143,6 @@ namespace keepass2android.modern
       var customItems = resolvedFields
           .Where(f => f.IsCustom && !f.FromTemplate
               && f.FieldType != ModernFieldType.Divider
-              && !ModernTemplateSchema.IsAdditionalUrlAttributeKey(f.Key)
               && !(hasLiveTotp && ModernTemplateSchema.IsTotpAttributeKey(f.Key))
               && !(hasPasskey && ModernTemplateSchema.IsPasskeyAttributeKey(f.Key))
               && !string.IsNullOrEmpty(f.Value))
@@ -1173,26 +1172,24 @@ namespace keepass2android.modern
       host.AddView(card, CardLayoutParams());
     }
 
-    private void AddAdditionalUrlsCard(LinearLayout host)
+    private void AddLinksCard(LinearLayout host, IReadOnlyDictionary<string, ModernStringValue> attributes)
     {
-      var urls = _entry.Strings.GetKeys()
-          .Where(ModernTemplateSchema.IsAdditionalUrlAttributeKey)
-          .OrderBy(k => k, StringComparer.OrdinalIgnoreCase)
-          .Select(k => new KeyValuePair<string, string>(k, _entry.Strings.ReadSafe(k)))
-          .Where(kv => !string.IsNullOrEmpty(kv.Value))
-          .ToList();
-
-      if (urls.Count == 0)
+      var links = EntryLinkFields.Read(attributes);
+      if (links.Count == 0)
         return;
 
       var card = CreateCardContainer();
-      card.AddView(CreateSectionHeader(_activity.GetString(Resource.String.modern_additional_urls)));
+      card.AddView(CreateSectionHeader(_activity.GetString(Resource.String.modern_websites_and_apps)));
 
-      for (int i = 0; i < urls.Count; i++)
+      for (int i = 0; i < links.Count; i++)
       {
         if (i > 0)
           card.AddView(CreateDividerView());
-        AddFieldRow(card, ModernTemplateSchema.FormatAdditionalUrlLabel(urls[i].Key), urls[i].Value, isProtected: false, isUrl: true);
+        var link = links[i];
+        string label = link.IsApp
+            ? _activity.GetString(link.IsVerifiedApp ? Resource.String.modern_link_app_verified : Resource.String.modern_link_app)
+            : EntryLinkFields.GetCustomLabel(link.Key) ?? _activity.GetString(Resource.String.modern_link_website);
+        AddFieldRow(card, label, link.Value, link.IsProtected, isUrl: !link.IsApp && !link.IsProtected);
       }
 
       host.AddView(card, CardLayoutParams());

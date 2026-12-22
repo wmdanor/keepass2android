@@ -22,6 +22,7 @@
 using System.Net;
 using System.Text.Json;
 using KeePassLib;
+using keepass2android.modern.Core;
 using Org.Json;
 
 namespace keepass2android.services.Kp2aCredentialProvider
@@ -190,15 +191,18 @@ namespace keepass2android.services.Kp2aCredentialProvider
     public const string AppSignatureField = "AndroidApp Signature";
     private const string SignatureDelimiter = "##SIG##";
 
-    private static string Suffix(int position) => position > 0 ? "_" + position : "";
-
     public static List<PrivilegedApp> GetPinnedApps(PwEntry entry)
     {
       var result = new List<PrivilegedApp>();
-      for (int position = 0; entry.Strings.Exists(AppIdField + Suffix(position)); position++)
+      // The numbers can have gaps, because apps can be removed from an entry
+      foreach (var appIdField in entry.Strings.GetKeys())
       {
-        var packageName = entry.Strings.ReadSafe(AppIdField + Suffix(position));
-        var fingerprints = entry.Strings.ReadSafe(AppSignatureField + Suffix(position))
+        var signatureField = EntryLinkFields.GetAppSignatureKey(appIdField);
+        if (signatureField == null)
+          continue;
+
+        var packageName = entry.Strings.ReadSafe(appIdField);
+        var fingerprints = entry.Strings.ReadSafe(signatureField)
           .Split(SignatureDelimiter, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         result.Add(new PrivilegedApp(packageName, fingerprints));
       }

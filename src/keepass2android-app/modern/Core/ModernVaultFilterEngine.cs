@@ -281,7 +281,7 @@ namespace keepass2android.modern.Core
           case "group":
             return entry.GroupName.Contains(arg, StringComparison.OrdinalIgnoreCase);
           case "url":
-            return entry.Url.Contains(arg, StringComparison.OrdinalIgnoreCase);
+            return entry.Url.Contains(arg, StringComparison.OrdinalIgnoreCase) || HasLinkContaining(entry, arg);
           case "user":
           case "username":
             return entry.Username.Contains(arg, StringComparison.OrdinalIgnoreCase);
@@ -323,8 +323,11 @@ namespace keepass2android.modern.Core
           return true;
       }
 
-      return false;
+      return HasLinkContaining(entry, token);
     }
+
+    private static bool HasLinkContaining(ModernVaultEntrySummary entry, string text) =>
+      EntryLinkFields.Read(entry.Attributes).Any(l => !l.IsProtected && l.Value.Contains(text, StringComparison.OrdinalIgnoreCase));
 
     public static List<ModernVaultEntrySummary> FilterAndSort(
         IEnumerable<ModernVaultEntrySummary> entries,
