@@ -1,4 +1,6 @@
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using keepass2android.modern.Core;
 using Xunit;
 
@@ -112,6 +114,51 @@ namespace Kp2aModern.Tests
       // an explicitly chosen key always works, and so does a vault without any enabled key
       Assert.Single(ModernSftpVaultKeyHelper.SelectCandidates(entries, "A2", "nas.home", "me"));
       Assert.Equal(2, ModernSftpVaultKeyHelper.SelectCandidates(entries.Skip(1), ModernSftpVaultKeyHelper.AutoSelector, "other", "me").Count);
+    }
+
+    [Theory]
+    [InlineData("correct horse", "correct horse", true)]
+    [InlineData("p\u00e4ssw\u00f6rd", "p\u00e4ssw\u00f6rd", true)]
+    [InlineData("correct horse", "Correct horse", false)]
+    [InlineData("correct horse", "correct horse ", false)]
+    [InlineData("correct horse", "", false)]
+    [InlineData("correct horse", null, false)]
+    public void MasterPasswordCheck_ComparesWithCurrentKey(string current, string? entered, bool expected)
+    {
+      byte[] keyData = SHA256.HashData(Encoding.UTF8.GetBytes(current));
+      Assert.Equal(expected, MasterPasswordCheck.Matches(keyData, entered));
+    }
+
+    [Fact]
+    public void MasterPasswordCheck_MissingKeyData_NeverMatches()
+    {
+      Assert.False(MasterPasswordCheck.Matches(null, ""));
+      Assert.False(MasterPasswordCheck.Matches(new byte[0], ""));
+    }
+
+    [Theory]
+    [InlineData("http://example.com/dav", true)]
+    [InlineData("HTTP://example.com:8080/db.kdbx", true)]
+    [InlineData("http://8.8.8.8/dav", true)]
+    [InlineData("http://172.32.0.1/", true)]
+    [InlineData("http://local.example.com/", true)]
+    [InlineData("http://[2001:4860:4860::8888]/", true)]
+    [InlineData("http://bad host/", true)]
+    [InlineData("https://example.com/dav", false)]
+    [InlineData("http://192.168.1.10/dav", false)]
+    [InlineData("http://10.0.0.5:5005/", false)]
+    [InlineData("http://172.16.4.1/", false)]
+    [InlineData("http://100.100.1.1/", false)]
+    [InlineData("http://[fd12::1]/", false)]
+    [InlineData("http://[::1]/", false)]
+    [InlineData("http://nas/dav", false)]
+    [InlineData("http://nas.local/dav", false)]
+    [InlineData("http://box.tail1234.ts.net/", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void Cleartext_WarnsOnlyForPublicHosts(string? url, bool expected)
+    {
+      Assert.Equal(expected, CleartextTransportPolicy.ShouldWarnForUrl(url));
     }
   }
 }

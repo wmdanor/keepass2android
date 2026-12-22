@@ -21,6 +21,8 @@ using Android.OS;
 using Android.Preferences;
 using Android.Widget;
 using keepass2android;
+using keepass2android.modern.Core;
+using KeePassLib.Keys;
 
 namespace keepass2android
 {
@@ -45,6 +47,11 @@ namespace keepass2android
 
       SetTitle(Resource.String.password_title);
 
+      // Without a master password (e.g. key file only) there is nothing to ask for
+      EditText currentPassView = (EditText)FindViewById(Resource.Id.pass_current_password);
+      if (!HasPassword(GetCurrentPasswordKey()))
+        currentPassView.Visibility = Android.Views.ViewStates.Gone;
+
       // Ok button
       Button okButton = (Button)FindViewById(Resource.Id.ok);
       okButton.Click += (sender, e) =>
@@ -53,6 +60,15 @@ namespace keepass2android
         if (!App.Kp2a.DatabaseIsUnlocked)
         {
           Cancel();
+          return;
+        }
+
+        KcpPassword currentKey = GetCurrentPasswordKey();
+        if (HasPassword(currentKey) && !MasterPasswordCheck.Matches(currentKey.KeyData.ReadData(), currentPassView.Text))
+        {
+          currentPassView.Text = "";
+          currentPassView.RequestFocus();
+          App.Kp2a.ShowMessage(Context, Resource.String.error_current_master_password, MessageSeverity.Error);
           return;
         }
 
@@ -97,6 +113,16 @@ namespace keepass2android
     }
 
 
+
+    private static KcpPassword GetCurrentPasswordKey()
+    {
+      return App.Kp2a.CurrentDb?.KpDatabase?.MasterKey?.GetUserKey<KcpPassword>();
+    }
+
+    private static bool HasPassword(KcpPassword key)
+    {
+      return key != null && !key.Password.IsEmpty;
+    }
 
     class AfterSave : OnOperationFinishedHandler
     {

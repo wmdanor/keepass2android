@@ -401,6 +401,7 @@ namespace keepass2android
     {
       // Start or update the notification icon service to reflect the current state
       var ctx = LocaleManager.LocalizedAppContext;
+      TaskRemovedLockService.Update(ctx);
       if ((DatabaseIsUnlocked || QuickLocked)
           && keepass2android.modern.ModernNotificationPreferences.IsVaultStatusNotificationEnabled(ctx))
       {
