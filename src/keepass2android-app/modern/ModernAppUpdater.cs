@@ -94,7 +94,7 @@ namespace keepass2android.modern
   }
 
   /// <summary>
-  /// Zero-third-party GitHub Releases updater for KP2A Modern (Net flavor only).
+  /// Zero-third-party GitHub Releases updater for KeePassWM (Net flavor only).
   /// Strictly pins repository <c>wmdanor/keepass2android</c>, validates HTTPS redirects against
   /// official GitHub release hosts, enforces SHA-256 digest equality, and verifies that the
   /// downloaded APK's package ID and signing certificate exactly match the currently installed
@@ -531,7 +531,7 @@ namespace keepass2android.modern
     private static string BuildUserAgent(string versionName)
     {
       string clean = string.IsNullOrWhiteSpace(versionName) ? "dev" : versionName.Replace(' ', '_');
-      return $"KP2A-Modern/{clean}";
+      return $"KeePassWM/{clean}";
     }
 #endif
 

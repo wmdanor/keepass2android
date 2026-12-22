@@ -128,7 +128,7 @@ jobs:
               -keyalg RSA \
               -keysize 2048 \
               -validity 10000 \
-              -dname "CN=KP2A Modern CI Ephemeral, O=Personal, C=US" \
+              -dname "CN=KeePassWM CI Ephemeral, O=Personal, C=US" \
               -storepass:env EPHEMERAL_PASS \
               -keypass:env EPHEMERAL_PASS >/dev/null 2>&1
             chmod 600 "$RUNNER_TEMP/ephemeral.keystore"
@@ -148,7 +148,7 @@ jobs:
           SHORT_SHA="$(git rev-parse --short=7 HEAD)"
           BUILD_NUM="${GITHUB_RUN_NUMBER}"
           VERSION_CODE="$((25800 + BUILD_NUM))"
-          RELEASE_VER="1.17-modern.${BUILD_NUM}"
+          RELEASE_VER="1.17-wm.${BUILD_NUM}"
           VERSION_NAME="${RELEASE_VER}+${SHORT_SHA}"
           RELEASE_TAG="v${RELEASE_VER}"
           {
@@ -164,19 +164,29 @@ jobs:
         run: |
           mkdir -p dist
           ./scripts/dev/build.sh Net Release apk true None false
-          cp -f src/keepass2android-app/bin/Release/net9.0-android/publish/keepass2android.modern-Signed.apk "dist/kp2a-modern-${RELEASE_VER}-arm64.apk"
+          cp -f src/keepass2android-app/bin/Release/net9.0-android/publish/io.github.wmdanor.keepasswm-Signed.apk "dist/keepasswm-${RELEASE_VER}-arm64.apk"
           ./scripts/dev/build.sh NoNet Release apk true None false
-          cp -f src/keepass2android-app/bin/Release/net9.0-android/publish/keepass2android.modern_nonet-Signed.apk "dist/kp2a-modern-offline-${RELEASE_VER}-arm64.apk"
+          cp -f src/keepass2android-app/bin/Release/net9.0-android/publish/io.github.wmdanor.keepasswm_nonet-Signed.apk "dist/keepasswm-offline-${RELEASE_VER}-arm64.apk"
           ls -lh dist/*.apk
           AAPT2="$(ls -1 "$ANDROID_SDK_ROOT/build-tools/"*/aapt2 | sort -V | tail -n 1)"
-          "$AAPT2" dump badging "dist/kp2a-modern-${RELEASE_VER}-arm64.apk" | head -n 1
-          "$AAPT2" dump badging "dist/kp2a-modern-offline-${RELEASE_VER}-arm64.apk" | head -n 1
+          "$AAPT2" dump badging "dist/keepasswm-${RELEASE_VER}-arm64.apk" | head -n 1
+          "$AAPT2" dump badging "dist/keepasswm-offline-${RELEASE_VER}-arm64.apk" | head -n 1
+          # The build replaces the app name in the inherited texts (modern/Branding.targets)
+          for apk in dist/*.apk; do
+            "$AAPT2" dump resources "$apk" > "$RUNNER_TEMP/resources.txt"
+            grep -qF '"Fill with KeePassWM"' "$RUNNER_TEMP/resources.txt"
+            grep -qF '"KeePassWM keyboard"' "$RUNNER_TEMP/resources.txt"
+            if grep -F '"Fill with Keepass2Android"' "$RUNNER_TEMP/resources.txt"; then
+              echo "::error::$apk still shows the name Keepass2Android."
+              exit 1
+            fi
+          done
           (cd dist && sha256sum *.apk)
 
       - name: Upload APK build artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: "kp2a-modern-${{ env.RELEASE_VER }}-arm64-apks"
+          name: "keepasswm-${{ env.RELEASE_VER }}-arm64-apks"
           path: dist/*.apk
 
       - name: Publish versioned GitHub Release
@@ -189,7 +199,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          PREV_TAG="$(git tag -l 'v1.17-modern.*' --sort=-v:refname | grep -Fxv "$RELEASE_TAG" | head -n 1 || true)"
+          PREV_TAG="$(git tag -l 'v1.17-wm.*' 'v1.17-modern.*' --sort=-v:refname | grep -Fxv "$RELEASE_TAG" | head -n 1 || true)"
           if [ -z "$PREV_TAG" ] && git rev-parse -q --verify "refs/tags/modern-ui-latest" >/dev/null 2>&1; then
             PREV_TAG="modern-ui-latest"
           fi
@@ -213,26 +223,26 @@ jobs:
             fi
             printf '\n### Changes in this build\n%s\n' "$CHANGES"
             printf '\n### Which APK should I install?\n'
-            printf -- '- **`kp2a-modern-%s-arm64.apk`** *(Recommended — Standard `Net` edition, `keepass2android.modern`)*:\n' "$RELEASE_VER"
+            printf -- '- **`keepasswm-%s-arm64.apk`** *(Recommended — Standard `Net` edition, `io.github.wmdanor.keepasswm`)*:\n' "$RELEASE_VER"
             printf '  Full-featured build supporting local files, SAF/Syncthing, cloud/WebDAV/SFTP/Drive/OneDrive sync, and camera TOTP QR scanning.\n'
-            printf -- '- **`kp2a-modern-offline-%s-arm64.apk`** *(Offline `NoNet` edition, `keepass2android.modern_nonet`)*:\n' "$RELEASE_VER"
+            printf -- '- **`keepasswm-offline-%s-arm64.apk`** *(Offline `NoNet` edition, `io.github.wmdanor.keepasswm_nonet`)*:\n' "$RELEASE_VER"
             printf '  Zero-internet-permission variant enforced by Android OS; opens local/SAF/Syncthing vaults only and omits the camera QR scanner.\n'
             printf '\nTo verify which version is installed on your phone, check **Tools** (bottom footer) or **Settings -> About**.\n'
             printf '\n### SHA-256 Checksums\n```text\n%s\n```\n' "$CHECKSUMS"
-            printf '\n> **Android 13+ tip:** If Autofill is grayed out as a "Restricted setting", open *Android Settings -> Apps -> KP2A Modern -> ⋮ -> Allow restricted settings*.\n'
+            printf '\n> **Android 13+ tip:** If Autofill is grayed out as a "Restricted setting", open *Android Settings -> Apps -> KeePassWM -> ⋮ -> Allow restricted settings*.\n'
           } > "$RUNNER_TEMP/release-notes.md"
 
           if gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" dist/*.apk --clobber -R "$GITHUB_REPOSITORY"
             gh release edit "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" \
               --latest \
-              --title "KP2A Modern ${RELEASE_VER} (${SHORT_SHA})" \
+              --title "KeePassWM ${RELEASE_VER} (${SHORT_SHA})" \
               --notes-file "$RUNNER_TEMP/release-notes.md"
           else
             gh release create "$RELEASE_TAG" dist/*.apk -R "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
               --latest \
-              --title "KP2A Modern ${RELEASE_VER} (${SHORT_SHA})" \
+              --title "KeePassWM ${RELEASE_VER} (${SHORT_SHA})" \
               --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
 
@@ -253,12 +263,12 @@ jobs:
           PR_SHORT_SHA="${PR_HEAD_SHA:0:7}"
           PR_TAG="pr-${PR_NUMBER}"
           PR_TITLE_SAFE="$(printf '%s' "$PR_TITLE" | tr '\r\n' '  ' | sed 's/[[:space:]]\+/ /g')"
-          NET_APK="kp2a-modern-pr-${PR_NUMBER}-arm64.apk"
-          NONET_APK="kp2a-modern-offline-pr-${PR_NUMBER}-arm64.apk"
+          NET_APK="keepasswm-pr-${PR_NUMBER}-arm64.apk"
+          NONET_APK="keepasswm-offline-pr-${PR_NUMBER}-arm64.apk"
 
           mkdir -p "$RUNNER_TEMP/pr-dist"
-          cp -f "dist/kp2a-modern-${RELEASE_VER}-arm64.apk" "$RUNNER_TEMP/pr-dist/${NET_APK}"
-          cp -f "dist/kp2a-modern-offline-${RELEASE_VER}-arm64.apk" "$RUNNER_TEMP/pr-dist/${NONET_APK}"
+          cp -f "dist/keepasswm-${RELEASE_VER}-arm64.apk" "$RUNNER_TEMP/pr-dist/${NET_APK}"
+          cp -f "dist/keepasswm-offline-${RELEASE_VER}-arm64.apk" "$RUNNER_TEMP/pr-dist/${NONET_APK}"
           CHECKSUMS="$(cd "$RUNNER_TEMP/pr-dist" && sha256sum *.apk)"
 
           NET_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${PR_TAG}/${NET_APK}"

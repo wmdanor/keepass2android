@@ -244,7 +244,7 @@ namespace keepass2android.modern.Core
     {
       string issuer = !string.IsNullOrWhiteSpace(config.Issuer)
           ? config.Issuer.Trim()
-          : (string.IsNullOrWhiteSpace(entryTitle) ? "Keepass2Android" : entryTitle.Trim());
+          : (string.IsNullOrWhiteSpace(entryTitle) ? "KeePassWM" : entryTitle.Trim());
       string account = !string.IsNullOrWhiteSpace(config.AccountName)
           ? config.AccountName.Trim()
           : (userName ?? string.Empty).Trim();
