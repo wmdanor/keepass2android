@@ -375,7 +375,7 @@ namespace keepass2android.modern
             GetString(isDivider ? Resource.String.modern_add_divider : Resource.String.modern_field_label_hint),
             textSizeSp: 14f,
             onAltSurface: true);
-        labelEdit.ImeOptions = Android.Views.InputMethods.ImeAction.Next;
+        ModernUiWidgets.SetImeAction(labelEdit, Android.Views.InputMethods.ImeAction.Next);
         rowModel.LabelEdit = labelEdit;
         headerRow.AddView(labelEdit, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
 

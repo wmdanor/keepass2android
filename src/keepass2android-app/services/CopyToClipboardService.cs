@@ -798,9 +798,10 @@ namespace keepass2android
 
       public override void Run()
       {
+        bool supersededByNewerCopy = _service._clearClipboardTask != this;
         String currentClip = Util.GetClipboard(_service);
         DoPostClear();
-        if (currentClip.Equals(_clearText))
+        if (keepass2android.modern.Core.ClipboardClearPolicy.ShouldClear(currentClip, _clearText, supersededByNewerCopy))
         {
           Util.CopyToClipboard(_service, "", false);
           DoPostWarn();

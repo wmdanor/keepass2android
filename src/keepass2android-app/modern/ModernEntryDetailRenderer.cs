@@ -755,6 +755,7 @@ namespace keepass2android.modern
 
         dialog.DismissEvent += (s, e) => _activeDialogs.Remove(dialog);
         _activeDialogs.Add(dialog);
+        Util.MakeSecureDialog(dialog, _activity);
         dialog.Show();
       }
       catch (Exception ex)
@@ -1551,21 +1552,7 @@ namespace keepass2android.modern
       App.Kp2a.ShowMessage(_activity, $"{label} copied", MessageSeverity.Info);
     }
 
-    private void LaunchUrlSafe(string rawUrl)
-    {
-      string url = rawUrl.Trim();
-      if (!url.Contains(':') || url.StartsWith("www.", StringComparison.OrdinalIgnoreCase))
-        url = "https://" + url;
-
-      try
-      {
-        Util.GotoUrl(_activity, url);
-      }
-      catch (ActivityNotFoundException)
-      {
-        App.Kp2a.ShowMessage(_activity, Resource.String.no_url_handler, MessageSeverity.Error);
-      }
-    }
+    private void LaunchUrlSafe(string rawUrl) => ModernUiWidgets.LaunchEntryUrl(_activity, rawUrl);
 
     private LinearLayout CreateCardContainer()
     {

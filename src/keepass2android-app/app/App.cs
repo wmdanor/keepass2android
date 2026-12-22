@@ -165,6 +165,7 @@ namespace keepass2android
     public void Lock(bool allowQuickUnlock = true, bool lockWasTriggeredByTimeout = false)
     {
       _lastUserVerificationElapsedMs = null;
+      keepass2android.modern.Core.PasswordHealthEvaluator.ClearCache();
       if (OpenDatabases.Any())
       {
         if (QuickUnlockEnabled && allowQuickUnlock &&

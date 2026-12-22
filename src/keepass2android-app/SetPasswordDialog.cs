@@ -49,6 +49,13 @@ namespace keepass2android
       Button okButton = (Button)FindViewById(Resource.Id.ok);
       okButton.Click += (sender, e) =>
       {
+        // The key of a QuickLocked database is still in memory, so it could be replaced without knowing the old one
+        if (!App.Kp2a.DatabaseIsUnlocked)
+        {
+          Cancel();
+          return;
+        }
+
         TextView passView = (TextView)FindViewById(Resource.Id.pass_password);
         String pass = passView.Text;
         TextView passConfView = (TextView)FindViewById(Resource.Id.pass_conf_password);
