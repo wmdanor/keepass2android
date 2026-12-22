@@ -169,7 +169,7 @@ namespace keepass2android.modern
 
         var infoCol = new LinearLayout(this) { Orientation = Orientation.Vertical };
         var nameTv = new TextView(this) { Text = tmpl.Name, TextSize = 15f };
-        nameTv.SetTypeface(null, TypefaceStyle.Bold);
+        nameTv.SetTypeface(Typeface.Create("sans-serif-medium", TypefaceStyle.Normal), TypefaceStyle.Normal);
         nameTv.SetTextColor(ColorToken(Resource.Color.modern_text_primary));
         infoCol.AddView(nameTv);
 

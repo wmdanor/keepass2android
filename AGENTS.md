@@ -32,6 +32,35 @@ origin/main                   # Upstream Keepass2Android history (unchanged)
 
 ---
 
+## Use Built-In and Proven Code First
+
+If a problem is already solved by the language's standard library, the platform, or a well-reviewed library already in this repository, **use that. Do not write your own version.** That code has been reviewed and attacked by far more people than ours ever will be. This applies to every change, including tests, scripts, and small helpers, and matters most for anything that touches untrusted input or secrets.
+
+Choose in this order:
+1. The standard library or the platform.
+2. What this repository already uses: KeePassLib, AndroidX, and the libraries already referenced by the project files.
+3. A new dependency, only when 1 and 2 cannot do the job and writing it by hand would be risky. It must be widely used, actively maintained, and license-compatible. Justify it in the PR description. Do not add a dependency for something a few clear lines can do.
+4. Hand-written code, only when none of the above fits. Say why in the PR description and cover edge cases and malformed input with tests.
+
+**Never hand-write these:**
+
+| Need | Use |
+| :--- | :--- |
+| URLs, hosts, query strings | `System.Uri`, `HttpUtility.ParseQueryString`; `Android.Net.Uri` for Android intents; `java.net.URI` in Java |
+| Encryption, key derivation, signatures, key storage | `System.Security.Cryptography`, KeePassLib, Android Keystore |
+| Random values for secrets, tokens, or nonces | `RandomNumberGenerator` or KeePassLib `CryptoRandom`, never `System.Random` |
+| Comparing secrets or digests | `CryptographicOperations.FixedTimeEquals` |
+| Hashes, Base64, hex | `SHA256.HashData`, `Convert.FromBase64String`, `Convert.ToHexString` |
+| JSON, XML | `System.Text.Json`, `XmlReader` / `XmlWriter` |
+| Paths, dates, versions | `System.IO.Path`, `DateTimeOffset`, `System.Version` |
+
+- Do not take structured formats apart with `split`, `indexOf`, `substring`, or a regex when a parser exists. Reject what the parser rejects instead of falling back to string handling.
+- Check a URL with the same parser that will later open it. Two parsers that disagree can let a bad address through.
+- When you touch code that breaks this rule, replace the hand-written part if it is in scope. Otherwise mention it in the PR description.
+- When reviewing or auditing, treat a hand-written version of any of the above as a finding.
+
+---
+
 ## Quick Commands
 
 | Task | Command |
@@ -56,7 +85,7 @@ origin/main                   # Upstream Keepass2Android history (unchanged)
   - `ModernUiWidgets.cs`, `UiInterfacePreference.cs`: Shared cohesive controls (`ModernFlowLayout`, rounded buttons/inputs, icon tinting) and Modern/Classic UI preference toggle.
 - **Cross-Platform UX & Releases**:
   - [`docs/CROSS_PLATFORM_UX_DECISIONS.md`](docs/CROSS_PLATFORM_UX_DECISIONS.md): Shared UX architecture contract with `wmdanor/keepassxc`.
-  - [`MODERN_UI.md`](MODERN_UI.md): User install guide, side-by-side package IDs (`keepass2android.modern` / `keepass2android.modern_nonet`), and immutable release convention (`v1.17-modern.<N>`).
+  - [`MODERN_UI.md`](MODERN_UI.md): User install guide, side-by-side package IDs (`io.github.wmdanor.keepasswm` / `io.github.wmdanor.keepasswm_nonet`), and immutable release convention (`v1.17-wm.<N>`).
 - **CI & Security Gate**:
   - `.github/workflows/modern-ui-ci.yml`, `.github/workflows/modern-ui.yml`, `.github/workflows/security-audit-gate.yml`
   - `scripts/dev/security-hygiene.sh`, `scripts/dev/check-pr-security-audit.py`
@@ -74,6 +103,7 @@ origin/main                   # Upstream Keepass2Android history (unchanged)
 
 ## Definition of Done
 
+- [ ] Nothing hand-written duplicates a built-in or already-used library (see [Use Built-In and Proven Code First](#use-built-in-and-proven-code-first)); any exception or new dependency is justified in the PR description.
 - [ ] Changes are on a PR branch targeting protected `modern-ui` (never direct push).
 - [ ] `./scripts/dev/security-hygiene.sh --base origin/modern-ui` and `python3 scripts/dev/check-pr-security-audit.py --self-test` pass cleanly.
 - [ ] `./scripts/dev/test.sh` passes (`Kp2aAutofillParser.Tests` + `Kp2aModern.Tests`) with matching regression tests for any core/logic changes.

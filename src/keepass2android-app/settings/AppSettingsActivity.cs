@@ -117,7 +117,7 @@ namespace keepass2android
       {
 
         base.OnCreate(savedInstanceState);
-        FindPreference(GetString(Resource.String.db_key)).Enabled = (App.Kp2a.CurrentDb != null);
+        FindPreference(GetString(Resource.String.db_key)).Enabled = App.Kp2a.DatabaseIsUnlocked;
 
         var aboutPref = FindPreference(GetString(Resource.String.about_prefs_key));
         var ctx = Context;
@@ -208,7 +208,7 @@ namespace keepass2android
         if (App.Kp2a.CurrentDb.CanWrite)
         {
           changeMaster.Enabled = true;
-          changeMaster.PreferenceClick += delegate { new SetPasswordDialog(Activity).Show(); };
+          changeMaster.PreferenceClick += delegate { keepass2android.modern.ModernChangeMasterKeyActivity.Launch(Activity); };
         }
       }
 
@@ -1585,6 +1585,12 @@ namespace keepass2android
 
     public bool OnPreferenceStartFragment(PreferenceFragmentCompat caller, AndroidX.Preference.Preference pref)
     {
+      if (!IsScreenAllowed(pref.Fragment))
+      {
+        App.Kp2a.ShowMessage(_parentActivity, Resource.String.settings_blocked_while_locked, MessageSeverity.Error);
+        return true;
+      }
+
       var t = Type.GetType(pref.Fragment);
       var javaName = Java.Lang.Class.FromType(t).Name;
       // Instantiate the new Fragment
@@ -1610,17 +1616,34 @@ namespace keepass2android
     {
 
     }
+
+    /// <summary>
+    /// False if the currently shown screen must not be used in the current lock state, see SettingsAccessPolicy
+    /// </summary>
+    public bool IsCurrentScreenAllowed()
+    {
+      var currentFragment = _parentActivity.SupportFragmentManager.FindFragmentById(Resource.Id.settings);
+      return IsScreenAllowed(currentFragment?.GetType().Name);
+    }
+
+    private static bool IsScreenAllowed(string? screenTypeName)
+    {
+      return keepass2android.modern.Core.SettingsAccessPolicy.IsScreenAllowed(
+          screenTypeName, App.Kp2a.DatabaseIsUnlocked, App.Kp2a.QuickLocked);
+    }
   }
 
 
 
   /// <summary>
-  /// Activity to configure the application, without database settings. Does not require an unlocked database, or close when the database is locked
+  /// Activity to configure the application. Does not require an open database. Closes if a database is waiting for
+  /// QuickUnlock, or if a database screen is shown while the database is locked.
   /// </summary>
   [Activity(Label = AppNames.AppName, Theme = "@style/Kp2aTheme_BlueActionBar", ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden)]
-  public class AppSettingsActivity : LockingActivity, PreferenceFragmentCompat.IOnPreferenceStartFragmentCallback, FragmentManager.IOnBackStackChangedListener
+  public class AppSettingsActivity : LockingActivity, ILockCloseActivity, PreferenceFragmentCompat.IOnPreferenceStartFragmentCallback, FragmentManager.IOnBackStackChangedListener
   {
     private ActivityDesign _design;
+    private BroadcastReceiver? _lockReceiver;
 
     public static bool BeingRecreated = false;
 
@@ -1644,6 +1667,40 @@ namespace keepass2android
       base.OnCreate(savedInstanceState);
       new Util.InsetListener(FindViewById(Resource.Id.settings)).Apply();
 
+      _lockReceiver = new LockCloseActivityBroadcastReceiver(this);
+      AndroidX.Core.Content.ContextCompat.RegisterReceiver(this, _lockReceiver, new IntentFilter(Intents.DatabaseLocked), (int)ReceiverFlags.NotExported);
+
+      CloseIfBlockedByLock();
+    }
+
+    protected override void OnResume()
+    {
+      base.OnResume(); // locks the database if the timeout has expired
+      CloseIfBlockedByLock();
+    }
+
+    protected override void OnDestroy()
+    {
+      if (_lockReceiver != null)
+      {
+        UnregisterReceiver(_lockReceiver);
+        _lockReceiver = null;
+      }
+      base.OnDestroy();
+    }
+
+    public void OnLockDatabase(bool lockedByTimeout)
+    {
+      CloseIfBlockedByLock();
+    }
+
+    private void CloseIfBlockedByLock()
+    {
+      if (IsFinishing || settingsFragmentManager.IsCurrentScreenAllowed())
+        return;
+
+      Toast.MakeText(this, Resource.String.settings_blocked_while_locked, ToastLength.Long)?.Show();
+      Finish();
     }
 
     public SettingsFragmentManager settingsFragmentManager;

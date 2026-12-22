@@ -45,6 +45,27 @@ namespace keepass2android.modern.Core
     FolderAsc
   }
 
+  /// <summary>
+  /// Converts the item list sort order to and from its stored preference value. Names are stored
+  /// instead of numbers, so reordering the enum cannot change a saved choice.
+  /// </summary>
+  public static class ModernSortOrderSetting
+  {
+    public const ModernSortOrder Default = ModernSortOrder.TitleAsc;
+
+    public static string ToStoredValue(ModernSortOrder order) => order.ToString();
+
+    public static ModernSortOrder FromStoredValue(string? stored)
+    {
+      foreach (ModernSortOrder order in Enum.GetValues<ModernSortOrder>())
+      {
+        if (string.Equals(ToStoredValue(order), stored, StringComparison.Ordinal))
+          return order;
+      }
+      return Default;
+    }
+  }
+
   public sealed class ModernVaultFilter
   {
     public ModernFilterKind Kind { get; set; } = ModernFilterKind.AllItems;
@@ -72,6 +93,7 @@ namespace keepass2android.modern.Core
     public bool HasTotp { get; set; }
     public bool HasPasskey { get; set; }
     public bool HasAttachments { get; set; }
+    public bool IsSshKey { get; set; }
     public PasswordQuality PasswordQuality { get; set; } = PasswordQuality.Empty;
     public List<string> Tags { get; set; } = new List<string>();
     public IReadOnlyDictionary<string, ModernStringValue> Attributes { get; set; } =
@@ -129,7 +151,7 @@ namespace keepass2android.modern.Core
             return false;
           break;
         case ModernFilterKind.LoginItems:
-          if (!string.IsNullOrEmpty(entry.TemplateName) || !string.IsNullOrEmpty(entry.TemplateId))
+          if (!string.IsNullOrEmpty(entry.TemplateName) || !string.IsNullOrEmpty(entry.TemplateId) || entry.IsSshKey)
             return false;
           break;
         case ModernFilterKind.Template:
@@ -170,7 +192,65 @@ namespace keepass2android.modern.Core
           && string.Equals(entry.TemplateName, builtIn.Name, StringComparison.OrdinalIgnoreCase))
         return true;
 
+      if (entry.IsSshKey
+          && (string.Equals(target, ModernTemplateSchema.BuiltInSshKeyId, StringComparison.OrdinalIgnoreCase)
+              || string.Equals(target, ModernSshKeyHelper.SshKeyTemplateTitle, StringComparison.OrdinalIgnoreCase)))
+        return true;
+
       return false;
+    }
+
+    /// <summary>
+    /// Resolves a human-readable display name for a template filter key (UUID hex, built-in ID, or name).
+    /// Never returns a raw UUID hex string or internal "builtin:*" identifier.
+    /// </summary>
+    public static string ResolveTemplateDisplayName(
+        string? templateIdOrName,
+        IEnumerable<ModernTemplateInfo>? availableTemplates,
+        string fallbackLabel = "Template")
+    {
+      if (string.IsNullOrWhiteSpace(templateIdOrName))
+        return fallbackLabel;
+
+      string target = templateIdOrName.Trim();
+      if (availableTemplates != null)
+      {
+        ModernTemplateInfo? nameMatch = null;
+        foreach (var t in availableTemplates)
+        {
+          if (t == null)
+            continue;
+
+          if (!string.IsNullOrEmpty(t.Id)
+              && string.Equals(t.Id, target, StringComparison.OrdinalIgnoreCase)
+              && !string.IsNullOrWhiteSpace(t.Name))
+          {
+            return t.Name;
+          }
+
+          if (nameMatch == null
+              && !string.IsNullOrWhiteSpace(t.Name)
+              && string.Equals(t.Name, target, StringComparison.OrdinalIgnoreCase))
+          {
+            nameMatch = t;
+          }
+        }
+
+        if (nameMatch != null)
+          return nameMatch.Name;
+      }
+
+      var builtIn = ModernTemplateSchema.FindBuiltInById(target);
+      if (builtIn != null && !string.IsNullOrWhiteSpace(builtIn.Name))
+        return builtIn.Name;
+
+      if (target.StartsWith(ModernTemplateSchema.BuiltInPrefix, StringComparison.OrdinalIgnoreCase)
+          || ModernTemplateSchema.TryParseTemplateUuidBytes(target, out _))
+      {
+        return fallbackLabel;
+      }
+
+      return target;
     }
 
     public static bool MatchesQuery(ModernVaultEntrySummary entry, string? rawQuery)
@@ -212,6 +292,7 @@ namespace keepass2android.modern.Core
             {
               "totp" or "otp" or "2fa" => entry.HasTotp,
               "passkey" => entry.HasPasskey,
+              "ssh" or "sshkey" => entry.IsSshKey,
               "weak" => entry.IsWeak,
               "expired" => entry.IsExpired,
               "favorite" or "fav" => entry.IsFavorite,
@@ -287,6 +368,18 @@ namespace keepass2android.modern.Core
     {
       if (showUsername && !string.IsNullOrWhiteSpace(entry.Username))
         return entry.Username.Trim();
+
+      // SSH Key smart subtitle: "Key Type · <truncated Fingerprint>"
+      if (entry.IsSshKey
+          || string.Equals(entry.TemplateId, ModernTemplateSchema.BuiltInSshKeyId, StringComparison.OrdinalIgnoreCase)
+          || string.Equals(entry.TemplateName, ModernSshKeyHelper.SshKeyTemplateTitle, StringComparison.OrdinalIgnoreCase))
+      {
+        string? keyType = TryGetNonEmptyUnprotectedAttr(entry.Attributes, ModernSshKeyHelper.KeyTypeField);
+        string? fingerprint = TryGetNonEmptyUnprotectedAttr(entry.Attributes, ModernSshKeyHelper.FingerprintField);
+        string? sshSubtitle = ModernSshKeyHelper.FormatSshKeySubtitle(keyType, fingerprint);
+        if (!string.IsNullOrEmpty(sshSubtitle))
+          return sshSubtitle;
+      }
 
       // Credit card last-4 masking
       string? cardNumber = TryGetNonEmptyUnprotectedAttr(entry.Attributes, "Card Number")

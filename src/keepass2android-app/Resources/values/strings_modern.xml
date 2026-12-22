@@ -28,10 +28,13 @@
     <string name="switch_to_classic_ui">Switch to Classic UI</string>
 
     <!-- Side-by-side build names -->
-    <string name="app_name_modern" translatable="false">KP2A Modern</string>
-    <string name="short_app_name_modern" translatable="false">KP2A Modern</string>
-    <string name="app_name_modern_nonet" translatable="false">KP2A Modern Offline</string>
-    <string name="short_app_name_modern_nonet" translatable="false">KP2A Modern</string>
+    <string name="app_name_modern" translatable="false">KeePassWM</string>
+    <string name="short_app_name_modern" translatable="false">KeePassWM</string>
+    <string name="app_name_modern_nonet" translatable="false">KeePassWM Offline</string>
+    <string name="short_app_name_modern_nonet" translatable="false">KeePassWM</string>
+
+    <!-- Shown for the built-in keyboard in Android's settings. Replaces the text from the keyboard library. -->
+    <string name="english_ime_name" translatable="false">KeePassWM keyboard</string>
 
     <!-- Modern Vault, Switcher, Unlock, Entry, & Template UI strings -->
     <string name="modern_nav_items">Items</string>
@@ -233,4 +236,125 @@
     <string name="modern_sl_copied_reverse">Reverse-alias copied to clipboard</string>
     <string name="modern_sl_delete_confirm_title">Delete SimpleLogin Alias?</string>
     <string name="modern_sl_delete_confirm_msg">Permanently delete %1$s from SimpleLogin? Emails sent to this alias will bounce.</string>
+
+    <!-- SSH Key Entry & Private Key Protection -->
+    <string name="modern_ssh_private_key_section">Private Key</string>
+    <string name="modern_ssh_desktop_agent_caption">Desktop SSH Agent key</string>
+    <string name="modern_ssh_attachment_meta">Attachment · %1$s</string>
+    <string name="modern_ssh_external_file_meta">External file · %1$s</string>
+    <string name="modern_ssh_no_private_key">No private key attached yet. Add or generate an SSH key on desktop.</string>
+    <string name="modern_ssh_binary_private_key">Binary private key (%1$d bytes)</string>
+    <string name="modern_ssh_copy_public_key">Copy Public Key</string>
+    <string name="modern_ssh_copy_fingerprint">Copy Fingerprint</string>
+    <string name="modern_ssh_copy_passphrase">Copy Passphrase</string>
+    <string name="modern_ssh_copy_private_key">Copy Private Key</string>
+    <string name="modern_ssh_copy_private_key_confirm_title">Copy Private Key?</string>
+    <string name="modern_ssh_copy_private_key_confirm_msg">This copies your private key to the clipboard as sensitive data and clears it automatically after the clipboard timeout.</string>
+    <string name="modern_ssh_export_private_key_confirm_title">Export Private Key?</string>
+    <string name="modern_ssh_export_private_key_confirm_msg">This saves an unencrypted copy of your private key to a file you choose. Only export to trusted storage.</string>
+    <string name="modern_ssh_private_key_copied">Private Key copied</string>
+    <string name="modern_ssh_actions">More</string>
+    <string name="modern_ssh_passphrase_optional">Passphrase (optional)</string>
+    <string name="modern_ssh_managed_attachments_preserved">SSH private key and KeeAgent settings are managed separately and preserved automatically on save.</string>
+    <string name="modern_ssh_attachment_blocked">SSH private key attachments cannot be opened in external apps.</string>
+
+    <!-- Self-Bootstrapping SFTP Vault Sync -->
+    <string name="modern_sftp_bootstrap_menu">SFTP Sync (Vault SSH Key)…</string>
+    <string name="modern_sftp_bootstrap_short">SFTP Sync…</string>
+    <string name="modern_sftp_bootstrap_title">SFTP Sync with Vault SSH Key</string>
+    <string name="modern_sftp_bootstrap_note">Private keys stay strictly inside your encrypted database and are never saved to phone storage.</string>
+    <string name="modern_sftp_host_label">SFTP Host</string>
+    <string name="modern_sftp_host_hint">sftp.example.com</string>
+    <string name="modern_sftp_port_label">Port</string>
+    <string name="modern_sftp_user_label">Username</string>
+    <string name="modern_sftp_path_label">Remote Database Path</string>
+    <string name="modern_sftp_path_hint">/path/to/vault.kdbx</string>
+    <string name="modern_sftp_key_label">SSH Key from Vault</string>
+    <string name="modern_sftp_key_auto">Auto (match SSH keys from vault)</string>
+    <string name="modern_sftp_no_keys_warning">No SSH Key entries with an attached private key were found in this vault yet.</string>
+    <string name="modern_sftp_link_and_sync">Link &amp; Sync</string>
+    <string name="modern_sftp_linked_notice">Linked to SFTP sync. Starting synchronization…</string>
+
+    <!-- Verified In-App GitHub Releases Updater & Previews -->
+    <string name="modern_updates_card_title">App Updates &amp; Previews</string>
+    <string name="modern_updates_check_button">Check for Updates &amp; Previews</string>
+    <string name="modern_updates_auto_check_toggle">Check for stable updates on launch</string>
+    <string name="modern_updates_trust_caption">Source: github.com/wmdanor/keepass2android · Verified via HTTPS, SHA-256, and your personal signing key</string>
+    <string name="modern_updates_banner_title">Update available: %1$s</string>
+    <string name="modern_updates_banner_action">Update</string>
+    <string name="modern_updates_banner_dismiss">Dismiss</string>
+    <string name="modern_updates_tab_stable">Stable</string>
+    <string name="modern_updates_tab_previews">Previews (PR)</string>
+    <string name="modern_updates_refresh">Refresh</string>
+    <string name="modern_updates_close">Close</string>
+    <string name="modern_updates_cancel">Cancel</string>
+    <string name="modern_updates_checking">Checking GitHub Releases…</string>
+    <string name="modern_updates_up_to_date">You are up to date.</string>
+    <string name="modern_updates_available_summary">Update available: %1$s</string>
+    <string name="modern_updates_no_stable">No verified stable releases found.</string>
+    <string name="modern_updates_no_previews">No active PR preview builds right now.</string>
+    <string name="modern_updates_badge_installed">Installed</string>
+    <string name="modern_updates_badge_update">Update</string>
+    <string name="modern_updates_badge_reinstall">Reinstall</string>
+    <string name="modern_updates_badge_older">Older build</string>
+    <string name="modern_updates_install_update">Download &amp; Install</string>
+    <string name="modern_updates_install_preview">Install Preview</string>
+    <string name="modern_updates_reinstall">Reinstall Build</string>
+    <string name="modern_updates_older_hint">Android prevents in-place downgrades below build %1$d.</string>
+    <string name="modern_updates_downloading">Downloading %1$s (%2$d%% · %3$s / %4$s)…</string>
+    <string name="modern_updates_verifying">Verifying SHA-256 digest &amp; personal signing certificate…</string>
+    <string name="modern_updates_launching_installer">Verified! Opening Android installer…</string>
+    <string name="modern_updates_permission_title">Allow App Updates</string>
+    <string name="modern_updates_permission_msg">Android requires permission for KeePassWM to launch the verified APK installer. Enable \"Allow from this source\", then return here to install.</string>
+    <string name="modern_updates_open_settings">Open Settings</string>
+    <string name="modern_updates_install_verified_now">Install Verified APK</string>
+    <string name="modern_updates_error_rate_limit">GitHub API rate limit reached. Please try again in a few minutes.</string>
+    <string name="modern_updates_error_network">Could not reach GitHub Releases. Check your internet connection.</string>
+    <string name="modern_updates_error_security">Security check blocked this package: %1$s</string>
+    <string name="settings_blocked_while_locked">Unlock the database to open these settings.</string>
+    <string name="master_key_change_title">Change master key</string>
+    <string name="master_key_summary_label">You will unlock this vault with</string>
+    <string name="master_key_part_password">Master password</string>
+    <string name="master_key_part_password_new">New master password</string>
+    <string name="master_key_part_key_file">Key file: %1$s</string>
+    <string name="master_key_part_hardware_key">Hardware key</string>
+    <string name="master_key_summary_nothing">Nothing yet. Set a password or a key file.</string>
+    <string name="master_key_current_label">Confirm it\'s you</string>
+    <string name="master_key_current_hint">Current master password</string>
+    <string name="master_key_new_password_hint">New password</string>
+    <string name="master_key_confirm_password_hint">Repeat new password</string>
+    <string name="master_key_password_keep">Leave empty to keep your current password.</string>
+    <string name="master_key_password_none">This vault has no master password.</string>
+    <string name="master_key_password_removed">The password will be removed when you save.</string>
+    <string name="master_key_password_remove">Remove password</string>
+    <string name="master_key_file_explanation">A file you need in addition to your password. Keep a backup: without this exact file, the vault cannot be opened.</string>
+    <string name="master_key_file_none">Not used</string>
+    <string name="master_key_file_removed">Will be removed when you save</string>
+    <string name="master_key_file_pending">%1$s (added when you save)</string>
+    <string name="master_key_file_choose">Choose file</string>
+    <string name="master_key_replace">Replace</string>
+    <string name="master_key_remove">Remove</string>
+    <string name="master_key_undo">Undo</string>
+    <string name="master_key_file_not_permanent">The app you picked this file from does not give lasting access to it. Save the key file on your device and choose it again.</string>
+    <string name="master_key_hardware_explanation">A YubiKey or similar key set up for HMAC-SHA1 challenge-response, as in KeePassXC. You need it each time you open or save the vault. Set up a second key with the same secret as a backup.</string>
+    <string name="master_key_hardware_unsupported">Only available for vaults in the .kdbx format.</string>
+    <string name="master_key_hardware_none">Not used</string>
+    <string name="master_key_hardware_active">In use</string>
+    <string name="master_key_hardware_stored_secret">In use (one-time passwords or KeeChallenge)</string>
+    <string name="master_key_hardware_pending">Key checked, added when you save</string>
+    <string name="master_key_hardware_removed">Will be removed when you save</string>
+    <string name="master_key_hardware_add">Add hardware key</string>
+    <string name="master_key_hardware_check_failed">The hardware key did not answer. Check that challenge-response (HMAC-SHA1) is set up on it.</string>
+    <string name="master_key_file_with_stored_secret">A key file cannot be combined with one-time passwords or KeeChallenge. Remove or replace the hardware key first.</string>
+    <string name="master_key_confirm_title">Change how this vault is unlocked?</string>
+    <string name="master_key_confirm_message">From now on you need all of these to open it:\n\n%1$s\n\nIf you lose one of them, the vault cannot be recovered.</string>
+    <string name="master_key_changed">Master key changed.</string>
+    <string name="error_current_master_password">The current master password is not correct.</string>
+    <string name="cleartext_warning_title">Connection is not encrypted</string>
+    <string name="cleartext_warning_message">Your login for %1$s would be sent over the internet without encryption, and others could read it. Use an encrypted connection (https or FTPS) if the server supports it.</string>
+    <string name="connection_encrypted">Encrypted connection (https)</string>
+    <string name="connection_not_encrypted">Not encrypted (http): others on the way could read your login and see your database file</string>
+    <string name="cleartext_warning_continue">Connect anyway</string>
+    <string name="modern_url_blocked">This type of link cannot be opened from an entry.</string>
+    <string name="modern_updates_signing_key_label">Personal signing key: %1$s</string>
 </resources>

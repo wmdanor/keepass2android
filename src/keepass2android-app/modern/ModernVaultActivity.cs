@@ -18,6 +18,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
@@ -66,7 +68,6 @@ namespace keepass2android.modern
     private const string StateBrowseTagKey = "modern_browse_tag";
     private const string StateBrowseExtraModeKey = "modern_browse_extra_mode";
     private const string StateFolderUuidKey = "modern_folder_uuid";
-    private const string StateSortOrderKey = "modern_sort_order";
     private const string StateQueryKey = "modern_query";
     private const long DoubleTapThresholdMs = 650;
 
@@ -104,7 +105,7 @@ namespace keepass2android.modern
 
     private VaultTab _activeTab = VaultTab.Items;
     private string _searchQuery = string.Empty;
-    private ModernSortOrder _sortOrder = ModernSortOrder.TitleAsc;
+    private ModernSortOrder _sortOrder = ModernSortOrderSetting.Default;
 
     private ModernFilterKind _itemsChipKind = ModernFilterKind.AllItems;
     private string? _itemsChipTemplateIdOrName;
@@ -174,6 +175,17 @@ namespace keepass2android.modern
     private Button _btnGenPassphrase = null!;
     private LinearLayout _healthContainer = null!;
 
+    // In-app GitHub Releases updater views & state (Net edition only)
+    private View? _updateBanner;
+    private TextView? _updateBannerText;
+    private View? _toolsUpdatesCard;
+    private TextView? _toolsUpdatesSubtitle;
+    private CheckBox? _chkToolsAutoCheckUpdates;
+    private ModernReleaseCatalog? _cachedUpdateCatalog;
+    private ModernReleaseInfo? _bannerStableRelease;
+    private CancellationTokenSource? _autoUpdateCheckCts;
+    private bool _suppressAutoCheckToggle;
+
     private ModernEntryAdapter _entryAdapter = null!;
     private ModernCategoryAdapter _categoryAdapter = null!;
     private ModernFolderAdapter _folderAdapter = null!;
@@ -237,6 +249,8 @@ namespace keepass2android.modern
       SetContentView(Resource.Layout.modern_vault);
       SetResult(KeePass.ExitNormal);
 
+      _sortOrder = UiInterfacePreference.GetSortOrder(this);
+
       if (savedInstanceState != null)
       {
         AppTask = AppTask.GetTaskInOnCreate(savedInstanceState, Intent);
@@ -250,7 +264,6 @@ namespace keepass2android.modern
         _browseTemplateIdOrName = savedInstanceState.GetString(StateBrowseTemplateKey);
         _browseTagName = savedInstanceState.GetString(StateBrowseTagKey);
         _browseExtraHealthMode = (ExtraHealthFilterMode)savedInstanceState.GetInt(StateBrowseExtraModeKey, 0);
-        _sortOrder = (ModernSortOrder)savedInstanceState.GetInt(StateSortOrderKey, 0);
         _searchQuery = savedInstanceState.GetString(StateQueryKey) ?? string.Empty;
         string? folderHex = savedInstanceState.GetString(StateFolderUuidKey);
         _currentFolder = ResolveGroupFromHex(folderHex) ?? App.Kp2a.CurrentDb.Root;
@@ -280,6 +293,7 @@ namespace keepass2android.modern
       SetupInsets();
       SetupListeners();
       InitializeGeneratorUi();
+      InitializeUpdaterUi();
       RegisterDataReceiver();
 
       if (!string.IsNullOrEmpty(_searchQuery))
@@ -290,6 +304,7 @@ namespace keepass2android.modern
 
       SyncNavSelection();
       RebuildVaultData();
+      MaybeRunAutoStableUpdateCheck();
     }
 
     private PwGroup? ResolveGroupFromHex(string? hex)
@@ -361,6 +376,12 @@ namespace keepass2android.modern
       _btnGenRandom = FindViewById<Button>(Resource.Id.btn_gen_mode_random)!;
       _btnGenPassphrase = FindViewById<Button>(Resource.Id.btn_gen_mode_passphrase)!;
       _healthContainer = FindViewById<LinearLayout>(Resource.Id.health_metrics_container)!;
+
+      _updateBanner = FindViewById(Resource.Id.modern_update_banner);
+      _updateBannerText = FindViewById<TextView>(Resource.Id.modern_update_banner_text);
+      _toolsUpdatesCard = FindViewById(Resource.Id.modern_tools_updates_card);
+      _toolsUpdatesSubtitle = FindViewById<TextView>(Resource.Id.modern_tools_updates_subtitle);
+      _chkToolsAutoCheckUpdates = FindViewById<CheckBox>(Resource.Id.chk_tools_auto_check_updates);
 
       _entryAdapter = new ModernEntryAdapter(this);
       _categoryAdapter = new ModernCategoryAdapter(this);
@@ -821,6 +842,182 @@ namespace keepass2android.modern
       _genStrength.Text = $"{PasswordHealthEvaluator.QualityLabel(strength.Quality)} · {strength.Entropy:F0} bits";
     }
 
+    private void InitializeUpdaterUi()
+    {
+      if (!ModernAppUpdater.IsSupportedInThisBuild)
+      {
+        if (_toolsUpdatesCard != null)
+          _toolsUpdatesCard.Visibility = ViewStates.Gone;
+        if (_updateBanner != null)
+          _updateBanner.Visibility = ViewStates.Gone;
+        return;
+      }
+
+      ModernAppUpdater.CleanupCachedUpdates(this);
+
+      ModernInstalledAppIdentity installed = ModernAppUpdater.GetInstalledAppIdentity(this);
+      if (_toolsUpdatesSubtitle != null)
+      {
+        _toolsUpdatesSubtitle.Text = $"{installed.VersionName} (build {installed.VersionCode}) · Key {installed.PrimaryShortFingerprint}";
+      }
+
+      if (FindViewById<Button>(Resource.Id.btn_tools_check_updates) is Button checkBtn)
+      {
+        checkBtn.Click += (s, e) => OpenUpdatesDialog();
+      }
+
+      if (FindViewById<Button>(Resource.Id.btn_update_banner_open) is Button bannerOpenBtn)
+      {
+        bannerOpenBtn.Click += (s, e) => OpenUpdatesDialog();
+      }
+
+      if (FindViewById<Button>(Resource.Id.btn_update_banner_dismiss) is Button bannerDismissBtn)
+      {
+        bannerDismissBtn.Click += (s, e) =>
+        {
+          if (_bannerStableRelease != null)
+            ModernAppUpdater.SetDismissedStableTag(this, _bannerStableRelease.TagName);
+          if (_updateBanner != null)
+            _updateBanner.Visibility = ViewStates.Gone;
+        };
+      }
+
+      if (_chkToolsAutoCheckUpdates != null)
+      {
+        SyncAutoCheckToggleState();
+        _chkToolsAutoCheckUpdates.CheckedChange += (s, e) =>
+        {
+          if (_suppressAutoCheckToggle)
+            return;
+          ModernAppUpdater.SetAutoCheckStableEnabled(this, e.IsChecked);
+          if (e.IsChecked)
+            MaybeRunAutoStableUpdateCheck();
+        };
+      }
+    }
+
+    private void SyncAutoCheckToggleState()
+    {
+      if (_chkToolsAutoCheckUpdates == null || !ModernAppUpdater.IsSupportedInThisBuild)
+        return;
+      _suppressAutoCheckToggle = true;
+      _chkToolsAutoCheckUpdates.Checked = ModernAppUpdater.IsAutoCheckStableEnabled(this);
+      _suppressAutoCheckToggle = false;
+    }
+
+    private void OpenUpdatesDialog()
+    {
+      if (!ModernAppUpdater.IsSupportedInThisBuild)
+        return;
+
+      ModernUpdateDialog.Show(
+          this,
+          initialCatalog: _cachedUpdateCatalog,
+          initialChannel: ModernReleaseChannel.Stable,
+          onCatalogUpdated: catalog =>
+          {
+            RunOnUiThread(() =>
+            {
+              if (IsFinishing || IsDestroyed)
+                return;
+              ApplyCatalogToUpdaterUi(catalog);
+              SyncAutoCheckToggleState();
+            });
+          });
+    }
+
+    private void MaybeRunAutoStableUpdateCheck()
+    {
+      if (!ModernAppUpdater.IsSupportedInThisBuild)
+        return;
+
+      long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+      long lastMs = ModernAppUpdater.GetLastAutoCheckUtcMs(this);
+      if (!ModernReleaseUpdateHelper.ShouldRunAutoCheck(
+              ModernAppUpdater.IsAutoCheckStableEnabled(this),
+              lastMs,
+              nowMs))
+      {
+        return;
+      }
+
+      ModernAppUpdater.RecordAutoCheckTimestamp(this, nowMs);
+      CancelAutoUpdateCheck();
+      _autoUpdateCheckCts = new CancellationTokenSource();
+      CancellationToken ct = _autoUpdateCheckCts.Token;
+
+      _ = Task.Run(async () =>
+      {
+        try
+        {
+          ModernReleaseCatalog catalog = await ModernAppUpdater.FetchCatalogAsync(this, ct).ConfigureAwait(false);
+          if (ct.IsCancellationRequested)
+            return;
+
+          RunOnUiThread(() =>
+          {
+            if (IsFinishing || IsDestroyed)
+              return;
+            ApplyCatalogToUpdaterUi(catalog);
+          });
+        }
+        catch
+        {
+          // Auto-check is strictly best-effort and silent on network/rate-limit errors.
+        }
+      }, ct);
+    }
+
+    private void ApplyCatalogToUpdaterUi(ModernReleaseCatalog catalog)
+    {
+      _cachedUpdateCatalog = catalog;
+      ModernInstalledAppIdentity installed = ModernAppUpdater.GetInstalledAppIdentity(this);
+      ModernReleaseInfo? latestStable = catalog.LatestStable;
+      string? dismissedTag = ModernAppUpdater.GetDismissedStableTag(this);
+
+      bool showBanner = ModernReleaseUpdateHelper.ShouldShowStableUpdateBanner(
+          latestStable, installed.VersionCode, installed.VersionName, dismissedTag);
+
+      if (showBanner && latestStable != null)
+      {
+        _bannerStableRelease = latestStable;
+        if (_updateBannerText != null)
+          _updateBannerText.Text = GetString(Resource.String.modern_updates_banner_title, latestStable.TagName);
+        if (_updateBanner != null)
+          _updateBanner.Visibility = ViewStates.Visible;
+      }
+      else
+      {
+        _bannerStableRelease = null;
+        if (_updateBanner != null)
+          _updateBanner.Visibility = ViewStates.Gone;
+      }
+
+      if (_toolsUpdatesSubtitle != null)
+      {
+        if (latestStable != null &&
+            ModernReleaseUpdateHelper.EvaluateInstallState(latestStable, installed.VersionCode, installed.VersionName) == ModernReleaseInstallState.UpdateAvailable)
+        {
+          _toolsUpdatesSubtitle.Text = $"{GetString(Resource.String.modern_updates_available_summary, latestStable.TagName)} · Key {installed.PrimaryShortFingerprint}";
+        }
+        else
+        {
+          _toolsUpdatesSubtitle.Text = $"{installed.VersionName} (build {installed.VersionCode}) · {GetString(Resource.String.modern_updates_up_to_date)}";
+        }
+      }
+    }
+
+    private void CancelAutoUpdateCheck()
+    {
+      try
+      {
+        _autoUpdateCheckCts?.Cancel();
+        _autoUpdateCheckCts?.Dispose();
+      }
+      catch { }
+      _autoUpdateCheckCts = null;
+    }
+
     protected override void OnResume()
     {
       base.OnResume();
@@ -850,6 +1047,7 @@ namespace keepass2android.modern
       ModernSyncStatusTracker.StatusChanged += OnSyncStatusChanged;
       RebuildVaultData();
       UpdateSyncIndicator(animateTransitions: false);
+      SyncAutoCheckToggleState();
       _tabletDetailRenderer?.ResumeLiveUpdates();
     }
 
@@ -864,6 +1062,7 @@ namespace keepass2android.modern
 
     protected override void OnDestroy()
     {
+      CancelAutoUpdateCheck();
       ModernSyncStatusTracker.StatusChanged -= OnSyncStatusChanged;
       StopSyncAnimator();
       _tabletDetailRenderer?.ScrubSensitiveState();
@@ -888,7 +1087,6 @@ namespace keepass2android.modern
       outState.PutString(StateBrowseTemplateKey, _browseTemplateIdOrName);
       outState.PutString(StateBrowseTagKey, _browseTagName);
       outState.PutInt(StateBrowseExtraModeKey, (int)_browseExtraHealthMode);
-      outState.PutInt(StateSortOrderKey, (int)_sortOrder);
       outState.PutString(StateQueryKey, _searchQuery);
       if (_currentFolder != null)
         outState.PutString(StateFolderUuidKey, _currentFolder.Uuid.ToHexString());
@@ -1277,7 +1475,7 @@ namespace keepass2android.modern
       // BrowseDrillKind.Filter
       _filterBar.Visibility = ViewStates.Visible;
       _browseNewSubfolderBtn.Visibility = ViewStates.Gone;
-      _filterLabel.Text = BuildBrowseFilterTitle();
+      _filterLabel.Text = BuildBrowseFilterTitle(db);
       int count = RenderFilteredEntryList(
           db,
           _browseFilterKind,
@@ -1399,7 +1597,7 @@ namespace keepass2android.modern
       }
     }
 
-    private string BuildBrowseFilterTitle()
+    private string BuildBrowseFilterTitle(Database db)
     {
       if (_browseExtraHealthMode == ExtraHealthFilterMode.Reused)
         return "Reused Passwords";
@@ -1415,8 +1613,10 @@ namespace keepass2android.modern
         ModernFilterKind.WeakPasswords => "Weak Passwords",
         ModernFilterKind.Expired => "Expired",
         ModernFilterKind.RecycleBin => "Recycle Bin",
-        ModernFilterKind.Template => _browseTemplateIdOrName ?? "Template",
-        ModernFilterKind.Tag => $"Tag: {_browseTagName}",
+        ModernFilterKind.Template => ModernVaultFilterEngine.ResolveTemplateDisplayName(
+            _browseTemplateIdOrName,
+            ModernTemplateDbAdapter.GetTemplates(db)),
+        ModernFilterKind.Tag => string.IsNullOrWhiteSpace(_browseTagName) ? "Tags" : $"Tag: {_browseTagName}",
         _ => GetString(Resource.String.modern_tab_all_items)
       };
     }
@@ -1958,7 +2158,7 @@ namespace keepass2android.modern
             }
             break;
           case IdOpenUrl:
-            Util.GotoUrl(this, item.Summary.Url);
+            ModernUiWidgets.LaunchEntryUrl(this, item.Summary.Url);
             break;
           case IdEdit:
             EntryEditActivity.Launch(this, item.Entry, new NullTask());
@@ -2149,6 +2349,7 @@ namespace keepass2android.modern
       const int IdSort = 1;
       const int IdCompact = 2;
       const int IdTemplates = 3;
+      const int IdSftpVaultSync = 8;
       const int IdDbSettings = 4;
       const int IdAppSettings = 5;
       const int IdClassic = 6;
@@ -2159,11 +2360,13 @@ namespace keepass2android.modern
       compactItem?.SetCheckable(true);
       compactItem?.SetChecked(UiInterfacePreference.IsCompactMode(this));
       popup.Menu.Add(0, IdTemplates, 2, Resource.String.modern_manage_templates);
-      popup.Menu.Add(0, IdDbSettings, 3, Resource.String.modern_database_settings);
-      popup.Menu.Add(0, IdAppSettings, 4, Resource.String.menu_app_settings);
-      popup.Menu.Add(0, IdClassic, 5, Resource.String.switch_to_classic_ui);
+      if (ModernSftpVaultBridge.IsSftpSupported)
+        popup.Menu.Add(0, IdSftpVaultSync, 3, Resource.String.modern_sftp_bootstrap_menu);
+      popup.Menu.Add(0, IdDbSettings, 4, Resource.String.modern_database_settings);
+      popup.Menu.Add(0, IdAppSettings, 5, Resource.String.menu_app_settings);
+      popup.Menu.Add(0, IdClassic, 6, Resource.String.switch_to_classic_ui);
       if (Util.ShowDonateOption(this))
-        popup.Menu.Add(0, IdDonate, 6, Resource.String.menu_donate);
+        popup.Menu.Add(0, IdDonate, 7, Resource.String.menu_donate);
 
       popup.MenuItemClick += (s, args) =>
       {
@@ -2178,6 +2381,9 @@ namespace keepass2android.modern
             break;
           case IdTemplates:
             ShowTemplatesOverviewDialog();
+            break;
+          case IdSftpVaultSync:
+            ShowSftpVaultBootstrapDialog();
             break;
           case IdDbSettings:
             DatabaseSettingsActivity.Launch(this);
@@ -2213,6 +2419,7 @@ namespace keepass2android.modern
           .SetSingleChoiceItems(names, Math.Max(0, checkedIdx), (s, args) =>
           {
             _sortOrder = orders[args.Which];
+            UiInterfacePreference.SetSortOrder(this, _sortOrder);
             RenderActiveTab();
             ((Dialog?)s)?.Dismiss();
           })
@@ -2417,6 +2624,11 @@ namespace keepass2android.modern
           .SetMessage(string.Join("\n", lines))
           .SetNegativeButton(Android.Resource.String.Ok, (s, e) => { });
 
+      if (ModernSftpVaultBridge.IsSftpSupported && snapshot.State != ModernSyncState.Syncing)
+      {
+        builder.SetNeutralButton(Resource.String.modern_sftp_bootstrap_short, (s, e) => ShowSftpVaultBootstrapDialog());
+      }
+
       if (snapshot.State == ModernSyncState.Syncing)
       {
         builder.SetPositiveButton(Resource.String.modern_sync_cancel, (s, e) =>
@@ -2432,6 +2644,128 @@ namespace keepass2android.modern
       }
 
       builder.Show();
+    }
+
+    private void ShowSftpVaultBootstrapDialog()
+    {
+#if !EXCLUDE_JAVAFILESTORAGE && !NoNet
+      var db = App.Kp2a.CurrentDb;
+      if (db == null || !App.Kp2a.DatabaseIsUnlocked || App.Kp2a.QuickLocked)
+        return;
+
+      ModernSftpVaultBridge.TryParseExistingSftpConfig(this, db.Ioc, out var existing);
+      var keyOptions = ModernSftpVaultBridge.ListAvailableVaultSshKeys(db, GetString(Resource.String.modern_sftp_key_auto));
+
+      int pad = (int)Util.convertDpToPixel(16, this);
+      int gap = (int)Util.convertDpToPixel(8, this);
+      var root = new LinearLayout(this) { Orientation = Orientation.Vertical };
+      root.SetPadding(pad, gap, pad, gap);
+
+      var noteView = new TextView(this)
+      {
+        Text = GetString(Resource.String.modern_sftp_bootstrap_note),
+        TextSize = 12f
+      };
+      noteView.SetTextColor(new Color(ContextCompat.GetColor(this, Resource.Color.modern_text_secondary)));
+      root.AddView(noteView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { BottomMargin = gap });
+
+      TextView AddLabel(int resId)
+      {
+        var lbl = new TextView(this) { Text = GetString(resId), TextSize = 12f };
+        lbl.SetTypeface(null, TypefaceStyle.Bold);
+        lbl.SetTextColor(new Color(ContextCompat.GetColor(this, Resource.Color.modern_text_secondary)));
+        root.AddView(lbl, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { TopMargin = gap, BottomMargin = gap / 2 });
+        return lbl;
+      }
+
+      AddLabel(Resource.String.modern_sftp_host_label);
+      var hostEdit = ModernUiWidgets.CreateInputBox(this, existing.Host, GetString(Resource.String.modern_sftp_host_hint), textSizeSp: 14f);
+      hostEdit.InputType = Android.Text.InputTypes.ClassText | Android.Text.InputTypes.TextVariationUri;
+      root.AddView(hostEdit);
+
+      AddLabel(Resource.String.modern_sftp_port_label);
+      var portEdit = ModernUiWidgets.CreateInputBox(this, existing.Port.ToString(System.Globalization.CultureInfo.InvariantCulture), "22", textSizeSp: 14f);
+      portEdit.InputType = Android.Text.InputTypes.ClassNumber;
+      root.AddView(portEdit);
+
+      AddLabel(Resource.String.modern_sftp_user_label);
+      var userEdit = ModernUiWidgets.CreateInputBox(this, existing.Username, "user", textSizeSp: 14f);
+      userEdit.InputType = Android.Text.InputTypes.ClassText | Android.Text.InputTypes.TextFlagNoSuggestions;
+      root.AddView(userEdit);
+
+      AddLabel(Resource.String.modern_sftp_path_label);
+      var pathEdit = ModernUiWidgets.CreateInputBox(this, existing.RemotePath, GetString(Resource.String.modern_sftp_path_hint), textSizeSp: 14f);
+      pathEdit.InputType = Android.Text.InputTypes.ClassText | Android.Text.InputTypes.TextVariationUri;
+      root.AddView(pathEdit);
+
+      AddLabel(Resource.String.modern_sftp_key_label);
+      var keySpinner = new Spinner(this);
+      ModernUiWidgets.StyleSpinner(this, keySpinner, keyOptions.Select(o => o.DisplayLabel).ToArray());
+      int selectedKeyIdx = keyOptions.FindIndex(o => string.Equals(o.Selector, existing.KeySelector, StringComparison.OrdinalIgnoreCase));
+      if (selectedKeyIdx >= 0)
+        keySpinner.SetSelection(selectedKeyIdx);
+      root.AddView(keySpinner, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+
+      if (keyOptions.Count <= 1)
+      {
+        var warn = new TextView(this)
+        {
+          Text = GetString(Resource.String.modern_sftp_no_keys_warning),
+          TextSize = 12f
+        };
+        warn.SetTextColor(new Color(ContextCompat.GetColor(this, Resource.Color.modern_warning)));
+        root.AddView(warn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { TopMargin = gap });
+      }
+
+      var scroll = new ScrollView(this);
+      scroll.AddView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+
+      var dialog = new MaterialAlertDialogBuilder(this)
+          .SetTitle(Resource.String.modern_sftp_bootstrap_title)
+          .SetView(scroll)
+          .SetNegativeButton(Android.Resource.String.Cancel, (s, e) => { })
+          .SetPositiveButton(Resource.String.modern_sftp_link_and_sync, (s, e) => { })
+          .Create();
+
+      dialog.Show();
+      var posBtn = dialog.GetButton((int)DialogButtonType.Positive);
+      if (posBtn != null)
+      {
+        posBtn.Click += (s, e) =>
+        {
+          int parsedPort = int.TryParse(portEdit.Text?.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int p) && p > 0 && p <= 65535
+              ? p
+              : 22;
+          int idx = keySpinner.SelectedItemPosition;
+          string chosenSelector = (idx >= 0 && idx < keyOptions.Count)
+              ? keyOptions[idx].Selector
+              : ModernSftpVaultKeyHelper.AutoSelector;
+
+          var cfg = new SftpBootstrapConfig
+          {
+            Host = hostEdit.Text?.Trim() ?? string.Empty,
+            Port = parsedPort,
+            Username = userEdit.Text?.Trim() ?? string.Empty,
+            RemotePath = pathEdit.Text?.Trim() ?? string.Empty,
+            ConnectTimeoutSec = existing.ConnectTimeoutSec,
+            KeySelector = chosenSelector,
+            KexAlgorithms = existing.KexAlgorithms,
+            ServerHostKeyAlgorithms = existing.ServerHostKeyAlgorithms
+          };
+
+          if (!ModernSftpVaultBridge.TryBootstrapCurrentDatabaseToSftp(this, db, cfg, out string? error))
+          {
+            App.Kp2a.ShowMessage(this, error ?? "Invalid SFTP configuration.", MessageSeverity.Error);
+            return;
+          }
+
+          dialog.Dismiss();
+          App.Kp2a.ShowMessage(this, GetString(Resource.String.modern_sftp_linked_notice), MessageSeverity.Info);
+          UpdateSyncIndicator(animateTransitions: false);
+          SyncCurrentVault();
+        };
+      }
+#endif
     }
 
     private sealed class ModernSyncAwareProgressUi : IProgressUi, IProgressUiWithStartTime

@@ -85,7 +85,7 @@ ensure_keystore() {
         -keyalg RSA \
         -keysize 2048 \
         -validity 10000 \
-        -dname "CN=KP2A Modern Personal, O=Personal, C=US" \
+        -dname "CN=KeePassWM Personal, O=Personal, C=US" \
         -storepass:env KEYSTORE_PASS \
         -keypass:env KEYSTORE_PASS >/dev/null 2>&1
 

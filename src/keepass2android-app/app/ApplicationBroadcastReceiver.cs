@@ -34,6 +34,9 @@ namespace keepass2android
         case Intents.LockDatabaseByTimeout:
           App.Kp2a.Lock(true, true);
           break;
+        case Intents.ClearClipboardByTimeout:
+          CopyToClipboardService.OnClearAlarm(context);
+          break;
         case Intents.LockDatabase:
           App.Kp2a.Lock();
           break;

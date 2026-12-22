@@ -295,6 +295,12 @@ namespace keepass2android
         }
       }
 
+      if (text == "" && (int)Build.VERSION.SdkInt >= 28)
+      {
+        ClearClipboard(clipboardManager, clipData);
+        return;
+      }
+
       clipboardManager.PrimaryClip = clipData;
       if (text == "")
       {
@@ -315,6 +321,31 @@ namespace keepass2android
       }
 
 
+    }
+
+    /// <summary>
+    /// Clears the clipboard without a visible placeholder, which keyboards would add to their clipboard history.
+    /// </summary>
+    private static void ClearClipboard(ClipboardManager clipboardManager, ClipData emptyClip)
+    {
+      // A real clear comes first, so that keyboards see it for the secret. On some devices it does nothing, there the
+      // empty text replaces the secret. The second clear removes the empty text.
+      foreach (Action step in new Action[]
+               {
+                 () => clipboardManager.ClearPrimaryClip(),
+                 () => clipboardManager.PrimaryClip = emptyClip,
+                 () => clipboardManager.ClearPrimaryClip()
+               })
+      {
+        try
+        {
+          step();
+        }
+        catch (Exception exception)
+        {
+          Kp2aLog.LogUnexpectedError(exception);
+        }
+      }
     }
 
     private static readonly Regex ARC_DEVICE_PATTERN = new Regex(".+_cheets|cheets_.+");
@@ -916,6 +947,15 @@ namespace keepass2android
         context.Window.SetFlags(WindowManagerFlags.Secure, WindowManagerFlags.Secure);
       }
       else Kp2aLog.Log("Secure display disabled by user preference.");
+    }
+
+    /// <summary>
+    /// Dialogs have their own window which does not inherit FLAG_SECURE from the activity. Call before Show().
+    /// </summary>
+    public static void MakeSecureDialog(Dialog dialog, Activity context)
+    {
+      if (SecureDisplayConfigured(context))
+        dialog.Window?.SetFlags(WindowManagerFlags.Secure, WindowManagerFlags.Secure);
     }
 
     public static bool SecureDisplayConfigured(Activity context)

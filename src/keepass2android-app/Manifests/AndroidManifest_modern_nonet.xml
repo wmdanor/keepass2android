@@ -18,7 +18,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
       android:versionCode="${modernVersionCode}"
       android:versionName="${modernVersionName}"
-      package="keepass2android.modern_nonet"
+      package="io.github.wmdanor.keepasswm_nonet"
       xmlns:tools="http://schemas.android.com/tools"
       android:installLocation="auto">
 
@@ -77,12 +77,13 @@
   </queries>
   <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="36" />
 
-  <permission android:description="@string/permission_desc2" android:icon="@drawable/ic_launcher_offline" android:label="KP2A entry search" android:name="keepass2android.modern_nonet.permission.KP2aInternalSearch" android:protectionLevel="signature" />
-  <permission android:description="@string/permission_desc3" android:icon="@drawable/ic_launcher_offline" android:label="KP2A choose autofill dataset" android:name="keepass2android.modern_nonet.permission.Kp2aChooseAutofill" android:protectionLevel="signature" />
+  <permission android:description="@string/permission_desc2" android:icon="@drawable/ic_launcher_offline" android:label="KeePassWM entry search" android:name="keepass2android.keepasswm_nonet.permission.KP2aInternalSearch" android:protectionLevel="signature" />
+  <permission android:description="@string/permission_desc3" android:icon="@drawable/ic_launcher_offline" android:label="KeePassWM choose autofill dataset" android:name="keepass2android.keepasswm_nonet.permission.Kp2aChooseAutofill" android:protectionLevel="signature" />
   <application android:label="@string/app_name_modern_nonet"
     android:icon="@mipmap/ic_launcher_offline"
     android:roundIcon="@mipmap/ic_launcher_offline_round"
     android:networkSecurityConfig="@xml/network_security_config"
+    android:allowBackup="false"
   >
 
     <meta-data
@@ -93,8 +94,8 @@
             android:name="org.apache.http.legacy"
             android:required="false"/>
   
-    <provider android:name="group.pals.android.lib.ui.filechooser.providers.localfile.LocalFileProvider" android:authorities="keepass2android.modern_nonet.android-filechooser.localfile" android:exported="false" />
-    <provider android:name="group.pals.android.lib.ui.filechooser.providers.history.HistoryProvider" android:authorities="keepass2android.modern_nonet.android-filechooser.history" android:exported="false" />
+    <provider android:name="group.pals.android.lib.ui.filechooser.providers.localfile.LocalFileProvider" android:authorities="io.github.wmdanor.keepasswm_nonet.android-filechooser.localfile" android:exported="false" />
+    <provider android:name="group.pals.android.lib.ui.filechooser.providers.history.HistoryProvider" android:authorities="io.github.wmdanor.keepasswm_nonet.android-filechooser.history" android:exported="false" />
     <activity android:name="group.pals.android.lib.ui.filechooser.FileChooserActivity" android:configChanges="keyboard|keyboardHidden|orientation|screenSize" android:theme="@style/Afc.Theme.Light">
     </activity>
 
@@ -285,12 +286,15 @@ The scheme=file is still there for old OS devices. It's also queried by apps lik
     <meta-data android:name="com.sec.android.multiwindow.MINIMUM_SIZE_H" android:value="360.0dip" />
   </application>
   <uses-permission android:name="android.permission.VIBRATE" />
+  <!-- Clears the clipboard on time, also if the app was closed. Granted at install, Android does not ask. -->
+  <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+  <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
   <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
   <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-  <uses-permission android:name="keepass2android.modern_nonet.permission.KP2aInternalFileBrowsing" />
-  <uses-permission android:name="keepass2android.modern_nonet.permission.KP2aInternalSearch" />
+  <uses-permission android:name="keepass2android.keepasswm_nonet.permission.KP2aInternalFileBrowsing" />
+  <uses-permission android:name="keepass2android.keepasswm_nonet.permission.KP2aInternalSearch" />
   <uses-permission android:name="android.permission.USE_FINGERPRINT" />
   <uses-permission android:name="android.permission.USE_BIOMETRIC" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

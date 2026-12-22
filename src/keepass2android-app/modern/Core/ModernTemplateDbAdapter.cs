@@ -407,6 +407,30 @@ namespace keepass2android.modern.Core
       }
     }
 
+    public static KeeAgentSettingsInfo ParseKeeAgentSettings(PwEntry? entry)
+    {
+      if (entry == null)
+        return new KeeAgentSettingsInfo();
+
+      foreach (var kvp in entry.Binaries)
+      {
+        if (!ModernSshKeyHelper.IsKeeAgentSettingsName(kvp.Key) || kvp.Value == null)
+          continue;
+
+        byte[] raw = kvp.Value.ReadData();
+        try
+        {
+          return ModernSshKeyHelper.ParseKeeAgentSettings(raw);
+        }
+        finally
+        {
+          MemUtil.ZeroByteArray(raw);
+        }
+      }
+
+      return new KeeAgentSettingsInfo();
+    }
+
     public static ModernVaultEntrySummary BuildEntrySummary(
         Database db,
         PwEntry entry,
@@ -421,6 +445,17 @@ namespace keepass2android.modern.Core
       bool hasTotp = entry.Strings.GetKeys().Any(ModernTemplateSchema.IsTotpAttributeKey);
       bool hasPasskey = !string.IsNullOrEmpty(PasskeyStorage.GetCredentialIdField(entry));
 
+      var binaryKeys = entry.Binaries.Select(b => b.Key).ToList();
+      string? templateId = templateEntry != null ? templateEntry.Uuid.ToHexString().ToUpperInvariant() : null;
+      string? templateName = templateEntry?.Strings.ReadSafe(PwDefs.TitleField);
+
+      bool isSshKey = !isTemplateDef && ModernSshKeyHelper.IsSshKeyEntry(attrs, templateName, binaryKeys);
+      if (isSshKey && string.IsNullOrEmpty(templateId) && string.IsNullOrEmpty(templateName))
+      {
+        templateId = ModernTemplateSchema.BuiltInSshKeyId;
+        templateName = ModernSshKeyHelper.SshKeyTemplateTitle;
+      }
+
       var passwordQuality = PasswordQuality.Empty;
       if (evaluatePasswordStrength && !isTemplateDef && !isRecycled)
       {
@@ -430,9 +465,6 @@ namespace keepass2android.modern.Core
           passwordQuality = PasswordHealthEvaluator.EvaluateCached(pwd).Quality;
         }
       }
-
-      string? templateId = templateEntry != null ? templateEntry.Uuid.ToHexString().ToUpperInvariant() : null;
-      string? templateName = templateEntry?.Strings.ReadSafe(PwDefs.TitleField);
 
       return new ModernVaultEntrySummary
       {
@@ -451,6 +483,7 @@ namespace keepass2android.modern.Core
         HasTotp = hasTotp,
         HasPasskey = hasPasskey,
         HasAttachments = entry.Binaries.UCount > 0,
+        IsSshKey = isSshKey,
         PasswordQuality = passwordQuality,
         Tags = new List<string>(entry.Tags),
         Attributes = attrs,

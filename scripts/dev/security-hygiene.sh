@@ -62,6 +62,39 @@ for classic_manifest in \
     fi
 done
 
+# 2b. Ensure Offline & Classic manifests never request REQUEST_INSTALL_PACKAGES
+for no_install_manifest in \
+    "src/keepass2android-app/Manifests/AndroidManifest_modern_nonet.xml" \
+    "src/keepass2android-app/Manifests/AndroidManifest_net.xml" \
+    "src/keepass2android-app/Manifests/AndroidManifest_nonet.xml"; do
+    if [[ -f "$no_install_manifest" ]] && grep -q 'REQUEST_INSTALL_PACKAGES' "$no_install_manifest"; then
+        fail "Manifest $no_install_manifest must not declare REQUEST_INSTALL_PACKAGES."
+    fi
+done
+
+# 2c. Lock screen and IPC invariants which unit tests cannot cover
+app_dir="src/keepass2android-app"
+if grep -q 'AppSettingsActivity' "$app_dir/QuickUnlock.cs"; then
+    fail "QuickUnlock.cs must not open the settings: the user is not authenticated yet."
+fi
+if ! grep -q 'SettingsAccessPolicy.IsScreenAllowed' "$app_dir/settings/AppSettingsActivity.cs"; then
+    fail "AppSettingsActivity.cs must check SettingsAccessPolicy before showing a screen."
+fi
+if ! grep -q 'ContentProvider(.*Exported = false' "$app_dir/AttachmentContentProvider.cs"; then
+    fail "AttachmentContentProvider must not be exported: decrypted attachments are shared by URI grant only."
+fi
+
+if ! grep -A2 'intent.Action == Intents.CopyStringToClipboard$' "$app_dir/services/CopyToClipboardService.cs" | grep -q 'NotSticky'; then
+    fail "CopyToClipboardService must not have copied secrets redelivered after the app was closed."
+fi
+
+# 2d. The workflows holding a signing key must only use actions pinned to a commit
+for workflow in .github/workflows/modern-ui.yml .github/workflows/release.yml; do
+    if grep -E '^[[:space:]]*(-[[:space:]]*)?uses:' "$workflow" | grep -vqE '@[0-9a-f]{40}([[:space:]]|$)'; then
+        fail "$workflow uses an action which is not pinned to a commit SHA."
+    fi
+done
+
 # 3. Collect added lines across committed branch delta + working tree and check Android/KP2A security invariants
 python3 - "$base_ref" <<'PY' || fail "Diff static hygiene checks failed."
 import re

@@ -239,17 +239,14 @@ namespace keepass2android
       if (_isModernUi)
       {
         MenuInflater.Inflate(Resource.Menu.modern_unlock_menu, menu);
+        // Settings are not available before the user has authenticated
+        menu.RemoveItem(Resource.Id.menu_modern_settings);
       }
       return base.OnCreateOptionsMenu(menu);
     }
 
     public override bool OnOptionsItemSelected(IMenuItem item)
     {
-      if (item.ItemId == Resource.Id.menu_modern_settings)
-      {
-        AppSettingsActivity.Launch(this);
-        return true;
-      }
       if (item.ItemId == Resource.Id.menu_switch_to_classic)
       {
         keepass2android.modern.UiInterfacePreference.SetModern(this, false);

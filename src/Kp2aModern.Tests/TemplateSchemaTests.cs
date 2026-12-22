@@ -12,19 +12,28 @@ namespace Kp2aModern.Tests
     public void BuiltInTemplates_MatchKeePassXcModernDefinitions()
     {
       var templates = ModernTemplateSchema.BuiltInTemplates();
-      Assert.Equal(5, templates.Count);
+      Assert.Equal(6, templates.Count);
 
       Assert.Contains(templates, t => t.Id == ModernTemplateSchema.BuiltInCreditCardId && t.Name == "Credit Card" && t.IconNumber == 66);
       Assert.Contains(templates, t => t.Id == ModernTemplateSchema.BuiltInBankAccountId && t.Name == "Bank Account" && t.IconNumber == 37);
       Assert.Contains(templates, t => t.Id == ModernTemplateSchema.BuiltInSecureNoteId && t.Name == "Secure Note" && t.IconNumber == 44);
       Assert.Contains(templates, t => t.Id == ModernTemplateSchema.BuiltInWifiId && t.Name == "Wi-Fi Network" && t.IconNumber == 1);
       Assert.Contains(templates, t => t.Id == ModernTemplateSchema.BuiltInIdentityId && t.Name == "Identity" && t.IconNumber == 9);
+      Assert.Contains(templates, t => t.Id == ModernTemplateSchema.BuiltInSshKeyId && t.Name == "SSH Key" && t.IconNumber == 30);
 
       var card = templates.Single(t => t.Id == ModernTemplateSchema.BuiltInCreditCardId);
       Assert.Equal(new[] { "Cardholder", "Card Number", "Expiration Date", "CVV", "PIN", "Issuer" },
           card.Fields.Select(f => f.Key).ToArray());
       Assert.True(card.Fields.Single(f => f.Key == "CVV").IsProtected);
       Assert.False(card.Fields.Single(f => f.Key == "Card Number").IsProtected);
+
+      var ssh = templates.Single(t => t.Id == ModernTemplateSchema.BuiltInSshKeyId);
+      Assert.Equal(new[] { "Key Type", "Fingerprint", "Public Key", "Password" },
+          ssh.Fields.Select(f => f.Key).ToArray());
+      Assert.Equal("Passphrase", ssh.Fields.Single(f => f.Key == "Password").Label);
+      Assert.Equal(ModernFieldType.Multiline, ssh.Fields.Single(f => f.Key == "Public Key").FieldType);
+      Assert.True(ssh.Fields.Single(f => f.Key == "Password").IsProtected);
+      Assert.False(ssh.Fields.Single(f => f.Key == "Public Key").IsProtected);
     }
 
     [Fact]
@@ -215,8 +224,61 @@ namespace Kp2aModern.Tests
       };
 
       var merged = ModernTemplateSchema.MergeTemplates(dbTemplates);
-      Assert.Equal(6, merged.Count); // 2 DB + 4 remaining built-ins
+      Assert.Equal(7, merged.Count); // 2 DB + 5 remaining built-ins
       Assert.Single(merged, t => string.Equals(t.Name, "Credit Card", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void InternalKeys_AreHiddenAndFormattedCleanly()
+    {
+      Assert.False(ModernTemplateSchema.IsFieldVisibleKey(ModernTemplateSchema.Kp2aTemplateIdKey));
+      Assert.False(ModernTemplateSchema.IsCustomFieldKey(ModernTemplateSchema.Kp2aTemplateIdKey));
+
+      var attrs = new Dictionary<string, ModernStringValue>
+      {
+        ["Title"] = new() { Value = "Legacy Entry" },
+        [ModernTemplateSchema.Kp2aTemplateIdKey] = new() { Value = "10F8C25C26AE9B49A47FDA7CDACACEE2" },
+        ["Account Note"] = new() { Value = "Primary" }
+      };
+      var resolved = ModernTemplateSchema.ResolveEntryFields(attrs, null, null);
+      Assert.DoesNotContain(resolved, f => f.Key == ModernTemplateSchema.Kp2aTemplateIdKey);
+      Assert.Contains(resolved, f => f.Key == "Account Note");
+
+      var invalidEdit = new ModernTemplateDefinitionEdit
+      {
+        Name = "Invalid",
+        Fields = new List<ModernTemplateField>
+        {
+          new() { Key = ModernTemplateSchema.Kp2aTemplateIdKey, Label = ModernTemplateSchema.Kp2aTemplateIdKey, IsCustom = true }
+        }
+      };
+      Assert.False(ModernTemplateSchema.TryValidateTemplateEdit(invalidEdit, out _, out var err));
+      Assert.Contains(ModernTemplateSchema.Kp2aTemplateIdKey, err!);
+
+      Assert.Equal("URL 1", ModernTemplateSchema.FormatAdditionalUrlLabel("KP2A_URL_1"));
+      Assert.Equal("URL 12", ModernTemplateSchema.FormatAdditionalUrlLabel("KP2A_URL_12"));
+      Assert.Equal("Work", ModernTemplateSchema.FormatAdditionalUrlLabel("KP2A_URL_Work"));
+      Assert.Equal("URL", ModernTemplateSchema.FormatAdditionalUrlLabel("KP2A_URL_"));
+      Assert.Equal("URL", ModernTemplateSchema.FormatAdditionalUrlLabel(""));
+    }
+
+    [Fact]
+    public void ParseTemplateSchema_PlainFallback_IgnoresLegacyAtResourceTitleTokens()
+    {
+      var attrs = new Dictionary<string, ModernStringValue>
+      {
+        ["UserName"] = new() { Value = "alice" },
+        ["_etm_title_UserName"] = new() { Value = "@entry_user_name" },
+        ["PinCode"] = new() { Value = "1234", IsProtected = true },
+        ["_etm_title_PinCode"] = new() { Value = "@pin_code_label" }
+      };
+
+      var fields = ModernTemplateSchema.ParseTemplateSchema(attrs);
+      var userField = Assert.Single(fields, f => f.Key == "UserName");
+      var pinField = Assert.Single(fields, f => f.Key == "PinCode");
+
+      Assert.Equal("Username", userField.Label);
+      Assert.Equal("PinCode", pinField.Label);
     }
   }
 }

@@ -922,7 +922,7 @@ namespace keepass2android
       {
 
         Intent theIntent = new Intent(Intent.ActionView);
-        theIntent.AddFlags(ActivityFlags.NewTask | ActivityFlags.ExcludeFromRecents);
+        theIntent.AddFlags(ActivityFlags.NewTask | ActivityFlags.ExcludeFromRecents | ActivityFlags.GrantReadUriPermission);
         theIntent.SetDataAndType(uri, theMimeType);
         try
         {

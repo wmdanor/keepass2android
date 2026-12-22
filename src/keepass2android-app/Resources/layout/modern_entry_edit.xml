@@ -5,6 +5,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/modern_bg_canvas"
+    android:importantForAutofill="noExcludeDescendants"
     android:orientation="vertical">
 
     <!-- Top Pinned Editor Bar -->
@@ -25,7 +26,7 @@
             android:id="@+id/btn_edit_cancel"
             android:layout_width="44dp"
             android:layout_height="44dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:background="@drawable/modern_icon_button_bg"
             android:contentDescription="@string/cancel"
             android:padding="10dp"
             android:scaleType="centerInside"
@@ -420,6 +421,7 @@
 
             <!-- 2FA / TOTP Configuration Card -->
             <LinearLayout
+                android:id="@+id/modern_edit_totp_card"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="12dp"

@@ -81,7 +81,7 @@ namespace keepass2android
 		public const int AppNameResource = Resource.String.app_name_modern_nonet;
 		public const string AppNameShort = "@string/short_app_name_modern_nonet";
 		public const string AppLauncherTitle = "@string/short_app_name_modern_nonet";
-		public const string PackagePart = "modern_nonet";
+		public const string PackagePart = "keepasswm_nonet";
 		public const string Searchable = "@xml/searchable_modern_offline";
 #else
 		public const string AppName = "@string/app_name_nonet";
@@ -106,7 +106,7 @@ namespace keepass2android
     public const int AppNameResource = Resource.String.app_name_modern;
     public const string AppNameShort = "@string/short_app_name_modern";
     public const string AppLauncherTitle = "@string/short_app_name_modern";
-    public const string PackagePart = "modern";
+    public const string PackagePart = "keepasswm";
     public const string Searchable = "@xml/searchable_modern";
     public const int LauncherIcon = Resource.Mipmap.ic_launcher_online;
 #elif DEBUG
@@ -168,6 +168,7 @@ namespace keepass2android
 #if !NoNet
       keepass2android.modern.SimpleLogin.ModernSimpleLoginSession.ClearCache();
 #endif
+      keepass2android.modern.Core.PasswordHealthEvaluator.ClearCache();
       if (OpenDatabases.Any())
       {
         if (QuickUnlockEnabled && allowQuickUnlock &&
@@ -403,6 +404,7 @@ namespace keepass2android
     {
       // Start or update the notification icon service to reflect the current state
       var ctx = LocaleManager.LocalizedAppContext;
+      TaskRemovedLockService.Update(ctx);
       if ((DatabaseIsUnlocked || QuickLocked)
           && keepass2android.modern.ModernNotificationPreferences.IsVaultStatusNotificationEnabled(ctx))
       {
@@ -1011,7 +1013,11 @@ namespace keepass2android
       {
         IFileStorage innerFileStorage = GetCloudFileStorage(iocInfo);
 
-        if (DatabaseCacheEnabled && allowCache)
+        bool forceVaultSftpCache = false;
+#if !EXCLUDE_JAVAFILESTORAGE && !NoNet
+        forceVaultSftpCache = SftpFileStorage.IsVaultKeyPath(iocInfo);
+#endif
+        if ((DatabaseCacheEnabled || forceVaultSftpCache) && allowCache)
         {
           fileStorage = new CachingFileStorage(innerFileStorage, LocaleManager.LocalizedAppContext, this);
         }
@@ -1053,6 +1059,10 @@ namespace keepass2android
       {
         if (_fileStorages == null)
         {
+#if !EXCLUDE_JAVAFILESTORAGE && !NoNet
+          SftpFileStorage.VaultIdentityResolver = keepass2android.modern.ModernSftpVaultBridge.ResolveIdentities;
+          SftpFileStorage.IsVaultUnlockedForSftp = () => DatabaseIsUnlocked && !QuickLocked;
+#endif
           _fileStorages = new List<IFileStorage>
                         {
 
@@ -1828,6 +1838,7 @@ namespace keepass2android
       CreateNotificationChannels();
 
       Kp2a.OnCreate(this);
+      RegisterActivityLifecycleCallbacks(new TaskRemovalLifecycleCallbacks());
       AndroidEnvironment.UnhandledExceptionRaiser += MyApp_UnhandledExceptionHandler;
 
       IntentFilter intentFilter = new IntentFilter();

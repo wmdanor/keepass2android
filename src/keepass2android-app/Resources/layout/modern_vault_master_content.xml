@@ -87,7 +87,7 @@
             android:layout_width="40dp"
             android:layout_height="40dp"
             android:layout_marginStart="4dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:background="@drawable/modern_icon_button_bg"
             android:clickable="true"
             android:contentDescription="@string/modern_sync_vault"
             android:focusable="true">
@@ -117,7 +117,7 @@
             android:id="@+id/btn_lock_vault"
             android:layout_width="40dp"
             android:layout_height="40dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:background="@drawable/modern_icon_button_bg"
             android:contentDescription="@string/modern_lock_vault"
             android:padding="8dp"
             android:scaleType="centerInside"
@@ -128,7 +128,7 @@
             android:id="@+id/btn_more_menu"
             android:layout_width="40dp"
             android:layout_height="40dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:background="@drawable/modern_icon_button_bg"
             android:contentDescription="@string/more_options"
             android:padding="8dp"
             android:scaleType="centerInside"
@@ -195,6 +195,54 @@
             android:textSize="12sp" />
     </LinearLayout>
 
+    <!-- Optional Stable Update Banner (Net edition only, shown when auto-check finds a newer stable release) -->
+    <LinearLayout
+        android:id="@+id/modern_update_banner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/modern_accent_soft"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="12dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="8dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/modern_update_banner_text"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="@color/modern_on_accent_soft"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btn_update_banner_open"
+            style="@style/Widget.Kp2a.ModernPrimaryButton"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:layout_marginStart="6dp"
+            android:minHeight="34dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:text="@string/modern_updates_banner_action"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btn_update_banner_dismiss"
+            style="@style/Widget.Kp2a.ModernOutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:layout_marginStart="6dp"
+            android:minHeight="34dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="@string/modern_updates_banner_dismiss"
+            android:textSize="12sp" />
+    </LinearLayout>
+
     <!-- Multi-Select Action Bar -->
     <LinearLayout
         android:id="@+id/modern_selection_bar"
@@ -246,7 +294,7 @@
             android:layout_width="36dp"
             android:layout_height="36dp"
             android:layout_marginStart="4dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            android:background="@drawable/modern_icon_button_bg"
             android:contentDescription="@string/cancel"
             android:src="@drawable/baseline_close_24"
             app:tint="@color/modern_text_secondary" />
@@ -299,7 +347,7 @@
                 android:id="@+id/btn_search_clear"
                 android:layout_width="36dp"
                 android:layout_height="36dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
+                android:background="@drawable/modern_icon_button_bg"
                 android:contentDescription="@string/cancel"
                 android:padding="8dp"
                 android:scaleType="centerInside"
@@ -311,7 +359,7 @@
                 android:id="@+id/btn_search_help"
                 android:layout_width="36dp"
                 android:layout_height="36dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
+                android:background="@drawable/modern_icon_button_bg"
                 android:contentDescription="@string/modern_search_help_title"
                 android:padding="8dp"
                 android:scaleType="centerInside"
@@ -734,6 +782,58 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
                         android:text="@string/switch_to_classic_ui" />
+                </LinearLayout>
+
+                <!-- App Updates & Previews Card (Net edition only) -->
+                <LinearLayout
+                    android:id="@+id/modern_tools_updates_card"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/modern_card_bg"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/modern_updates_card_title"
+                        android:textAppearance="@style/TextAppearance.Kp2a.ModernItemTitle"
+                        android:textSize="16sp" />
+
+                    <TextView
+                        android:id="@+id/modern_tools_updates_subtitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:textAppearance="@style/TextAppearance.Kp2a.ModernItemSubtitle"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btn_tools_check_updates"
+                        style="@style/Widget.Kp2a.ModernTonalButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="@string/modern_updates_check_button" />
+
+                    <CheckBox
+                        android:id="@+id/chk_tools_auto_check_updates"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="@string/modern_updates_auto_check_toggle"
+                        android:textColor="@color/modern_text_primary"
+                        android:textSize="12.5sp"
+                        app:buttonTint="@color/modern_accent_primary" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="@string/modern_updates_trust_caption"
+                        android:textColor="@color/modern_text_hint"
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <TextView

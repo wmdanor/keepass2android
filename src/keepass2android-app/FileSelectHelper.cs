@@ -35,6 +35,7 @@ using Google.Android.Material.Dialog;
 using Java.IO;
 using keepass2android.Io;
 using keepass2android;
+using keepass2android.modern.Core;
 #if !EXCLUDE_JAVAFILESTORAGE
 using Keepass2android.Javafilestorage;
 #endif
@@ -337,6 +338,26 @@ namespace keepass2android
     }
 #endif
 
+    /// <summary>
+    /// Asks before a login is sent unencrypted over the internet, then continues or cancels.
+    /// </summary>
+    private static void ConfirmCleartext(Activity activity, bool needsConfirmation, string server, Action onContinue, Action onCancel)
+    {
+      if (!needsConfirmation)
+      {
+        onContinue();
+        return;
+      }
+
+      new MaterialAlertDialogBuilder(activity)
+          .SetTitle(Resource.String.cleartext_warning_title)
+          .SetMessage(activity.GetString(Resource.String.cleartext_warning_message, server))
+          .SetPositiveButton(Resource.String.cleartext_warning_continue, (sender, args) => onContinue())
+          .SetNegativeButton(Android.Resource.String.Cancel, (sender, args) => onCancel())
+          .SetCancelable(false)
+          .Show();
+    }
+
     private void ShowHttpDialog(Activity activity, Util.FileSelectedHandler onStartBrowse, Action onCancel, string defaultPath)
     {
 #if !EXCLUDE_JAVAFILESTORAGE && !NoNet
@@ -352,6 +373,16 @@ namespace keepass2android
 
 
       }
+      string scheme = defaultPath.Substring(0, defaultPath.IndexOf(_schemeSeparator, StringComparison.Ordinal));
+      var urlView = dlgContents.FindViewById<EditText>(Resource.Id.http_url);
+      var securityView = dlgContents.FindViewById<TextView>(Resource.Id.http_security);
+      void ShowConnectionSecurity() => securityView.SetText(
+          CleartextTransportPolicy.IsEncrypted(CleartextTransportPolicy.ResolveUrl(urlView.Text, scheme))
+              ? Resource.String.connection_encrypted
+              : Resource.String.connection_not_encrypted);
+      urlView.AfterTextChanged += (sender, args) => ShowConnectionSecurity();
+      ShowConnectionSecurity();
+
       builder.SetView(dlgContents);
       builder.SetPositiveButton(Android.Resource.String.Ok,
                                 (sender, args) =>
@@ -361,12 +392,11 @@ namespace keepass2android
                                   string user = dlgContents.FindViewById<EditText>(Resource.Id.http_user).Text;
                                   string password = dlgContents.FindViewById<EditText>(Resource.Id.http_password).Text;
 
-                                  string scheme = defaultPath.Substring(0, defaultPath.IndexOf(_schemeSeparator, StringComparison.Ordinal));
-                                  if (host.Contains(_schemeSeparator) == false)
-                                    host = scheme + _schemeSeparator + host;
+                                  host = CleartextTransportPolicy.ResolveUrl(host, scheme);
                                   string httpPath = CreateWebdavStorage(activity).BuildFullPath(host, user,
                                                                                                         password);
-                                  onStartBrowse(httpPath);
+                                  ConfirmCleartext(activity, CleartextTransportPolicy.ShouldWarnForUrl(host), host,
+                                            () => onStartBrowse(httpPath), onCancel);
                                 });
       EventHandler<DialogClickEventArgs> evtH = new EventHandler<DialogClickEventArgs>((sender, e) => onCancel());
 
@@ -470,7 +500,8 @@ namespace keepass2android
                                   string initialPath = dlgContents.FindViewById<EditText>(Resource.Id.ftp_initial_dir).Text;
                                   string ftpPath = new NetFtpFileStorage(_activity, App.Kp2a, () => false)
                                             .BuildFullPath(host, port, initialPath, user, password, encryption);
-                                  onStartBrowse(ftpPath);
+                                  ConfirmCleartext(activity, encryption == FtpEncryptionMode.None && !CleartextTransportPolicy.IsLocalHost(host), host,
+                                            () => onStartBrowse(ftpPath), onCancel);
                                 });
       EventHandler<DialogClickEventArgs> evtH = new EventHandler<DialogClickEventArgs>((sender, e) => onCancel());
 
@@ -597,7 +628,10 @@ namespace keepass2android
                                     host = scheme + _schemeSeparator + host;
                                   string httpPath = CreateWebdavStorage(activity).BuildFullPath(WebDavFileStorage.Owncloud2Webdav(host, subtype == "owncloud" ? WebDavFileStorage.owncloudPrefix : WebDavFileStorage.nextcloudPrefix), user,
                                                                                                         password);
-                                  onStartBrowse(httpPath);
+                                  // owncloud:// and nextcloud:// use https unless the user typed http://
+                                  string typedUrl = dlgContents.FindViewById<EditText>(Resource.Id.owncloud_url).Text;
+                                  ConfirmCleartext(activity, CleartextTransportPolicy.ShouldWarnForUrl(typedUrl), typedUrl,
+                                            () => onStartBrowse(httpPath), onCancel);
                                 });
       EventHandler<DialogClickEventArgs> evtH = new EventHandler<DialogClickEventArgs>((sender, e) => onCancel());
 

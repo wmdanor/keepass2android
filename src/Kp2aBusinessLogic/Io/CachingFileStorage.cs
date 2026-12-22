@@ -1,4 +1,4 @@
-﻿// This file is part of Keepass2Android, Copyright 2025 Philipp Crocoll.
+// This file is part of Keepass2Android, Copyright 2025 Philipp Crocoll.
 //
 //   Keepass2Android is free software: you can redistribute it and/or modify
 //   it under the terms of the GNU General Public License as published by
@@ -175,10 +175,41 @@ namespace keepass2android.Io
       return CachedFilePath(ioc) + ".baseversion";
     }
 
+    public void SeedLocalCache(IOConnectionInfo ioc, byte[] kdbxBytes)
+    {
+      if (ioc == null)
+        throw new ArgumentNullException(nameof(ioc));
+      if (kdbxBytes == null || kdbxBytes.Length == 0)
+        throw new ArgumentException("Seed database bytes cannot be empty.", nameof(kdbxBytes));
+
+      string hash;
+      using (var hashingStream = new HashingStreamEx(File.Create(CachedFilePath(ioc)), true, new SHA256Managed()))
+      {
+        hashingStream.Write(kdbxBytes, 0, kdbxBytes.Length);
+        hashingStream.Close();
+        hash = MemUtil.ByteArrayToHexString(hashingStream.Hash);
+      }
+
+      File.WriteAllText(VersionFilePath(ioc), hash);
+      File.WriteAllText(BaseVersionFilePath(ioc), hash);
+    }
+
     public Stream OpenFileForRead(IOConnectionInfo ioc)
     {
       string cachedFilePath = CachedFilePath(ioc);
       CacheDiffersFromRemoteAfterLastRead = false;
+#if !EXCLUDE_JAVAFILESTORAGE
+      if (IsCached(ioc)
+          && SftpFileStorage.IsVaultKeyPath(ioc)
+          && SftpFileStorage.IsVaultUnlockedForSftp?.Invoke() != true)
+      {
+        // Vault-backed SFTP keys are only available after decrypting the local cached database.
+        // Open from local cache first and defer SFTP synchronization until immediately after unlock.
+        Kp2aLog.Log("CFS: Unlock-first cache open for vault-key SFTP");
+        CacheDiffersFromRemoteAfterLastRead = true;
+        return File.OpenRead(cachedFilePath);
+      }
+#endif
       try
       {
         if (!IsCached(ioc)

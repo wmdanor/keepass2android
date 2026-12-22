@@ -129,7 +129,7 @@ namespace KeeTrayTOTP.Libraries
     /// <param name="initSettings">Saved Settings.</param>
     public TOTPProvider(TotpData data)
     {
-      this.duration = Convert.ToInt16(data.Duration);
+      this.duration = Convert.ToInt32(data.Duration);
 
       if (data.Encoder == TotpData.EncoderSteam)
       {

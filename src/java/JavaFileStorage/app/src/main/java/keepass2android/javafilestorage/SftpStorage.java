@@ -28,6 +28,8 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.UnknownHostException;
+import java.security.KeyFactory;
+import java.security.Signature;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -35,10 +37,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.Vector;
 
 import com.jcraft.jsch.Channel;
 import com.jcraft.jsch.ChannelSftp;
 import com.jcraft.jsch.ChannelSftp.LsEntry;
+import com.jcraft.jsch.Identity;
 import com.jcraft.jsch.JSch;
 import com.jcraft.jsch.JSchException;
 import com.jcraft.jsch.Logger;
@@ -55,6 +59,34 @@ import android.util.Log;
 
 @SuppressWarnings("unused")  // Exposed by JavaFileStorageBindings
 public class SftpStorage extends JavaFileStorageBase {
+	private static volatile boolean sEd25519Configured = false;
+	private static volatile String sEd25519Status = "uninitialized";
+
+	private static void ensureAndroidEd25519Configured() {
+		if (sEd25519Configured) {
+			return;
+		}
+		synchronized (SftpStorage.class) {
+			if (sEd25519Configured) {
+				return;
+			}
+			try {
+				// JSch 2.27.2 ships com.jcraft.jsch.jce.SignatureEd25519 as a Multi-Release JAR
+				// class whose base version throws UnsupportedOperationException on Android D8/R8.
+				// JSch looks up the Ed25519 SignatureEdDSA implementation under the config key
+				// "ssh-ed25519" (used by both KeyPairEdDSA and Session CheckSignatures).
+				Signature.getInstance("Ed25519");
+				KeyFactory.getInstance("Ed25519");
+				JSch.setConfig("ssh-ed25519", AndroidSignatureEd25519.class.getName());
+				sEd25519Status = "android-jca";
+			} catch (Throwable t) {
+				sEd25519Status = "default(" + t.getClass().getSimpleName() + ")";
+				Log.w(TAG, "Platform Ed25519 JCA unavailable; leaving default JSch ssh-ed25519: " + t.getMessage());
+			}
+			sEd25519Configured = true;
+		}
+	}
+
 	@FunctionalInterface
 	interface ValueResolver<T> {
 		/**
@@ -72,6 +104,7 @@ public class SftpStorage extends JavaFileStorageBase {
 	private static final String SFTP_CONNECT_TIMEOUT_OPTION_NAME = "connectTimeout";
 	private static final String SFTP_KEYNAME_OPTION_NAME = "key";
 	private static final String SFTP_KEYPASSPHRASE_OPTION_NAME = "phrase";
+	public static final String VAULT_KEY_PREFIX = "vault:";
 
 	public static final String SSH_CFG_KEX = "kex";
 	public static final String SSH_CFG_SERVER_HOST_KEY = "server_host_key";
@@ -85,6 +118,21 @@ public class SftpStorage extends JavaFileStorageBase {
 	private static final String TAG = "KP2AJFS";
 	private static final String THREAD_TAG = TAG + "[thread]";
 	private JSch jsch;
+	private volatile VaultSshIdentityProvider _vaultSshIdentityProvider;
+
+	public static boolean isVaultKeyName(String keyName) {
+		if (keyName == null) {
+			return false;
+		}
+		String trimmed = keyName.trim();
+		return trimmed.length() >= VAULT_KEY_PREFIX.length()
+				&& trimmed.regionMatches(true, 0, VAULT_KEY_PREFIX, 0, VAULT_KEY_PREFIX.length());
+	}
+
+	@SuppressWarnings("unused") // Exposed by JavaFileStorageBindings
+	public void setVaultSshIdentityProvider(VaultSshIdentityProvider provider) {
+		_vaultSshIdentityProvider = provider;
+	}
 
 	public class ConnectionInfo
 	{
@@ -458,19 +506,110 @@ public class SftpStorage extends JavaFileStorageBase {
 
 
 	ChannelSftp init(ConnectionInfo cInfo) throws JSchException, UnsupportedEncodingException {
-		jsch = new JSch();
-
 		Log.d(TAG, "init SFTP");
+		ensureAndroidEd25519Configured();
 
 		String base_dir = getBaseDir();
+
+		if (isVaultKeyName(cInfo.keyName)) {
+			JSch localJsch = new JSch();
+			localJsch.setKnownHosts(base_dir + "/known_hosts");
+
+			VaultSshIdentityProvider provider = _vaultSshIdentityProvider;
+			String selector = cInfo.keyName.trim().substring(VAULT_KEY_PREFIX.length());
+			VaultSshIdentity[] identities = provider != null
+					? provider.resolveIdentities(selector, cInfo.host, cInfo.port, cInfo.username)
+					: null;
+
+			if (identities == null || identities.length == 0) {
+				throw new JSchException("Vault SSH key unavailable. Unlock the database or check the selected SSH Key entry.");
+			}
+
+			int loadedCount = 0;
+			JSchException lastLoadError = null;
+			try {
+				for (VaultSshIdentity id : identities) {
+					if (id == null || id.privateKey == null || id.privateKey.length == 0) {
+						continue;
+					}
+					String identityName = (id.name != null && !id.name.isEmpty()) ? id.name : "vault-ssh-key";
+					try {
+						localJsch.addIdentity(identityName, id.privateKey, id.publicKey, id.passphrase);
+						loadedCount++;
+					} catch (JSchException je) {
+						lastLoadError = je;
+					}
+				}
+
+				if (loadedCount == 0) {
+					if (lastLoadError != null) {
+						throw new JSchException("Failed to load vault SSH key (" + lastLoadError.getMessage() + ")", lastLoadError);
+					}
+					throw new JSchException("No valid SSH private key could be loaded from the vault.");
+				}
+
+				int decryptedCount = 0;
+				List<String> identityDetails = new ArrayList<>();
+				Vector<Identity> repoIdentities = localJsch.getIdentityRepository().getIdentities();
+				if (repoIdentities != null) {
+					for (Identity repoId : repoIdentities) {
+						if (repoId == null) {
+							continue;
+						}
+						boolean encrypted = repoId.isEncrypted();
+						if (!encrypted) {
+							decryptedCount++;
+						}
+						String alg = repoId.getAlgName();
+						identityDetails.add(repoId.getName() + "[" + (alg != null ? alg : "unknown") + ",enc=" + encrypted + "]");
+					}
+				}
+
+				if (decryptedCount == 0 && !identityDetails.isEmpty()) {
+					throw new JSchException("Vault SSH key is encrypted and could not be decrypted with the entry's Passphrase ("
+							+ String.join(", ", identityDetails) + ").");
+				}
+
+				Log.e(THREAD_TAG, "getting session...");
+				Session session = localJsch.getSession(cInfo.username, cInfo.host, cInfo.port);
+				sessionConfigure(session, cInfo);
+				try {
+					sessionConnect(session, cInfo);
+				} catch (JSchException connectEx) {
+					String detail = " (vault:" + selector + ", tried " + loadedCount + "/" + identities.length
+							+ ": " + String.join(", ", identityDetails)
+							+ ", ed25519=" + sEd25519Status
+							+ (lastLoadError != null ? "; loadErr=" + lastLoadError.getMessage() : "") + ")";
+					throw new JSchException(connectEx.getMessage() + detail, connectEx);
+				}
+
+				Channel channel = session.openChannel("sftp");
+				channel.connect();
+				return (ChannelSftp) channel;
+			} finally {
+				for (VaultSshIdentity id : identities) {
+					if (id != null) {
+						id.wipe();
+					}
+				}
+				try {
+					localJsch.removeAllIdentity();
+				} catch (JSchException ignored) {
+				}
+			}
+		}
+
+		jsch = new JSch();
 		jsch.setKnownHosts(base_dir + "/known_hosts");
 
 		String key_filepath = _keyUtils.resolveKeyFilePath(jsch, cInfo.keyName);
 
-		try {
-			jsch.addIdentity(key_filepath);
-		} catch (java.lang.Exception e) {
+		if (key_filepath != null) {
+			try {
+				jsch.addIdentity(key_filepath);
+			} catch (java.lang.Exception e) {
 
+			}
 		}
 
 		Log.e(THREAD_TAG, "getting session...");
@@ -574,7 +713,11 @@ public class SftpStorage extends JavaFileStorageBase {
 		UserInfo ui = new SftpUserInfo(cInfo.password, cInfo.keyPassphrase, _appContext);
 		session.setUserInfo(ui);
 
-		session.setConfig("PreferredAuthentications", "publickey,password");
+		if (isVaultKeyName(cInfo.keyName) && (cInfo.password == null || cInfo.password.isEmpty())) {
+			session.setConfig("PreferredAuthentications", "publickey");
+		} else {
+			session.setConfig("PreferredAuthentications", "publickey,password");
+		}
 
 		for (Map.Entry<String, String> e : cInfo.configOpts.entrySet()) {
 			String cfgKey = e.getKey();
@@ -667,7 +810,7 @@ public class SftpStorage extends JavaFileStorageBase {
 			ci.username = decode(userPwd.substring(0, sepIdx));
 			ci.password = decode(userPwd.substring(sepIdx + 1));
 		} else {
-			ci.username = userPwd;
+			ci.username = decode(userPwd);
 			ci.password = null;
 		}
 
@@ -808,7 +951,7 @@ public class SftpStorage extends JavaFileStorageBase {
 		appendOptions(uri, new OptionMapBuilder()
 				.addOption(SFTP_CONNECT_TIMEOUT_OPTION_NAME, connectTimeoutSec, cTimeoutResolver)
 				.addOption(SFTP_KEYNAME_OPTION_NAME, keyName, nonBlankStringResolver)
-				.addOption(SFTP_KEYPASSPHRASE_OPTION_NAME, keyPassphrase, nonBlankStringResolver)
+				.addOption(SFTP_KEYPASSPHRASE_OPTION_NAME, isVaultKeyName(keyName) ? null : keyPassphrase, nonBlankStringResolver)
 				.addOption(SSH_CFG_KEX, kexAlgorithms, nonBlankStringResolver)
 				.addOption(SSH_CFG_SERVER_HOST_KEY, shkAlgorithms, nonBlankStringResolver)
 				.build());

@@ -25,8 +25,10 @@ using Android.Text;
 using Android.Views;
 using Android.Widget;
 using AndroidX.Core.Content;
+using AndroidX.Core.View.InputMethod;
 using AndroidX.Core.Widget;
 using KeePassLib;
+using keepass2android.modern.Core;
 
 namespace keepass2android.modern
 {
@@ -48,6 +50,35 @@ namespace keepass2android.modern
 
     public static Color ColorToken(Context context, int colorResId) =>
         new Color(ContextCompat.GetColor(context, colorResId));
+
+    /// <summary>
+    /// Opens a URL stored in an entry in another app, unless its scheme is blocked by EntryUrlPolicy.
+    /// </summary>
+    public static void LaunchEntryUrl(Context context, string rawUrl)
+    {
+      if (!EntryUrlPolicy.TryGetLaunchableUrl(rawUrl, out string url))
+      {
+        App.Kp2a.ShowMessage(context, Resource.String.modern_url_blocked, MessageSeverity.Warning);
+        return;
+      }
+
+      try
+      {
+        Util.GotoUrl(context, url);
+      }
+      catch (ActivityNotFoundException)
+      {
+        App.Kp2a.ShowMessage(context, Resource.String.no_url_handler, MessageSeverity.Error);
+      }
+    }
+
+    /// <summary>
+    /// Sets the keyboard action without dropping the "no personalized learning" flag set by CreateInputBox.
+    /// </summary>
+    public static void SetImeAction(EditText edit, Android.Views.InputMethods.ImeAction action)
+    {
+      edit.ImeOptions = action | (edit.ImeOptions & (Android.Views.InputMethods.ImeAction)EditorInfoCompat.ImeFlagNoPersonalizedLearning);
+    }
 
     public static Button CreateButton(
         Context context,

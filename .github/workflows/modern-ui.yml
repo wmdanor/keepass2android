@@ -7,45 +7,52 @@ on:
   pull_request:
     branches:
       - modern-ui
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - closed
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: write
+  pull-requests: write
 
 jobs:
   build-arm64:
     name: Build & Publish Personal arm64 APKs
+    if: github.event_name != 'pull_request' || github.event.action != 'closed'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: true
           fetch-depth: 50
           fetch-tags: true
 
       - name: Setup JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v3
+        uses: gradle/actions/setup-gradle@d9c87d481d55275bb5441eef3fe0e46805f9ef70 # v3
 
       - name: Setup .NET 9 SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: '9.0.x'
 
       - name: Cache NuGet packages
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.nuget/packages
           key: ${{ runner.os }}-nuget-${{ hashFiles('src/**/*.csproj', 'src/**/packages.config') }}
@@ -85,16 +92,32 @@ jobs:
           PERSONAL_KEYSTORE_BASE64: ${{ secrets.PERSONAL_KEYSTORE_BASE64 }}
           PERSONAL_KEYSTORE_PASS: ${{ secrets.PERSONAL_KEYSTORE_PASS }}
           PERSONAL_KEY_PASS: ${{ secrets.PERSONAL_KEY_PASS }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          WORKFLOW_ACTOR: ${{ github.actor }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          THIS_REPO: ${{ github.repository }}
         run: |
-          if [ -n "$PERSONAL_KEYSTORE_BASE64" ] && [ -n "$PERSONAL_KEYSTORE_PASS" ]; then
+          AUTHORIZED_FOR_PERSONAL_SIGNING="false"
+          if [ "$REPO_OWNER" = "wmdanor" ] && [ "$WORKFLOW_ACTOR" = "wmdanor" ]; then
+            if [ "$EVENT_NAME" != "pull_request" ]; then
+              AUTHORIZED_FOR_PERSONAL_SIGNING="true"
+            elif [ "$PR_AUTHOR" = "wmdanor" ] && [ "$PR_HEAD_REPO" = "$THIS_REPO" ]; then
+              AUTHORIZED_FOR_PERSONAL_SIGNING="true"
+            fi
+          fi
+
+          if [ "$AUTHORIZED_FOR_PERSONAL_SIGNING" = "true" ] && [ -n "$PERSONAL_KEYSTORE_BASE64" ] && [ -n "$PERSONAL_KEYSTORE_PASS" ]; then
             printf '%s' "$PERSONAL_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/personal.keystore"
             chmod 600 "$RUNNER_TEMP/personal.keystore"
             {
               echo "KeyStore=$RUNNER_TEMP/personal.keystore"
               echo "MyAndroidSigningStorePass=$PERSONAL_KEYSTORE_PASS"
               echo "MyAndroidSigningKeyPass=${PERSONAL_KEY_PASS:-$PERSONAL_KEYSTORE_PASS}"
+              echo "PERSONAL_KEYSTORE_READY=true"
             } >> "$GITHUB_ENV"
-            echo "Using persistent personal signing keystore from GitHub Actions secrets."
+            echo "Using persistent personal signing keystore from GitHub Actions secrets (authorized actor: wmdanor)."
           else
             EPHEMERAL_PASS="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
             export EPHEMERAL_PASS
@@ -105,7 +128,7 @@ jobs:
               -keyalg RSA \
               -keysize 2048 \
               -validity 10000 \
-              -dname "CN=KP2A Modern CI Ephemeral, O=Personal, C=US" \
+              -dname "CN=KeePassWM CI Ephemeral, O=Personal, C=US" \
               -storepass:env EPHEMERAL_PASS \
               -keypass:env EPHEMERAL_PASS >/dev/null 2>&1
             chmod 600 "$RUNNER_TEMP/ephemeral.keystore"
@@ -113,9 +136,10 @@ jobs:
               echo "KeyStore=$RUNNER_TEMP/ephemeral.keystore"
               echo "MyAndroidSigningStorePass=$EPHEMERAL_PASS"
               echo "MyAndroidSigningKeyPass=$EPHEMERAL_PASS"
+              echo "PERSONAL_KEYSTORE_READY=false"
             } >> "$GITHUB_ENV"
             unset EPHEMERAL_PASS
-            echo "::notice::PERSONAL_KEYSTORE_BASE64 secret not set; signed with an ephemeral keystore."
+            echo "::notice::Signed with an ephemeral CI verification keystore (release publishing disabled)."
           fi
 
       - name: Compute release version metadata
@@ -124,7 +148,7 @@ jobs:
           SHORT_SHA="$(git rev-parse --short=7 HEAD)"
           BUILD_NUM="${GITHUB_RUN_NUMBER}"
           VERSION_CODE="$((25800 + BUILD_NUM))"
-          RELEASE_VER="1.17-modern.${BUILD_NUM}"
+          RELEASE_VER="1.17-wm.${BUILD_NUM}"
           VERSION_NAME="${RELEASE_VER}+${SHORT_SHA}"
           RELEASE_TAG="v${RELEASE_VER}"
           {
@@ -140,27 +164,42 @@ jobs:
         run: |
           mkdir -p dist
           ./scripts/dev/build.sh Net Release apk true None false
-          cp -f src/keepass2android-app/bin/Release/net9.0-android/publish/keepass2android.modern-Signed.apk "dist/kp2a-modern-${RELEASE_VER}-arm64.apk"
+          cp -f src/keepass2android-app/bin/Release/net9.0-android/publish/io.github.wmdanor.keepasswm-Signed.apk "dist/keepasswm-${RELEASE_VER}-arm64.apk"
           ./scripts/dev/build.sh NoNet Release apk true None false
-          cp -f src/keepass2android-app/bin/Release/net9.0-android/publish/keepass2android.modern_nonet-Signed.apk "dist/kp2a-modern-offline-${RELEASE_VER}-arm64.apk"
+          cp -f src/keepass2android-app/bin/Release/net9.0-android/publish/io.github.wmdanor.keepasswm_nonet-Signed.apk "dist/keepasswm-offline-${RELEASE_VER}-arm64.apk"
           ls -lh dist/*.apk
           AAPT2="$(ls -1 "$ANDROID_SDK_ROOT/build-tools/"*/aapt2 | sort -V | tail -n 1)"
-          "$AAPT2" dump badging "dist/kp2a-modern-${RELEASE_VER}-arm64.apk" | head -n 1
-          "$AAPT2" dump badging "dist/kp2a-modern-offline-${RELEASE_VER}-arm64.apk" | head -n 1
+          "$AAPT2" dump badging "dist/keepasswm-${RELEASE_VER}-arm64.apk" | head -n 1
+          "$AAPT2" dump badging "dist/keepasswm-offline-${RELEASE_VER}-arm64.apk" | head -n 1
+          # The build replaces the app name in the inherited texts (modern/Branding.targets)
+          for apk in dist/*.apk; do
+            "$AAPT2" dump resources "$apk" > "$RUNNER_TEMP/resources.txt"
+            grep -qF '"Fill with KeePassWM"' "$RUNNER_TEMP/resources.txt"
+            grep -qF '"KeePassWM keyboard"' "$RUNNER_TEMP/resources.txt"
+            if grep -F '"Fill with Keepass2Android"' "$RUNNER_TEMP/resources.txt"; then
+              echo "::error::$apk still shows the name Keepass2Android."
+              exit 1
+            fi
+          done
           (cd dist && sha256sum *.apk)
 
       - name: Upload APK build artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: "kp2a-modern-${{ env.RELEASE_VER }}-arm64-apks"
+          name: "keepasswm-${{ env.RELEASE_VER }}-arm64-apks"
           path: dist/*.apk
 
       - name: Publish versioned GitHub Release
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/modern-ui'
+        if: >-
+          github.event_name != 'pull_request' &&
+          github.ref == 'refs/heads/modern-ui' &&
+          github.repository_owner == 'wmdanor' &&
+          github.actor == 'wmdanor' &&
+          env.PERSONAL_KEYSTORE_READY == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          PREV_TAG="$(git tag -l 'v1.17-modern.*' --sort=-v:refname | grep -Fxv "$RELEASE_TAG" | head -n 1 || true)"
+          PREV_TAG="$(git tag -l 'v1.17-wm.*' 'v1.17-modern.*' --sort=-v:refname | grep -Fxv "$RELEASE_TAG" | head -n 1 || true)"
           if [ -z "$PREV_TAG" ] && git rev-parse -q --verify "refs/tags/modern-ui-latest" >/dev/null 2>&1; then
             PREV_TAG="modern-ui-latest"
           fi
@@ -184,25 +223,124 @@ jobs:
             fi
             printf '\n### Changes in this build\n%s\n' "$CHANGES"
             printf '\n### Which APK should I install?\n'
-            printf -- '- **`kp2a-modern-%s-arm64.apk`** *(Recommended — Standard `Net` edition, `keepass2android.modern`)*:\n' "$RELEASE_VER"
+            printf -- '- **`keepasswm-%s-arm64.apk`** *(Recommended — Standard `Net` edition, `io.github.wmdanor.keepasswm`)*:\n' "$RELEASE_VER"
             printf '  Full-featured build supporting local files, SAF/Syncthing, cloud/WebDAV/SFTP/Drive/OneDrive sync, and camera TOTP QR scanning.\n'
-            printf -- '- **`kp2a-modern-offline-%s-arm64.apk`** *(Offline `NoNet` edition, `keepass2android.modern_nonet`)*:\n' "$RELEASE_VER"
+            printf -- '- **`keepasswm-offline-%s-arm64.apk`** *(Offline `NoNet` edition, `io.github.wmdanor.keepasswm_nonet`)*:\n' "$RELEASE_VER"
             printf '  Zero-internet-permission variant enforced by Android OS; opens local/SAF/Syncthing vaults only and omits the camera QR scanner.\n'
             printf '\nTo verify which version is installed on your phone, check **Tools** (bottom footer) or **Settings -> About**.\n'
             printf '\n### SHA-256 Checksums\n```text\n%s\n```\n' "$CHECKSUMS"
-            printf '\n> **Android 13+ tip:** If Autofill is grayed out as a "Restricted setting", open *Android Settings -> Apps -> KP2A Modern -> ⋮ -> Allow restricted settings*.\n'
+            printf '\n> **Android 13+ tip:** If Autofill is grayed out as a "Restricted setting", open *Android Settings -> Apps -> KeePassWM -> ⋮ -> Allow restricted settings*.\n'
           } > "$RUNNER_TEMP/release-notes.md"
 
           if gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" dist/*.apk --clobber -R "$GITHUB_REPOSITORY"
             gh release edit "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" \
               --latest \
-              --title "KP2A Modern ${RELEASE_VER} (${SHORT_SHA})" \
+              --title "KeePassWM ${RELEASE_VER} (${SHORT_SHA})" \
               --notes-file "$RUNNER_TEMP/release-notes.md"
           else
             gh release create "$RELEASE_TAG" dist/*.apk -R "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
               --latest \
-              --title "KP2A Modern ${RELEASE_VER} (${SHORT_SHA})" \
+              --title "KeePassWM ${RELEASE_VER} (${SHORT_SHA})" \
               --notes-file "$RUNNER_TEMP/release-notes.md"
+          fi
+
+      - name: Publish PR Preview Release (1-click APK download)
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.repository_owner == 'wmdanor' &&
+          github.actor == 'wmdanor' &&
+          github.event.pull_request.user.login == 'wmdanor' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          env.PERSONAL_KEYSTORE_READY == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          PR_SHORT_SHA="${PR_HEAD_SHA:0:7}"
+          PR_TAG="pr-${PR_NUMBER}"
+          PR_TITLE_SAFE="$(printf '%s' "$PR_TITLE" | tr '\r\n' '  ' | sed 's/[[:space:]]\+/ /g')"
+          NET_APK="keepasswm-pr-${PR_NUMBER}-arm64.apk"
+          NONET_APK="keepasswm-offline-pr-${PR_NUMBER}-arm64.apk"
+
+          mkdir -p "$RUNNER_TEMP/pr-dist"
+          cp -f "dist/keepasswm-${RELEASE_VER}-arm64.apk" "$RUNNER_TEMP/pr-dist/${NET_APK}"
+          cp -f "dist/keepasswm-offline-${RELEASE_VER}-arm64.apk" "$RUNNER_TEMP/pr-dist/${NONET_APK}"
+          CHECKSUMS="$(cd "$RUNNER_TEMP/pr-dist" && sha256sum *.apk)"
+
+          NET_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${PR_TAG}/${NET_APK}"
+          NONET_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${PR_TAG}/${NONET_APK}"
+
+          {
+            printf 'Temporary preview APKs for PR #%s (automatically deleted when this PR is merged or closed).\n\n' "$PR_NUMBER"
+            printf '**PR Title:** %s\n' "$PR_TITLE_SAFE"
+            printf '**Commit:** `%s`\n' "$PR_HEAD_SHA"
+            printf '**Version:** `%s` (Android build `%s`)\n' "$MODERN_VERSION_NAME" "$MODERN_VERSION_CODE"
+            printf '\n### 1-Click APK Downloads\n'
+            printf -- '- **[Standard `Net` arm64 APK (`%s`)](%s)** *(Recommended)*\n' "$NET_APK" "$NET_URL"
+            printf -- '- **[Offline `NoNet` arm64 APK (`%s`)](%s)**\n' "$NONET_APK" "$NONET_URL"
+            printf '\n### SHA-256 Checksums\n```text\n%s\n```\n' "$CHECKSUMS"
+          } > "$RUNNER_TEMP/pr-release-notes.md"
+
+          if gh release view "$PR_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$PR_TAG" "$RUNNER_TEMP/pr-dist/"*.apk --clobber -R "$GITHUB_REPOSITORY"
+            gh release edit "$PR_TAG" -R "$GITHUB_REPOSITORY" \
+              --prerelease \
+              --latest=false \
+              --target "$PR_HEAD_SHA" \
+              --title "PR #${PR_NUMBER} Preview (${PR_SHORT_SHA})" \
+              --notes-file "$RUNNER_TEMP/pr-release-notes.md"
+          else
+            gh release create "$PR_TAG" "$RUNNER_TEMP/pr-dist/"*.apk -R "$GITHUB_REPOSITORY" \
+              --prerelease \
+              --latest=false \
+              --target "$PR_HEAD_SHA" \
+              --title "PR #${PR_NUMBER} Preview (${PR_SHORT_SHA})" \
+              --notes-file "$RUNNER_TEMP/pr-release-notes.md"
+          fi
+
+          {
+            printf '<!-- pr-preview-apk -->\n'
+            printf '## PR Preview APKs (1-Click Download)\n'
+            printf 'Built from commit `%s` (`%s`, build `%s`):\n\n' "$PR_SHORT_SHA" "$MODERN_VERSION_NAME" "$MODERN_VERSION_CODE"
+            printf -- '- **[Download Standard `Net` APK (`%s`)](%s)** *(Recommended)*\n' "$NET_APK" "$NET_URL"
+            printf -- '- **[Download Offline `NoNet` APK (`%s`)](%s)**\n\n' "$NONET_APK" "$NONET_URL"
+            printf '<details>\n<summary>SHA-256 Checksums</summary>\n\n```text\n%s\n```\n</details>\n\n' "$CHECKSUMS"
+            printf '_This temporary preview prerelease (`%s`) updates on each push and is automatically deleted when the PR is merged or closed._\n' "$PR_TAG"
+          } > "$RUNNER_TEMP/pr-comment.md"
+
+          EXISTING_COMMENT_ID="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --paginate \
+            --jq '.[] | select(.body | contains("<!-- pr-preview-apk -->")) | .id' | head -n 1 || true)"
+
+          if [ -n "$EXISTING_COMMENT_ID" ]; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${EXISTING_COMMENT_ID}" \
+              -F "body=@${RUNNER_TEMP}/pr-comment.md" >/dev/null
+          else
+            gh pr comment "$PR_NUMBER" -R "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/pr-comment.md"
+          fi
+
+  cleanup-pr-preview:
+    name: Cleanup PR Preview Release
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.action == 'closed' &&
+      github.repository_owner == 'wmdanor' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Delete temporary PR preview release and tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          PR_TAG="pr-${PR_NUMBER}"
+          if gh release view "$PR_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete "$PR_TAG" --yes --cleanup-tag -R "$GITHUB_REPOSITORY"
+            echo "Deleted temporary PR preview release and tag ${PR_TAG}."
+          else
+            echo "No temporary PR preview release found for ${PR_TAG}."
           fi

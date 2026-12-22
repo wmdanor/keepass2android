@@ -13,34 +13,76 @@
 //   You should have received a copy of the GNU General Public License
 //   along with Keepass2Android.  If not, see <http://www.gnu.org/licenses/>.
 
+#nullable enable
+
+using System;
+using System.Collections.Generic;
 using Android.Content;
 using Java.Nio.FileNio;
+using KeePassLib.Serialization;
+using KeePassLib.Utility;
 #if !EXCLUDE_JAVAFILESTORAGE
 
 namespace keepass2android.Io
 {
+  public sealed class VaultSshIdentityMaterial
+  {
+    public string Name { get; set; } = string.Empty;
+    public byte[]? PrivateKey { get; set; }
+    public byte[]? PublicKey { get; set; }
+    public byte[]? Passphrase { get; set; }
+
+    public void Wipe()
+    {
+      if (PrivateKey != null)
+      {
+        MemUtil.ZeroByteArray(PrivateKey);
+        PrivateKey = null;
+      }
+      if (PublicKey != null)
+      {
+        MemUtil.ZeroByteArray(PublicKey);
+        PublicKey = null;
+      }
+      if (Passphrase != null)
+      {
+        MemUtil.ZeroByteArray(Passphrase);
+        Passphrase = null;
+      }
+    }
+  }
+
   public class SftpFileStorage : JavaFileStorage
   {
+    public static Func<string, string, int, string, IReadOnlyList<VaultSshIdentityMaterial>>? VaultIdentityResolver { get; set; }
+    public static Func<bool>? IsVaultUnlockedForSftp { get; set; }
+
+    public static bool IsVaultKeyPath(IOConnectionInfo? ioc) => SftpVaultKeyPath.IsVaultKeyPath(ioc?.Path);
+
     public SftpFileStorage(Context ctx, IKp2aApp app, bool debugEnabled) :
         base(new Keepass2android.Javafilestorage.SftpStorage(ctx.ApplicationContext), app)
     {
       var storage = BaseStorage;
-      if (debugEnabled)
+      if (storage != null)
       {
-        string? logFilename = null;
-        if (Kp2aLog.LogToFile)
+        storage.SetVaultSshIdentityProvider(new VaultSshIdentityProviderAdapter());
+        if (debugEnabled)
         {
-          logFilename = Kp2aLog.LogFilename;
+          string? logFilename = null;
+          if (Kp2aLog.LogToFile)
+          {
+            logFilename = Kp2aLog.LogFilename;
+          }
+          storage.SetJschLogging(true, logFilename);
         }
-        storage.SetJschLogging(true, logFilename);
-      }
-      else
-      {
-        storage.SetJschLogging(false, null);
+        else
+        {
+          storage.SetJschLogging(false, null);
+        }
       }
     }
 
-    private Keepass2android.Javafilestorage.SftpStorage BaseStorage
+    private Keepass2android.Javafilestorage.SftpStorage? BaseStorage
     {
       get
       {
@@ -52,8 +94,52 @@ namespace keepass2android.Io
     {
       get { return true; }
     }
+
+    private sealed class VaultSshIdentityProviderAdapter : Java.Lang.Object, Keepass2android.Javafilestorage.IVaultSshIdentityProvider
+    {
+      public Keepass2android.Javafilestorage.VaultSshIdentity[] ResolveIdentities(
+          string? keySelector,
+          string? host,
+          int port,
+          string? username)
+      {
+        var resolver = VaultIdentityResolver;
+        if (resolver == null)
+          return Array.Empty<Keepass2android.Javafilestorage.VaultSshIdentity>();
+
+        IReadOnlyList<VaultSshIdentityMaterial> materials = resolver(
+            keySelector ?? "auto",
+            host ?? string.Empty,
+            port,
+            username ?? string.Empty);
+
+        if (materials == null || materials.Count == 0)
+          return Array.Empty<Keepass2android.Javafilestorage.VaultSshIdentity>();
+
+        var result = new List<Keepass2android.Javafilestorage.VaultSshIdentity>(materials.Count);
+        try
+        {
+          foreach (var m in materials)
+          {
+            if (m == null || m.PrivateKey == null || m.PrivateKey.Length == 0)
+              continue;
+            result.Add(new Keepass2android.Javafilestorage.VaultSshIdentity(
+                m.Name,
+                m.PrivateKey,
+                m.PublicKey,
+                m.Passphrase));
+          }
+          return result.ToArray();
+        }
+        finally
+        {
+          foreach (var m in materials)
+          {
+            m?.Wipe();
+          }
+        }
+      }
+    }
   }
-
-
 }
 #endif

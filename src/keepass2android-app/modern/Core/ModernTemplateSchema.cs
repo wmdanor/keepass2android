@@ -120,6 +120,7 @@ namespace keepass2android.modern.Core
     public const string BuiltInSecureNoteId = "builtin:secure-note";
     public const string BuiltInWifiId = "builtin:wifi";
     public const string BuiltInIdentityId = "builtin:identity";
+    public const string BuiltInSshKeyId = "builtin:ssh-key";
 
     public static readonly IReadOnlyList<string> DefaultAttributeKeys = new[]
     {
@@ -176,6 +177,33 @@ namespace keepass2android.modern.Core
       return !IsStandardFieldKey(key) && key.Contains(AdditionalUrlPrefix, StringComparison.Ordinal);
     }
 
+    public static string FormatAdditionalUrlLabel(string? key)
+    {
+      if (string.IsNullOrWhiteSpace(key))
+        return "URL";
+
+      string trimmed = key.Trim();
+      if (trimmed.StartsWith(AdditionalUrlPrefix, StringComparison.Ordinal))
+      {
+        string suffix = trimmed.Substring(AdditionalUrlPrefix.Length).Trim();
+        if (string.IsNullOrEmpty(suffix))
+          return "URL";
+
+        bool allDigits = true;
+        for (int i = 0; i < suffix.Length; i++)
+        {
+          if (!char.IsDigit(suffix[i]))
+          {
+            allDigits = false;
+            break;
+          }
+        }
+        return allDigits ? $"URL {suffix}" : suffix;
+      }
+
+      return trimmed;
+    }
+
     public static bool IsFieldVisibleKey(string? key)
     {
       if (string.IsNullOrEmpty(key))
@@ -184,6 +212,7 @@ namespace keepass2android.modern.Core
       return !key.StartsWith(TemplatePrefix, StringComparison.Ordinal)
           && !IsPasskeyAttributeKey(key)
           && key != RememberCmdExecKey
+          && key != Kp2aTemplateIdKey
           && !IsTotpAttributeKey(key)
           && !IsAdditionalUrlAttributeKey(key);
     }
@@ -402,6 +431,20 @@ namespace keepass2android.modern.Core
             new ModernTemplateField { Key = "Address", Label = "Address", FieldType = ModernFieldType.Multiline, IsProtected = false, IsCustom = true, Position = 3 },
             new ModernTemplateField { Key = "ID Number", Label = "ID Number", FieldType = ModernFieldType.ProtectedInline, IsProtected = true, IsCustom = true, Position = 4 },
           }
+        },
+        new ModernTemplateInfo
+        {
+          Id = BuiltInSshKeyId,
+          Name = ModernSshKeyHelper.SshKeyTemplateTitle,
+          IconNumber = 30,
+          IsBuiltIn = true,
+          Fields = new List<ModernTemplateField>
+          {
+            new ModernTemplateField { Key = ModernSshKeyHelper.KeyTypeField, Label = "Key Type", FieldType = ModernFieldType.Inline, IsProtected = false, IsCustom = true, Position = 0 },
+            new ModernTemplateField { Key = ModernSshKeyHelper.FingerprintField, Label = "Fingerprint", FieldType = ModernFieldType.Inline, IsProtected = false, IsCustom = true, Position = 1 },
+            new ModernTemplateField { Key = ModernSshKeyHelper.PublicKeyField, Label = "Public Key", FieldType = ModernFieldType.Multiline, IsProtected = false, IsCustom = true, Position = 2 },
+            new ModernTemplateField { Key = PasswordKey, Label = "Passphrase", FieldType = ModernFieldType.ProtectedInline, IsProtected = true, IsCustom = false, Position = 3 },
+          }
         }
       };
     }
@@ -502,7 +545,10 @@ namespace keepass2android.modern.Core
         {
           string titleKey = TemplateTitlePrefix + key;
           string label = DefaultLabelForKey(key);
-          if (attributes.TryGetValue(titleKey, out var titleAttr) && !titleAttr.IsProtected && !string.IsNullOrEmpty(titleAttr.Value))
+          if (attributes.TryGetValue(titleKey, out var titleAttr)
+              && !titleAttr.IsProtected
+              && !string.IsNullOrEmpty(titleAttr.Value)
+              && !titleAttr.Value.StartsWith("@", StringComparison.Ordinal))
             label = titleAttr.Value;
 
           attributes.TryGetValue(TemplateTypePrefix + key, out var typeAttr);
@@ -532,7 +578,10 @@ namespace keepass2android.modern.Core
         string key = kvp.Key;
         string titleKey = TemplateTitlePrefix + key;
         string label = key;
-        if (attributes.TryGetValue(titleKey, out var titleAttr) && !titleAttr.IsProtected && !string.IsNullOrEmpty(titleAttr.Value))
+        if (attributes.TryGetValue(titleKey, out var titleAttr)
+            && !titleAttr.IsProtected
+            && !string.IsNullOrEmpty(titleAttr.Value)
+            && !titleAttr.Value.StartsWith("@", StringComparison.Ordinal))
           label = titleAttr.Value;
 
         attributes.TryGetValue(TemplateTypePrefix + key, out var typeAttr);
@@ -627,6 +676,7 @@ namespace keepass2android.modern.Core
             || IsTotpAttributeKey(effectiveKey)
             || IsPasskeyAttributeKey(effectiveKey)
             || IsAdditionalUrlAttributeKey(effectiveKey)
+            || effectiveKey == Kp2aTemplateIdKey
             || effectiveKey == RememberCmdExecKey)
         {
           error = $"Field name '{effectiveKey}' is reserved and cannot be used in a template.";

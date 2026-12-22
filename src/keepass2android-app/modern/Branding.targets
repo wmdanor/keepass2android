@@ -1,0 +1,58 @@
+<!--
+  Shows the name KeePassWM in the texts inherited from Keepass2Android.
+  The strings.xml files keep the upstream text, so upstream merges stay small. The build uses copies with the name
+  replaced. Texts that name the upstream project itself (credits, change log, donations) or a cloud folder with that
+  name are not changed.
+-->
+<Project InitialTargets="BrandInheritedStrings">
+  <UsingTask TaskName="BrandStrings" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Sources ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <OutputDirectory ParameterType="System.String" Required="true" />
+      <Branded ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Text.RegularExpressions" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+var strings = new Regex(@"(?<open><string\s+name=""(?<name>[^""]+)""[^>]*>)(?<text>.*?)(?<close></string>)", RegexOptions.Singleline);
+var upstreamOnly = new Regex(@"^(credit_|ChangeLog|donate|NoDonate|filestorage|translate_app$)");
+var branded = new System.Collections.Generic.List<ITaskItem>();
+foreach (var source in Sources)
+{
+  string result = strings.Replace(File.ReadAllText(source.ItemSpec), m =>
+  {
+    string name = m.Groups["name"].Value;
+    string text = m.Groups["text"].Value;
+    if (name == "author")
+      text = "KeePassWM is an independent fork of Keepass2Android. " + text;
+    else if (!upstreamOnly.IsMatch(name))
+      text = Regex.Replace(text, @"Kee[pP]ass2Android|\bKP2A\b", "KeePassWM");
+    return m.Groups["open"].Value + text + m.Groups["close"].Value;
+  });
+  string folder = Path.GetFileName(Path.GetDirectoryName(source.GetMetadata("FullPath")));
+  string target = Path.Combine(OutputDirectory, folder, "strings.xml");
+  Directory.CreateDirectory(Path.GetDirectoryName(target));
+  // Keep the time stamp of unchanged files for incremental builds
+  if (!File.Exists(target) || File.ReadAllText(target) != result)
+    File.WriteAllText(target, result);
+  branded.Add(new TaskItem(target, new System.Collections.Generic.Dictionary<string, string> { { "Link", "Resources/" + folder + "/strings.xml" } }));
+}
+Branded = branded.ToArray();
+]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="BrandInheritedStrings">
+    <ItemGroup>
+      <_InheritedStrings Include="$(MSBuildProjectDirectory)\Resources\values*\strings.xml" />
+    </ItemGroup>
+    <BrandStrings Sources="@(_InheritedStrings)" OutputDirectory="$(MSBuildProjectDirectory)\$(BaseIntermediateOutputPath)branded">
+      <Output TaskParameter="Branded" ItemName="_BrandedStrings" />
+    </BrandStrings>
+    <ItemGroup>
+      <AndroidResource Remove="Resources\values*\strings.xml" />
+      <AndroidResource Include="@(_BrandedStrings)" />
+    </ItemGroup>
+  </Target>
+</Project>

@@ -132,6 +132,7 @@ namespace keepass2android.modern
     private CheckBox _genCbIncludeNumber = null!;
 
     // Inline TOTP UI
+    private View _totpCard = null!;
     private TextView _totpStatusText = null!;
     private Button _btnToggleTotpDrawer = null!;
     private Button _btnRemoveTotp = null!;
@@ -487,11 +488,18 @@ namespace keepass2android.modern
 
     private void BindTotpDrawer()
     {
+      _totpCard = FindViewById(Resource.Id.modern_edit_totp_card)!;
       _totpStatusText = FindViewById<TextView>(Resource.Id.modern_totp_status_text)!;
       _btnToggleTotpDrawer = FindViewById<Button>(Resource.Id.btn_toggle_totp_drawer)!;
       _btnRemoveTotp = FindViewById<Button>(Resource.Id.btn_remove_totp)!;
       _totpDrawer = FindViewById(Resource.Id.modern_totp_drawer)!;
       _totpSecretInput = FindViewById<EditText>(Resource.Id.modern_totp_secret_input)!;
+      // The otpauth URI contains the TOTP secret: keep it out of the saved instance state and mask it unless it is edited
+      _totpSecretInput.SaveEnabled = false;
+      _totpSecretInput.FocusChange += (s, e) =>
+      {
+        _totpSecretInput.TransformationMethod = MaskSecretInputs && !e.HasFocus ? PasswordTransformationMethod.Instance : null;
+      };
       _totpEncRfc = FindViewById<RadioButton>(Resource.Id.modern_totp_enc_rfc)!;
       _totpEncSteam = FindViewById<RadioButton>(Resource.Id.modern_totp_enc_steam)!;
       _totpEncCustom = FindViewById<RadioButton>(Resource.Id.modern_totp_enc_custom)!;
@@ -639,6 +647,13 @@ namespace keepass2android.modern
           _activeTemplateUuid = templateEntry.Uuid;
           _activeTemplateSchema = ModernTemplateSchema.ParseTemplateSchema(ModernTemplateDbAdapter.ToAttributeDictionary(templateEntry));
         }
+        else if (ModernSshKeyHelper.IsSshKeyEntry(
+            ModernTemplateDbAdapter.ToAttributeDictionary(existing),
+            null,
+            _binaries.Keys))
+        {
+          _activeTemplateSchema = ModernTemplateSchema.FindBuiltInById(ModernTemplateSchema.BuiltInSshKeyId)?.Fields;
+        }
 
         LoadEntryStringsIntoDraft(db, existing);
         _modified = false;
@@ -668,6 +683,9 @@ namespace keepass2android.modern
           var builtIn = ModernTemplateSchema.FindBuiltInById(builtInId);
           if (builtIn != null)
           {
+            if (string.Equals(builtIn.Id, ModernTemplateSchema.BuiltInSshKeyId, StringComparison.OrdinalIgnoreCase))
+              tempEntry.Strings.Set(PwDefs.UserNameField, new ProtectedString(db.KpDatabase.MemoryProtection.ProtectUserName, string.Empty));
+
             var liveMatch = ModernTemplateDbAdapter.GetTemplates(db)
                 .FirstOrDefault(t => !t.IsBuiltIn && string.Equals(t.Name, builtIn.Name, StringComparison.OrdinalIgnoreCase));
             if (liveMatch?.EntryUuidBytes != null && db.EntriesById.TryGetValue(new PwUuid(liveMatch.EntryUuidBytes), out var matTmpl))
@@ -824,7 +842,7 @@ namespace keepass2android.modern
         {
           Key = k,
           Value = dv.Value,
-          IsProtected = false,
+          IsProtected = dv.IsProtected,
           IsAdditionalUrl = true
         });
       }
@@ -875,7 +893,8 @@ namespace keepass2android.modern
       }
       else if (!_activeTemplateUuid.Equals(PwUuid.Zero) && db.EntriesById.TryGetValue(_activeTemplateUuid, out var tmpl))
       {
-        label = tmpl.Strings.ReadSafe(PwDefs.TitleField);
+        string tmplTitle = tmpl.Strings.ReadSafe(PwDefs.TitleField);
+        label = string.IsNullOrWhiteSpace(tmplTitle) ? "Untitled template" : tmplTitle;
       }
       _templateBtn.Text = label;
     }
@@ -980,6 +999,9 @@ namespace keepass2android.modern
       {
         if (!PwDefs.IsStandardField(kvp.Key)
             && !newSchemaKeys.Contains(kvp.Key)
+            && !kvp.Key.StartsWith(ModernTemplateSchema.TemplatePrefix, StringComparison.Ordinal)
+            && kvp.Key != ModernTemplateSchema.Kp2aTemplateIdKey
+            && kvp.Key != ModernTemplateSchema.RememberCmdExecKey
             && !ModernTemplateSchema.IsTotpAttributeKey(kvp.Key)
             && !ModernTemplateSchema.IsPasskeyAttributeKey(kvp.Key)
             && !string.IsNullOrEmpty(kvp.Value.Value)
@@ -1002,6 +1024,50 @@ namespace keepass2android.modern
       UpdateTemplateButton(db);
       RebuildPrimaryFields();
       RebuildCustomRows();
+      UpdateTotpSummaryUi();
+      RebuildBinariesUi();
+    }
+
+    private bool IsSshKeyDraft(Database? db)
+    {
+      if (string.Equals(_activeBuiltInTemplateId, ModernTemplateSchema.BuiltInSshKeyId, StringComparison.OrdinalIgnoreCase))
+        return true;
+
+      if (!_activeTemplateUuid.Equals(PwUuid.Zero)
+          && db != null
+          && db.EntriesById.TryGetValue(_activeTemplateUuid, out var tmpl)
+          && string.Equals(tmpl.Strings.ReadSafe(PwDefs.TitleField).Trim(), ModernSshKeyHelper.SshKeyTemplateTitle, StringComparison.OrdinalIgnoreCase))
+      {
+        return true;
+      }
+
+      if (_draftStrings.TryGetValue(ModernTemplateSchema.Kp2aTemplateIdKey, out var kp2aId)
+          && string.Equals(kp2aId.Value?.Trim(), ModernTemplateSchema.BuiltInSshKeyId, StringComparison.OrdinalIgnoreCase))
+      {
+        return true;
+      }
+
+      return _binaries.Keys.Any(ModernSshKeyHelper.IsKeeAgentSettingsName);
+    }
+
+    private KeeAgentSettingsInfo ParseDraftKeeAgentSettings()
+    {
+      foreach (var kvp in _binaries)
+      {
+        if (!ModernSshKeyHelper.IsKeeAgentSettingsName(kvp.Key) || kvp.Value == null)
+          continue;
+
+        byte[] raw = kvp.Value.ReadData();
+        try
+        {
+          return ModernSshKeyHelper.ParseKeeAgentSettings(raw);
+        }
+        finally
+        {
+          MemUtil.ZeroByteArray(raw);
+        }
+      }
+      return new KeeAgentSettingsInfo();
     }
 
     private static List<ModernTemplateField> DefaultLoginFields() => new List<ModernTemplateField>
@@ -1016,9 +1082,28 @@ namespace keepass2android.modern
       _fieldsContainer.RemoveAllViews();
       _primaryBindings.Clear();
 
-      var schema = (_activeTemplateSchema != null && _activeTemplateSchema.Count > 0)
+      bool isSshKey = IsSshKeyDraft(App.Kp2a.CurrentDb);
+      var baseSchema = (_activeTemplateSchema != null && _activeTemplateSchema.Count > 0)
           ? _activeTemplateSchema
           : DefaultLoginFields();
+
+      var schema = new List<ModernTemplateField>(baseSchema);
+      if (isSshKey)
+      {
+        // Keep populated Username/URL editable on SSH Key entries while tucking them when empty
+        if (!schema.Any(f => f.Key == PwDefs.UserNameField)
+            && _draftStrings.TryGetValue(PwDefs.UserNameField, out var uDraft)
+            && !string.IsNullOrWhiteSpace(uDraft.Value))
+        {
+          schema.Add(new ModernTemplateField { Key = PwDefs.UserNameField, Label = "Username", FieldType = ModernFieldType.Inline, IsProtected = uDraft.IsProtected, IsCustom = false, Position = schema.Count });
+        }
+        if (!schema.Any(f => f.Key == PwDefs.UrlField)
+            && _draftStrings.TryGetValue(PwDefs.UrlField, out var urlDraft)
+            && !string.IsNullOrWhiteSpace(urlDraft.Value))
+        {
+          schema.Add(new ModernTemplateField { Key = PwDefs.UrlField, Label = "URL", FieldType = ModernFieldType.Url, IsProtected = urlDraft.IsProtected, IsCustom = false, Position = schema.Count });
+        }
+      }
 
       var prefs = PreferenceManager.GetDefaultSharedPreferences(this);
       bool maskPassDefault = prefs?.GetBoolean(GetString(Resource.String.maskpass_key), Resources!.GetBoolean(Resource.Boolean.maskpass_default)) ?? true;
@@ -1041,8 +1126,11 @@ namespace keepass2android.modern
 
         string initialVal = _draftStrings.TryGetValue(f.Key, out var dv) ? dv.Value : (f.DefaultValue ?? string.Empty);
         bool isProtected = f.IsProtected || (dv?.IsProtected ?? false) || f.Key == PwDefs.PasswordField;
+        string displayLabel = (isSshKey && f.Key == PwDefs.PasswordField)
+            ? GetString(Resource.String.modern_ssh_passphrase_optional)
+            : (string.IsNullOrWhiteSpace(f.Label) ? f.Key : f.Label);
 
-        var lbl = new TextView(this) { Text = string.IsNullOrWhiteSpace(f.Label) ? f.Key : f.Label, TextSize = 12f };
+        var lbl = new TextView(this) { Text = displayLabel, TextSize = 12f };
         lbl.SetTypeface(null, TypefaceStyle.Bold);
         lbl.SetTextColor(ColorToken(Resource.Color.modern_text_secondary));
         _fieldsContainer.AddView(lbl, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent)
@@ -1054,12 +1142,13 @@ namespace keepass2android.modern
         var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         row.SetGravity(GravityFlags.CenterVertical);
 
-        var edit = ModernUiWidgets.CreateInputBox(this, initialVal, f.Label, textSizeSp: 14f);
-        edit.ImeOptions = Android.Views.InputMethods.ImeAction.Next;
+        var edit = ModernUiWidgets.CreateInputBox(this, initialVal, displayLabel, textSizeSp: 14f);
+        ModernUiWidgets.SetImeAction(edit, Android.Views.InputMethods.ImeAction.Next);
 
         if (f.FieldType == ModernFieldType.Multiline || f.FieldType == ModernFieldType.ProtectedMultiline)
         {
-          edit.InputType = InputTypes.ClassText | InputTypes.TextFlagMultiLine;
+          edit.InputType = InputTypes.ClassText | InputTypes.TextFlagMultiLine
+              | (isProtected ? InputTypes.TextFlagNoSuggestions : 0);
           edit.SetMinLines(2);
         }
         else if (f.FieldType == ModernFieldType.Url)
@@ -1266,6 +1355,7 @@ namespace keepass2android.modern
         valEdit.InputType = rowModel.IsAdditionalUrl
             ? (InputTypes.ClassText | InputTypes.TextVariationUri)
             : (InputTypes.ClassText | InputTypes.TextFlagMultiLine);
+        BindCustomValueMask(rowModel, valEdit);
         valEdit.TextChanged += (s, e) => { _modified = true; };
         rowModel.ValueEdit = valEdit;
         valRow.AddView(valEdit, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
@@ -1274,7 +1364,11 @@ namespace keepass2android.modern
         {
           var protCb = new CheckBox(this) { Text = "Protected", Checked = rowModel.IsProtected, TextSize = 11f };
           ModernUiWidgets.StyleCheckBox(this, protCb);
-          protCb.CheckedChange += (s, e) => { _modified = true; };
+          protCb.CheckedChange += (s, e) =>
+          {
+            _modified = true;
+            ApplyCustomValueProtection(valEdit, e.IsChecked);
+          };
           rowModel.ProtectCb = protCb;
           valRow.AddView(protCb, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { MarginStart = Dp(6) });
         }
@@ -1287,17 +1381,50 @@ namespace keepass2android.modern
       }
     }
 
+    /// <summary>
+    /// Masks a protected custom value until the user starts editing it, like the password field.
+    /// </summary>
+    private void BindCustomValueMask(CustomFieldRow row, EditText valEdit)
+    {
+      ApplyCustomValueProtection(valEdit, row.IsProtected);
+      valEdit.FocusChange += (s, e) =>
+      {
+        bool isProtected = row.ProtectCb?.Checked ?? row.IsProtected;
+        valEdit.TransformationMethod = MaskSecretInputs && isProtected && !e.HasFocus ? PasswordTransformationMethod.Instance : null;
+      };
+    }
+
+    private void ApplyCustomValueProtection(EditText valEdit, bool isProtected)
+    {
+      if (isProtected)
+        valEdit.InputType |= InputTypes.TextFlagNoSuggestions;
+      else
+        valEdit.InputType &= ~InputTypes.TextFlagNoSuggestions;
+      // set last: changing the input type can reset the transformation
+      valEdit.TransformationMethod = MaskSecretInputs && isProtected && !valEdit.HasFocus ? PasswordTransformationMethod.Instance : null;
+    }
+
+    private bool MaskSecretInputs =>
+        PreferenceManager.GetDefaultSharedPreferences(this)?.GetBoolean(
+            GetString(Resource.String.maskpass_key),
+            Resources!.GetBoolean(Resource.Boolean.maskpass_default)) ?? true;
+
     private void UpdateTotpSummaryUi()
     {
+      bool isSshKey = IsSshKeyDraft(App.Kp2a.CurrentDb);
       if (string.IsNullOrWhiteSpace(_totpUriValue))
       {
+        _totpCard.Visibility = isSshKey ? ViewStates.Gone : ViewStates.Visible;
         _totpStatusText.Text = "No 2FA authenticator configured.";
         _btnRemoveTotp.Visibility = ViewStates.Gone;
       }
       else
       {
+        _totpCard.Visibility = ViewStates.Visible;
         _totpStatusText.Text = "2FA TOTP configured (stored securely in 'otp' attribute).";
         _totpSecretInput.Text = _totpUriValue;
+        if (MaskSecretInputs && !_totpSecretInput.HasFocus)
+          _totpSecretInput.TransformationMethod = PasswordTransformationMethod.Instance;
         _btnRemoveTotp.Visibility = ViewStates.Visible;
       }
     }
@@ -1326,7 +1453,24 @@ namespace keepass2android.modern
     private void RebuildBinariesUi()
     {
       _binariesContainer.RemoveAllViews();
-      foreach (string key in _binaries.Keys.ToList())
+
+      var keeAgentSettings = ParseDraftKeeAgentSettings();
+      var visibleKeys = ModernSshKeyHelper.FilterGenericAttachments(_binaries.Keys, keeAgentSettings);
+      bool hasHiddenManagedAttachments = visibleKeys.Count < _binaries.Count;
+
+      if (hasHiddenManagedAttachments)
+      {
+        var note = new TextView(this)
+        {
+          Text = GetString(Resource.String.modern_ssh_managed_attachments_preserved),
+          TextSize = 12f
+        };
+        note.SetTextColor(ColorToken(Resource.Color.modern_text_secondary));
+        note.SetPadding(0, 0, 0, Dp(6));
+        _binariesContainer.AddView(note);
+      }
+
+      foreach (string key in visibleKeys)
       {
         string attachKey = key;
         var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };

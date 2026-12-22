@@ -78,6 +78,9 @@ class SftpPublicPrivateKeyUtils {
     }
 
     boolean deleteCustomKey(String keyName) throws FileNotFoundException {
+        if (SftpStorage.isVaultKeyName(keyName)) {
+            throw new FileNotFoundException("Vault-backed SSH keys are not stored on disk.");
+        }
         File f = getCustomKeyFile(keyName);
         return f.isFile() && f.delete();
     }
@@ -92,6 +95,9 @@ class SftpPublicPrivateKeyUtils {
     }
 
     void savePrivateKeyContent(String keyName, String keyContent) throws IOException, Exception {
+        if (SftpStorage.isVaultKeyName(keyName)) {
+            throw new IllegalArgumentException("Vault-backed SSH keys must never be persisted to disk.");
+        }
         keyContent = PrivateKeyValidator.ensureValidContent(keyContent);
 
         File f = getCustomKeyFile(keyName);
@@ -101,10 +107,16 @@ class SftpPublicPrivateKeyUtils {
     }
 
     String getCustomKeyFilePath(String customKeyName) throws FileNotFoundException {
+        if (SftpStorage.isVaultKeyName(customKeyName)) {
+            throw new FileNotFoundException("Vault-backed SSH keys are not stored on disk.");
+        }
         return getCustomKeyFile(customKeyName).getAbsolutePath();
     }
 
     String resolveKeyFilePath(JSch jschInst, @Nullable String customKeyName) {
+        if (SftpStorage.isVaultKeyName(customKeyName)) {
+            return null;
+        }
         // Custom private key configured
         if (customKeyName != null) {
             try {

@@ -436,6 +436,13 @@ namespace keepass2android.modern
 
     private void ViewAttachment(string key)
     {
+      var keeAgentSettings = Core.ModernTemplateDbAdapter.ParseKeeAgentSettings(Entry);
+      if (Core.ModernSshKeyHelper.IsProtectedSshAttachment(key, keeAgentSettings))
+      {
+        App.Kp2a.ShowMessage(this, Resource.String.modern_ssh_attachment_blocked, MessageSeverity.Warning);
+        return;
+      }
+
       ProtectedBinary? pb = Entry.Binaries.Get(key);
       if (pb == null)
         return;
@@ -484,7 +491,7 @@ namespace keepass2android.modern
       var uri = Uri.Parse("content://" + AttachmentContentProvider.Authority + "/" + filename);
       string? mimeType = EntryActivity.GetMimeType(filename) ?? "application/octet-stream";
       var viewIntent = new Intent(Intent.ActionView);
-      viewIntent.AddFlags(ActivityFlags.NewTask | ActivityFlags.ExcludeFromRecents);
+      viewIntent.AddFlags(ActivityFlags.NewTask | ActivityFlags.ExcludeFromRecents | ActivityFlags.GrantReadUriPermission);
       viewIntent.SetDataAndType(uri, mimeType);
       try
       {
@@ -517,6 +524,9 @@ namespace keepass2android.modern
       {
         string exportKey = _pendingExportKey!;
         _pendingExportKey = null;
+        // The file picker may return after the database was locked in the meantime
+        if (App.Kp2a.LockIfTimedOut() || !App.Kp2a.DatabaseIsUnlocked)
+          return;
         ProtectedBinary? pb = Entry.Binaries.Get(exportKey);
         if (pb != null)
         {
