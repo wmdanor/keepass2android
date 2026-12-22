@@ -207,24 +207,8 @@ namespace keepass2android
       PwGroup resultsGroup = null;
       foreach (var db in App.Kp2a.OpenDatabases)
       {
-        //first: search for exact url
-        var resultsForThisDb = db.SearchForExactUrl(url);
-        if (!url.StartsWith(KeePass.AndroidAppScheme))
-        {
-          //if no results, search for host (e.g. "accounts.google.com")
-          if (!resultsForThisDb.Entries.Any())
-            resultsForThisDb = db.SearchForHost(url, false);
-          //if still no results, search for host, allowing subdomains ("www.google.com" in entry is ok for "accounts.google.com" in search (but not the other way around)
-          if (!resultsForThisDb.Entries.Any())
-            resultsForThisDb = db.SearchForHost(url, true);
-        }
-
-        //if no results returned up to now, try to search through other fields as well:
-        if (!resultsForThisDb.Entries.Any())
-          resultsForThisDb = db.SearchForText(url);
-        //search for host as text
-        if (!resultsForThisDb.Entries.Any())
-          resultsForThisDb = db.SearchForText(UrlUtil.GetHost(url.Trim()));
+        // Never fall back to a text search here: the results are offered as login suggestions
+        var resultsForThisDb = db.SearchForUrl(url);
 
         if (resultsGroup == null)
         {
