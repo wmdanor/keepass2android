@@ -1,6 +1,7 @@
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Xml.Linq;
 using keepass2android.modern.Core;
 using Xunit;
 
@@ -8,6 +9,15 @@ namespace Kp2aModern.Tests
 {
   public class SecurityPolicyTests
   {
+    [Theory]
+    [InlineData("AndroidManifest_modern_net.xml")]
+    [InlineData("AndroidManifest_modern_nonet.xml")]
+    public void AppData_IsNotPartOfAndroidBackups(string manifest)
+    {
+      XElement application = XDocument.Load(Path.Combine(AppContext.BaseDirectory, "Manifests", manifest)).Root!.Element("application")!;
+      Assert.Equal("false", application.Attribute(XName.Get("allowBackup", "http://schemas.android.com/apk/res/android"))?.Value);
+    }
+
     [Theory]
     [InlineData("MainPreferenceFragment")]
     [InlineData("SettingsFragmentApp")]
