@@ -572,7 +572,7 @@ namespace keepass2android.modern
       codeRow.SetGravity(GravityFlags.CenterVertical);
       codeRow.SetPadding(0, Dp(6), 0, Dp(4));
 
-      _totpCodeView = new TextView(_activity)
+      _totpCodeView = new SecretTextView(_activity)
       {
         TextSize = 26f,
         Typeface = Typeface.Monospace
@@ -1208,7 +1208,7 @@ namespace keepass2android.modern
       headerRow.AddView(headerTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
 
       bool notesRevealed = !_maskNotesByDefault;
-      var notesView = new TextView(_activity)
+      var notesView = new SecretTextView(_activity)
       {
         Text = notesRevealed ? rawNotes : MaskedPlaceholder,
         TextSize = 14f
@@ -1485,12 +1485,10 @@ namespace keepass2android.modern
 
       bool revealed = !isProtected || !_maskPasswordByDefault;
       bool mono = isProtected || useMonospace;
-      var valViewInline = new TextView(_activity)
-      {
-        Text = revealed ? value : MaskedPlaceholder,
-        TextSize = useMonospace && !isProtected ? 13f : 15f,
-        Typeface = mono ? Typeface.Monospace : Typeface.Default
-      };
+      TextView valViewInline = isProtected ? new SecretTextView(_activity) : new TextView(_activity);
+      valViewInline.Text = revealed ? value : MaskedPlaceholder;
+      valViewInline.TextSize = useMonospace && !isProtected ? 13f : 15f;
+      valViewInline.Typeface = mono ? Typeface.Monospace : Typeface.Default;
       if (isProtected)
         _passwordFont.ApplyTo(valViewInline);
       valViewInline.SetSingleLine(false);

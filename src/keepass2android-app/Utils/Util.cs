@@ -295,21 +295,14 @@ namespace keepass2android
         }
       }
 
-      clipboardManager.PrimaryClip = clipData;
       if (text == "" && (int)Build.VERSION.SdkInt >= 28)
       {
-        // The secret was replaced by an empty text above, because clearing alone does nothing on some devices.
-        // Don't write a placeholder: keyboards with a clipboard history would add it to the list.
-        try
-        {
-          clipboardManager.ClearPrimaryClip();
-        }
-        catch (Exception exception)
-        {
-          Kp2aLog.LogUnexpectedError(exception);
-        }
+        ClearClipboard(clipboardManager, clipData);
+        return;
       }
-      else if (text == "")
+
+      clipboardManager.PrimaryClip = clipData;
+      if (text == "")
       {
         //on some devices, adding empty text does not seem to work. Try again with some garbage.
         clipData = Android.Content.ClipData.NewPlainText("KP2A", "***");
@@ -328,6 +321,31 @@ namespace keepass2android
       }
 
 
+    }
+
+    /// <summary>
+    /// Clears the clipboard without a visible placeholder, which keyboards would add to their clipboard history.
+    /// </summary>
+    private static void ClearClipboard(ClipboardManager clipboardManager, ClipData emptyClip)
+    {
+      // A real clear comes first, so that keyboards see it for the secret. On some devices it does nothing, there the
+      // empty text replaces the secret. The second clear removes the empty text.
+      foreach (Action step in new Action[]
+               {
+                 () => clipboardManager.ClearPrimaryClip(),
+                 () => clipboardManager.PrimaryClip = emptyClip,
+                 () => clipboardManager.ClearPrimaryClip()
+               })
+      {
+        try
+        {
+          step();
+        }
+        catch (Exception exception)
+        {
+          Kp2aLog.LogUnexpectedError(exception);
+        }
+      }
     }
 
     private static readonly Regex ARC_DEVICE_PATTERN = new Regex(".+_cheets|cheets_.+");
