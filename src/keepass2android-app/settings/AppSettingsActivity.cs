@@ -208,7 +208,7 @@ namespace keepass2android
         if (App.Kp2a.CurrentDb.CanWrite)
         {
           changeMaster.Enabled = true;
-          changeMaster.PreferenceClick += delegate { new SetPasswordDialog(Activity).Show(); };
+          changeMaster.PreferenceClick += delegate { keepass2android.modern.ModernChangeMasterKeyActivity.Launch(Activity); };
         }
       }
 

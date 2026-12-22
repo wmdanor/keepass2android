@@ -624,7 +624,6 @@
     <None Remove="Resources\layout\search.xml" />
     <None Remove="Resources\layout\searchurlresults.xml" />
     <None Remove="Resources\layout\searchurlresults_empty.xml" />
-    <None Remove="Resources\layout\set_password.xml" />
     <None Remove="Resources\layout\sftpcredentials.xml" />
     <None Remove="Resources\layout\StartScreenButtons.xml" />
     <None Remove="Resources\layout\switch_ime_activity_layout.xml" />
