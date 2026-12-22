@@ -81,7 +81,7 @@ namespace keepass2android
 		public const int AppNameResource = Resource.String.app_name_modern_nonet;
 		public const string AppNameShort = "@string/short_app_name_modern_nonet";
 		public const string AppLauncherTitle = "@string/short_app_name_modern_nonet";
-		public const string PackagePart = "modern_nonet";
+		public const string PackagePart = "keepasswm_nonet";
 		public const string Searchable = "@xml/searchable_modern_offline";
 #else
 		public const string AppName = "@string/app_name_nonet";
@@ -106,7 +106,7 @@ namespace keepass2android
     public const int AppNameResource = Resource.String.app_name_modern;
     public const string AppNameShort = "@string/short_app_name_modern";
     public const string AppLauncherTitle = "@string/short_app_name_modern";
-    public const string PackagePart = "modern";
+    public const string PackagePart = "keepasswm";
     public const string Searchable = "@xml/searchable_modern";
     public const int LauncherIcon = Resource.Mipmap.ic_launcher_online;
 #elif DEBUG

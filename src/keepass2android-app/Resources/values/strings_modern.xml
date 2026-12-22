@@ -28,10 +28,13 @@
     <string name="switch_to_classic_ui">Switch to Classic UI</string>
 
     <!-- Side-by-side build names -->
-    <string name="app_name_modern" translatable="false">KP2A Modern</string>
-    <string name="short_app_name_modern" translatable="false">KP2A Modern</string>
-    <string name="app_name_modern_nonet" translatable="false">KP2A Modern Offline</string>
-    <string name="short_app_name_modern_nonet" translatable="false">KP2A Modern</string>
+    <string name="app_name_modern" translatable="false">KeePassWM</string>
+    <string name="short_app_name_modern" translatable="false">KeePassWM</string>
+    <string name="app_name_modern_nonet" translatable="false">KeePassWM Offline</string>
+    <string name="short_app_name_modern_nonet" translatable="false">KeePassWM</string>
+
+    <!-- Shown for the built-in keyboard in Android's settings. Replaces the text from the keyboard library. -->
+    <string name="english_ime_name" translatable="false">KeePassWM keyboard</string>
 
     <!-- Modern Vault, Switcher, Unlock, Entry, & Template UI strings -->
     <string name="modern_nav_items">Items</string>
@@ -289,7 +292,7 @@
     <string name="modern_updates_verifying">Verifying SHA-256 digest &amp; personal signing certificate…</string>
     <string name="modern_updates_launching_installer">Verified! Opening Android installer…</string>
     <string name="modern_updates_permission_title">Allow App Updates</string>
-    <string name="modern_updates_permission_msg">Android requires permission for KP2A Modern to launch the verified APK installer. Enable \"Allow from this source\", then return here to install.</string>
+    <string name="modern_updates_permission_msg">Android requires permission for KeePassWM to launch the verified APK installer. Enable \"Allow from this source\", then return here to install.</string>
     <string name="modern_updates_open_settings">Open Settings</string>
     <string name="modern_updates_install_verified_now">Install Verified APK</string>
     <string name="modern_updates_error_rate_limit">GitHub API rate limit reached. Please try again in a few minutes.</string>
