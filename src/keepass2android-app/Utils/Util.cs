@@ -296,7 +296,21 @@ namespace keepass2android
       }
 
       clipboardManager.PrimaryClip = clipData;
-      if (text == "")
+      if (text == "" && (int)Build.VERSION.SdkInt >= 28)
+      {
+        // Replace the secret first: on some devices clearing alone, or setting an empty text, does nothing.
+        // This also pushes the secret out of the "recently copied" suggestion of keyboards.
+        clipboardManager.PrimaryClip = Android.Content.ClipData.NewPlainText("KP2A", "***");
+        try
+        {
+          clipboardManager.ClearPrimaryClip();
+        }
+        catch (Exception exception)
+        {
+          Kp2aLog.LogUnexpectedError(exception);
+        }
+      }
+      else if (text == "")
       {
         //on some devices, adding empty text does not seem to work. Try again with some garbage.
         clipData = Android.Content.ClipData.NewPlainText("KP2A", "***");

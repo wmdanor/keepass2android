@@ -160,5 +160,43 @@ namespace Kp2aModern.Tests
     {
       Assert.Equal(expected, CleartextTransportPolicy.ShouldWarnForUrl(url));
     }
+
+    [Fact]
+    public void TaskRemoval_StoppedAppRemovedFromRecents_IsDetectedOnLastActivity()
+    {
+      var detector = new TaskRemovalDetector();
+      foreach (int id in new[] { 1, 2 })
+      {
+        detector.OnCreated(id);
+        detector.OnStarted(id);
+        detector.OnStopped(id, isFinishing: false);
+      }
+      Assert.False(detector.OnDestroyed(2, isFinishing: true));
+      Assert.True(detector.OnDestroyed(1, isFinishing: true));
+    }
+
+    [Theory]
+    [InlineData(true, true)] // the activity finished itself, e.g. after autofill or with the back button
+    [InlineData(false, false)] // rotation, or Android freed memory
+    public void TaskRemoval_OtherEnds_AreIgnored(bool finishingAtStop, bool finishingAtDestroy)
+    {
+      var detector = new TaskRemovalDetector();
+      detector.OnCreated(1);
+      detector.OnStarted(1);
+      detector.OnStopped(1, finishingAtStop);
+      Assert.False(detector.OnDestroyed(1, finishingAtDestroy));
+    }
+
+    [Fact]
+    public void TaskRemoval_FinishedAfterReturningToTheApp_IsIgnored()
+    {
+      var detector = new TaskRemovalDetector();
+      detector.OnCreated(1);
+      detector.OnStarted(1);
+      detector.OnStopped(1, isFinishing: false);
+      detector.OnStarted(1);
+      detector.OnStopped(1, isFinishing: true);
+      Assert.False(detector.OnDestroyed(1, isFinishing: true));
+    }
   }
 }

@@ -1835,6 +1835,7 @@ namespace keepass2android
       CreateNotificationChannels();
 
       Kp2a.OnCreate(this);
+      RegisterActivityLifecycleCallbacks(new TaskRemovalLifecycleCallbacks());
       AndroidEnvironment.UnhandledExceptionRaiser += MyApp_UnhandledExceptionHandler;
 
       IntentFilter intentFilter = new IntentFilter();

@@ -84,6 +84,10 @@ if ! grep -q 'ContentProvider(.*Exported = false' "$app_dir/AttachmentContentPro
     fail "AttachmentContentProvider must not be exported: decrypted attachments are shared by URI grant only."
 fi
 
+if ! grep -A2 'intent.Action == Intents.CopyStringToClipboard$' "$app_dir/services/CopyToClipboardService.cs" | grep -q 'NotSticky'; then
+    fail "CopyToClipboardService must not have copied secrets redelivered after the app was closed."
+fi
+
 # 2d. The workflows holding a signing key must only use actions pinned to a commit
 for workflow in .github/workflows/modern-ui.yml .github/workflows/release.yml; do
     if grep -E '^[[:space:]]*(-[[:space:]]*)?uses:' "$workflow" | grep -vqE '@[0-9a-f]{40}([[:space:]]|$)'; then
