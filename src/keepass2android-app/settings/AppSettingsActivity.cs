@@ -508,6 +508,15 @@ namespace keepass2android
         FindPreference(GetString(Resource.String.keyfile_key)).PreferenceChange += OnRememberKeyFileHistoryChanged;
         FindPreference(keepass2android.modern.SecretClipProvider.PreferenceKey).Visible = keepass2android.modern.UiInterfacePreference.IsModern(Activity);
 
+        // TEMPORARY, must not be merged
+        var clipboardTest = new Preference(PreferenceScreen.Context)
+        {
+          Title = "Gboard clipboard test 2",
+          Summary = "Test build only. Uses harmless test texts and takes about 20 seconds."
+        };
+        clipboardTest.PreferenceClick += (sender, args) => keepass2android.modern.ClipboardHistoryTest.Show(Activity);
+        PreferenceScreen.AddPreference(clipboardTest);
+
 
       }
     }
