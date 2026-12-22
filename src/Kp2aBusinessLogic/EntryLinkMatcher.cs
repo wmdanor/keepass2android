@@ -17,7 +17,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Net;
 using System.Text.RegularExpressions;
 
@@ -39,7 +38,6 @@ namespace keepass2android
 
     // "AndroidApp1" is written by Keepass2Android, "AndroidApp" and "AndroidApp_1" by KeePassDX and for passkeys
     private static readonly Regex AppFieldRegex = new Regex(@"^AndroidApp(_?[0-9]+)?$", RegexOptions.CultureInvariant);
-    private static readonly Regex SchemeRegex = new Regex(@"^[a-zA-Z][a-zA-Z0-9+.\-]*://", RegexOptions.CultureInvariant);
 
     public static bool IsAppField(string? key) => key != null && AppFieldRegex.IsMatch(key);
 
@@ -102,6 +100,7 @@ namespace keepass2android
       return queryHost.EndsWith("." + entryHost, StringComparison.Ordinal) ? entryHost.Length : 0;
     }
 
+    // This is an identifier and no URL: Uri would change it to lower case, but package names are case-sensitive
     private static string? GetPackageName(string value)
     {
       if (!value.StartsWith(AndroidAppScheme, StringComparison.OrdinalIgnoreCase))
@@ -110,57 +109,25 @@ namespace keepass2android
     }
 
     /// <summary>
-    /// Returns the lower-case ASCII host of a URL or of a domain without scheme, or null if there is none.
+    /// Returns the lower-case ASCII host of a URL or of a domain without scheme, or null if <see cref="Uri"/> rejects it.
     /// </summary>
     public static string? GetHost(string? url)
     {
-      string rest = (url ?? string.Empty).Trim();
-      Match scheme = SchemeRegex.Match(rest);
-      if (scheme.Success)
-        rest = rest.Substring(scheme.Length);
-
-      int end = rest.IndexOfAny(new[] { '/', '\\', '?', '#' });
-      if (end >= 0)
-        rest = rest.Substring(0, end);
-
-      rest = rest.Substring(rest.LastIndexOf('@') + 1);
-
-      if (rest.StartsWith("[", StringComparison.Ordinal))
-      {
-        int close = rest.IndexOf(']');
-        return close > 1 && IPAddress.TryParse(rest.Substring(1, close - 1), out var ipv6) ? ipv6.ToString() : null;
-      }
-
-      int colon = rest.IndexOf(':');
-      if (colon >= 0)
-      {
-        // Anything but a port means that this is no host, e.g. "tel:123 456"
-        for (int i = colon + 1; i < rest.Length; i++)
-        {
-          if (rest[i] < '0' || rest[i] > '9')
-            return null;
-        }
-        rest = rest.Substring(0, colon);
-      }
-
-      rest = rest.TrimEnd('.');
-      if (rest.Length == 0)
+      string text = (url ?? string.Empty).Trim();
+      if (!Uri.TryCreate(text, UriKind.RelativeOrAbsolute, out Uri? uri))
         return null;
-      foreach (char c in rest)
-      {
-        if (char.IsWhiteSpace(c) || char.IsControl(c))
-          return null;
-      }
 
-      try
-      {
-        rest = new IdnMapping().GetAscii(rest);
-      }
-      catch (ArgumentException)
-      {
-        // Not a valid international name. Compare it as it is, for example if it contains "_".
-      }
-      return rest.ToLowerInvariant();
+      // Without a scheme, "google.com" is a relative URI and "google.com:8080" is one with the scheme "google.com"
+      if ((!uri.IsAbsoluteUri || (uri.Host.Length == 0 && !uri.IsFile))
+          && !Uri.TryCreate(Uri.UriSchemeHttps + Uri.SchemeDelimiter + text, UriKind.Absolute, out uri))
+        return null;
+
+      // Mail addresses and network shares have a host, but they are no websites
+      if (uri.IsFile || uri.Scheme == Uri.UriSchemeMailto)
+        return null;
+
+      string host = uri.IdnHost.TrimEnd('.').ToLowerInvariant();
+      return host.Length > 0 ? host : null;
     }
   }
 }

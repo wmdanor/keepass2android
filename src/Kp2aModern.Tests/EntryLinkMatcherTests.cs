@@ -1,3 +1,5 @@
+#nullable enable
+
 using System.Collections.Generic;
 using keepass2android;
 using Xunit;
@@ -58,6 +60,56 @@ namespace Kp2aModern.Tests
       // Written by Keepass2Android and by KeePassXC, which uses no number for the first one
       Assert.True(Score(query, "KP2A_URL_1", saved) > 0);
       Assert.True(Score(query, "KP2A_URL", saved) > 0);
+    }
+
+    [Theory]
+    [InlineData("google.com", "google.com")]
+    [InlineData("google.com:8080/login", "google.com")]
+    [InlineData("localhost:3000", "localhost")]
+    [InlineData("user:pw@google.com", "google.com")]
+    [InlineData("google.com/?next=https://evil.example/", "google.com")]
+    [InlineData("google.com:80@evil.example", "evil.example")]
+    [InlineData("https://google.com#@evil.example", "google.com")]
+    [InlineData("ssh://Foo_Bar.example", "foo_bar.example")]
+    [InlineData("https://0x7f.1/", "127.0.0.1")]
+    [InlineData("[2001:db8::1]:443", "2001:db8::1")]
+    [InlineData("https://google。com", "google.com")]
+    public void GetHostReturnsParsedHost(string url, string host)
+    {
+      Assert.Equal(host, EntryLinkMatcher.GetHost(url));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("  ")]
+    [InlineData("https://")]
+    [InlineData("https:///google.com")]
+    [InlineData("https://goo gle.com")]
+    [InlineData("goo gle.com")]
+    [InlineData("https://google.com:99999")]
+    [InlineData("https://google.com:abc")]
+    [InlineData("https://a@b@google.com")]
+    [InlineData("https://google%2ecom")]
+    [InlineData("https://google..com")]
+    [InlineData("https://*.google.com")]
+    [InlineData("\"https://google.com\"")]
+    [InlineData("evil.example\\@google.com")]
+    [InlineData("//google.com/")]
+    [InlineData("/google.com")]
+    [InlineData("mailto:me@google.com")]
+    [InlineData("file://google.com/share")]
+    [InlineData("\\\\google.com\\share")]
+    [InlineData("tel:123 456")]
+    [InlineData("javascript:alert(1)")]
+    public void GetHostRejectsEverythingElse(string? url)
+    {
+      Assert.Null(EntryLinkMatcher.GetHost(url));
+    }
+
+    [Fact]
+    public void PackageNamesAreCaseSensitive()
+    {
+      Assert.Equal(0, Score("androidapp://com.example.app", "URL", "androidapp://com.Example.App"));
     }
 
     [Fact]
