@@ -25,12 +25,12 @@ namespace Kp2aModern.Tests
     }
 
     [Theory]
-    [InlineData("https://github.com/wmdanor/keepass2android/releases/download/v1.17-modern.18/kp2a-modern-1.17-modern.18-arm64.apk", "v1.17-modern.18", "kp2a-modern-1.17-modern.18-arm64.apk", true)]
-    [InlineData("http://github.com/wmdanor/keepass2android/releases/download/v1.17-modern.18/kp2a-modern-1.17-modern.18-arm64.apk", "v1.17-modern.18", "kp2a-modern-1.17-modern.18-arm64.apk", false)]
-    [InlineData("https://github.com/attacker/keepass2android/releases/download/v1.17-modern.18/kp2a-modern-1.17-modern.18-arm64.apk", "v1.17-modern.18", "kp2a-modern-1.17-modern.18-arm64.apk", false)]
-    [InlineData("https://github.com/wmdanor/keepass2android/releases/download/v1.17-modern.18/other.apk", "v1.17-modern.18", "kp2a-modern-1.17-modern.18-arm64.apk", false)]
-    [InlineData("https://evil.example/wmdanor/keepass2android/releases/download/v1.17-modern.18/kp2a-modern-1.17-modern.18-arm64.apk", "v1.17-modern.18", "kp2a-modern-1.17-modern.18-arm64.apk", false)]
-    [InlineData("https://github.com/wmdanor/keepass2android/releases/download/v1.17-modern.18/..%2Fevil.apk", "v1.17-modern.18", "../evil.apk", false)]
+    [InlineData("https://github.com/wmdanor/keepass2android/releases/download/v1.17-wm.18/keepasswm-1.17-wm.18-arm64.apk", "v1.17-wm.18", "keepasswm-1.17-wm.18-arm64.apk", true)]
+    [InlineData("http://github.com/wmdanor/keepass2android/releases/download/v1.17-wm.18/keepasswm-1.17-wm.18-arm64.apk", "v1.17-wm.18", "keepasswm-1.17-wm.18-arm64.apk", false)]
+    [InlineData("https://github.com/attacker/keepass2android/releases/download/v1.17-wm.18/keepasswm-1.17-wm.18-arm64.apk", "v1.17-wm.18", "keepasswm-1.17-wm.18-arm64.apk", false)]
+    [InlineData("https://github.com/wmdanor/keepass2android/releases/download/v1.17-wm.18/other.apk", "v1.17-wm.18", "keepasswm-1.17-wm.18-arm64.apk", false)]
+    [InlineData("https://evil.example/wmdanor/keepass2android/releases/download/v1.17-wm.18/keepasswm-1.17-wm.18-arm64.apk", "v1.17-wm.18", "keepasswm-1.17-wm.18-arm64.apk", false)]
+    [InlineData("https://github.com/wmdanor/keepass2android/releases/download/v1.17-wm.18/..%2Fevil.apk", "v1.17-wm.18", "../evil.apk", false)]
     public void TrustedInitialDownloadUri_EnforcesOwnerRepoTagAndAsset(string url, string tag, string asset, bool expected)
     {
       Assert.True(Uri.TryCreate(url, UriKind.Absolute, out Uri? uri));
@@ -41,8 +41,8 @@ namespace Kp2aModern.Tests
     [InlineData("https://release-assets.githubusercontent.com/github-production-release-asset/1234/abc?sig=xyz", true)]
     [InlineData("https://objects.githubusercontent.com/github-production-release-asset-2e65be/1234", true)]
     [InlineData("https://github-releases.githubusercontent.com/1234/file.apk", true)]
-    [InlineData("https://github.com/wmdanor/keepass2android/releases/download/pr-9/kp2a-modern-pr-9-arm64.apk", true)]
-    [InlineData("https://github.com/evil/keepass2android/releases/download/pr-9/kp2a-modern-pr-9-arm64.apk", false)]
+    [InlineData("https://github.com/wmdanor/keepass2android/releases/download/pr-9/keepasswm-pr-9-arm64.apk", true)]
+    [InlineData("https://github.com/evil/keepass2android/releases/download/pr-9/keepasswm-pr-9-arm64.apk", false)]
     [InlineData("https://raw.githubusercontent.com/wmdanor/keepass2android/modern-ui/a.apk", false)]
     [InlineData("http://release-assets.githubusercontent.com/github-production-release-asset/1234/abc", false)]
     [InlineData("https://release-assets.githubusercontent.com.evil.example/file.apk", false)]
@@ -73,28 +73,28 @@ namespace Kp2aModern.Tests
       string json = $$"""
       [
         {
-          "tag_name": "v1.17-modern.18",
-          "name": "KP2A Modern 1.17-modern.18 (298ba21)",
+          "tag_name": "v1.17-wm.18",
+          "name": "KeePassWM 1.17-wm.18 (298ba21)",
           "draft": false,
           "prerelease": false,
           "published_at": "2026-12-18T00:57:03Z",
           "target_commitish": "298ba2108cb801089bcc3c2af31c7e5962478c99",
-          "html_url": "https://github.com/wmdanor/keepass2android/releases/tag/v1.17-modern.18",
+          "html_url": "https://github.com/wmdanor/keepass2android/releases/tag/v1.17-wm.18",
           "author": { "login": "github-actions[bot]" },
-          "body": "**Version:** `1.17-modern.18+298ba21` (Android build `25818`)\n**Commit:** `298ba2108cb801089bcc3c2af31c7e5962478c99`\n\n### Changes in this build\n- `298ba21` Fix raw template UUID\n- `7a54a6a` Inherit PR governance\n\n### SHA-256 Checksums\n```text\n{{SampleShaA}}  kp2a-modern-1.17-modern.18-arm64.apk\n{{SampleShaOffline}}  kp2a-modern-offline-1.17-modern.18-arm64.apk\n```",
+          "body": "**Version:** `1.17-wm.18+298ba21` (Android build `25818`)\n**Commit:** `298ba2108cb801089bcc3c2af31c7e5962478c99`\n\n### Changes in this build\n- `298ba21` Fix raw template UUID\n- `7a54a6a` Inherit PR governance\n\n### SHA-256 Checksums\n```text\n{{SampleShaA}}  keepasswm-1.17-wm.18-arm64.apk\n{{SampleShaOffline}}  keepasswm-offline-1.17-wm.18-arm64.apk\n```",
           "assets": [
             {
-              "name": "kp2a-modern-offline-1.17-modern.18-arm64.apk",
+              "name": "keepasswm-offline-1.17-wm.18-arm64.apk",
               "size": 30275917,
               "digest": "sha256:{{SampleShaOffline}}",
-              "browser_download_url": "https://github.com/wmdanor/keepass2android/releases/download/v1.17-modern.18/kp2a-modern-offline-1.17-modern.18-arm64.apk",
+              "browser_download_url": "https://github.com/wmdanor/keepass2android/releases/download/v1.17-wm.18/keepasswm-offline-1.17-wm.18-arm64.apk",
               "uploader": { "login": "github-actions[bot]" }
             },
             {
-              "name": "kp2a-modern-1.17-modern.18-arm64.apk",
+              "name": "keepasswm-1.17-wm.18-arm64.apk",
               "size": 37724749,
               "digest": "sha256:{{SampleShaA}}",
-              "browser_download_url": "https://github.com/wmdanor/keepass2android/releases/download/v1.17-modern.18/kp2a-modern-1.17-modern.18-arm64.apk",
+              "browser_download_url": "https://github.com/wmdanor/keepass2android/releases/download/v1.17-wm.18/keepasswm-1.17-wm.18-arm64.apk",
               "uploader": { "login": "github-actions[bot]" }
             }
           ]
@@ -108,13 +108,13 @@ namespace Kp2aModern.Tests
           "target_commitish": "abcdef1234567890abcdef1234567890abcdef12",
           "html_url": "https://github.com/wmdanor/keepass2android/releases/tag/pr-9",
           "author": { "login": "wmdanor" },
-          "body": "Temporary preview APKs for PR #9\n\n**PR Title:** feat(modern): Verified in-app GitHub updater\n**Commit:** `abcdef1234567890abcdef1234567890abcdef12`\n**Version:** `1.17-modern.19+abcdef1` (Android build `25819`)\n\n### SHA-256 Checksums\n```text\n{{SampleShaB}}  kp2a-modern-pr-9-arm64.apk\n```",
+          "body": "Temporary preview APKs for PR #9\n\n**PR Title:** feat(modern): Verified in-app GitHub updater\n**Commit:** `abcdef1234567890abcdef1234567890abcdef12`\n**Version:** `1.17-wm.19+abcdef1` (Android build `25819`)\n\n### SHA-256 Checksums\n```text\n{{SampleShaB}}  keepasswm-pr-9-arm64.apk\n```",
           "assets": [
             {
-              "name": "kp2a-modern-pr-9-arm64.apk",
+              "name": "keepasswm-pr-9-arm64.apk",
               "size": 38000000,
               "digest": "sha256:{{SampleShaB}}",
-              "browser_download_url": "https://github.com/wmdanor/keepass2android/releases/download/pr-9/kp2a-modern-pr-9-arm64.apk",
+              "browser_download_url": "https://github.com/wmdanor/keepass2android/releases/download/pr-9/keepasswm-pr-9-arm64.apk",
               "uploader": { "login": "wmdanor" }
             }
           ]
@@ -128,7 +128,7 @@ namespace Kp2aModern.Tests
           "assets": []
         },
         {
-          "tag_name": "v1.17-modern.99",
+          "tag_name": "v1.17-wm.99",
           "name": "Draft release",
           "draft": true,
           "prerelease": false,
@@ -146,11 +146,11 @@ namespace Kp2aModern.Tests
 
       ModernReleaseInfo stable = catalog.LatestStable!;
       Assert.Equal(ModernReleaseChannel.Stable, stable.Channel);
-      Assert.Equal("v1.17-modern.18", stable.TagName);
+      Assert.Equal("v1.17-wm.18", stable.TagName);
       Assert.Equal(25818, stable.VersionCode);
-      Assert.Equal("1.17-modern.18+298ba21", stable.VersionName);
+      Assert.Equal("1.17-wm.18+298ba21", stable.VersionName);
       Assert.Equal("298ba21", stable.ShortCommitSha);
-      Assert.Equal("kp2a-modern-1.17-modern.18-arm64.apk", stable.AssetName);
+      Assert.Equal("keepasswm-1.17-wm.18-arm64.apk", stable.AssetName);
       Assert.True(ModernReleaseUpdateHelper.VerifySha256Hex(stable.ExpectedSha256Hex, SampleShaA));
       Assert.Contains("Fix raw template UUID", stable.SummaryText);
 
@@ -170,80 +170,80 @@ namespace Kp2aModern.Tests
       string json = $$"""
       [
         {
-          "tag_name": "v1.17-modern.20",
+          "tag_name": "v1.17-wm.20",
           "draft": false,
           "prerelease": false,
           "author": { "login": "evil-collaborator" },
-          "body": "**Version:** `1.17-modern.20+1111111` (Android build `25820`)",
+          "body": "**Version:** `1.17-wm.20+1111111` (Android build `25820`)",
           "assets": [
             {
-              "name": "kp2a-modern-1.17-modern.20-arm64.apk",
+              "name": "keepasswm-1.17-wm.20-arm64.apk",
               "size": 37000000,
               "digest": "sha256:{{SampleShaA}}",
-              "browser_download_url": "https://github.com/wmdanor/keepass2android/releases/download/v1.17-modern.20/kp2a-modern-1.17-modern.20-arm64.apk",
+              "browser_download_url": "https://github.com/wmdanor/keepass2android/releases/download/v1.17-wm.20/keepasswm-1.17-wm.20-arm64.apk",
               "uploader": { "login": "wmdanor" }
             }
           ]
         },
         {
-          "tag_name": "v1.17-modern.21",
+          "tag_name": "v1.17-wm.21",
           "draft": false,
           "prerelease": false,
           "author": { "login": "wmdanor" },
-          "body": "**Version:** `1.17-modern.21+2222222` (Android build `25821`)",
+          "body": "**Version:** `1.17-wm.21+2222222` (Android build `25821`)",
           "assets": [
             {
-              "name": "kp2a-modern-1.17-modern.21-arm64.apk",
+              "name": "keepasswm-1.17-wm.21-arm64.apk",
               "size": 37000000,
               "digest": "sha256:{{SampleShaA}}",
-              "browser_download_url": "https://github.com/wmdanor/keepass2android/releases/download/v1.17-modern.21/kp2a-modern-1.17-modern.21-arm64.apk",
+              "browser_download_url": "https://github.com/wmdanor/keepass2android/releases/download/v1.17-wm.21/keepasswm-1.17-wm.21-arm64.apk",
               "uploader": { "login": "untrusted-uploader" }
             }
           ]
         },
         {
-          "tag_name": "v1.17-modern.22",
+          "tag_name": "v1.17-wm.22",
           "draft": false,
           "prerelease": false,
           "author": { "login": "github-actions[bot]" },
-          "body": "**Version:** `1.17-modern.22+3333333` (Android build `25822`)\n{{SampleShaB}}  kp2a-modern-1.17-modern.22-arm64.apk",
+          "body": "**Version:** `1.17-wm.22+3333333` (Android build `25822`)\n{{SampleShaB}}  keepasswm-1.17-wm.22-arm64.apk",
           "assets": [
             {
-              "name": "kp2a-modern-1.17-modern.22-arm64.apk",
+              "name": "keepasswm-1.17-wm.22-arm64.apk",
               "size": 37000000,
               "digest": "sha256:{{SampleShaA}}",
-              "browser_download_url": "https://github.com/wmdanor/keepass2android/releases/download/v1.17-modern.22/kp2a-modern-1.17-modern.22-arm64.apk",
+              "browser_download_url": "https://github.com/wmdanor/keepass2android/releases/download/v1.17-wm.22/keepasswm-1.17-wm.22-arm64.apk",
               "uploader": { "login": "github-actions[bot]" }
             }
           ]
         },
         {
-          "tag_name": "v1.17-modern.23",
+          "tag_name": "v1.17-wm.23",
           "draft": false,
           "prerelease": false,
           "author": { "login": "github-actions[bot]" },
-          "body": "**Version:** `1.17-modern.23+4444444` (Android build `25823`)",
+          "body": "**Version:** `1.17-wm.23+4444444` (Android build `25823`)",
           "assets": [
             {
-              "name": "kp2a-modern-1.17-modern.23-arm64.apk",
+              "name": "keepasswm-1.17-wm.23-arm64.apk",
               "size": 37000000,
-              "browser_download_url": "https://github.com/wmdanor/keepass2android/releases/download/v1.17-modern.23/kp2a-modern-1.17-modern.23-arm64.apk",
+              "browser_download_url": "https://github.com/wmdanor/keepass2android/releases/download/v1.17-wm.23/keepasswm-1.17-wm.23-arm64.apk",
               "uploader": { "login": "github-actions[bot]" }
             }
           ]
         },
         {
-          "tag_name": "v1.17-modern.24",
+          "tag_name": "v1.17-wm.24",
           "draft": false,
           "prerelease": false,
           "author": { "login": "github-actions[bot]" },
-          "body": "**Version:** `1.17-modern.24+5555555` (Android build `25824`)",
+          "body": "**Version:** `1.17-wm.24+5555555` (Android build `25824`)",
           "assets": [
             {
-              "name": "kp2a-modern-1.17-modern.24-arm64.apk",
+              "name": "keepasswm-1.17-wm.24-arm64.apk",
               "size": 37000000,
               "digest": "sha256:{{SampleShaA}}",
-              "browser_download_url": "https://evil.example/kp2a-modern-1.17-modern.24-arm64.apk",
+              "browser_download_url": "https://evil.example/keepasswm-1.17-wm.24-arm64.apk",
               "uploader": { "login": "github-actions[bot]" }
             }
           ]
@@ -263,30 +263,30 @@ namespace Kp2aModern.Tests
       var rel = new ModernReleaseInfo
       {
         Channel = ModernReleaseChannel.Stable,
-        TagName = "v1.17-modern.18",
-        VersionName = "1.17-modern.18+298ba21",
+        TagName = "v1.17-wm.18",
+        VersionName = "1.17-wm.18+298ba21",
         VersionCode = 25818,
         CommitSha = "298ba2108cb801089bcc3c2af31c7e5962478c99"
       };
 
       Assert.Equal(
           ModernReleaseInstallState.UpdateAvailable,
-          ModernReleaseUpdateHelper.EvaluateInstallState(rel, 25817, "1.17-modern.17+1111111"));
+          ModernReleaseUpdateHelper.EvaluateInstallState(rel, 25817, "1.17-wm.17+1111111"));
       Assert.True(ModernReleaseUpdateHelper.CanInstallInPlace(ModernReleaseInstallState.UpdateAvailable));
 
       Assert.Equal(
           ModernReleaseInstallState.Installed,
-          ModernReleaseUpdateHelper.EvaluateInstallState(rel, 25818, "1.17-modern.18+298ba21"));
+          ModernReleaseUpdateHelper.EvaluateInstallState(rel, 25818, "1.17-wm.18+298ba21"));
       Assert.False(ModernReleaseUpdateHelper.CanInstallInPlace(ModernReleaseInstallState.Installed));
 
       Assert.Equal(
           ModernReleaseInstallState.SameBuildDifferentCommit,
-          ModernReleaseUpdateHelper.EvaluateInstallState(rel, 25818, "1.17-modern.18+deadbee"));
+          ModernReleaseUpdateHelper.EvaluateInstallState(rel, 25818, "1.17-wm.18+deadbee"));
       Assert.True(ModernReleaseUpdateHelper.CanInstallInPlace(ModernReleaseInstallState.SameBuildDifferentCommit));
 
       Assert.Equal(
           ModernReleaseInstallState.OlderBuild,
-          ModernReleaseUpdateHelper.EvaluateInstallState(rel, 25819, "1.17-modern.19+abcdef1"));
+          ModernReleaseUpdateHelper.EvaluateInstallState(rel, 25819, "1.17-wm.19+abcdef1"));
       Assert.False(ModernReleaseUpdateHelper.CanInstallInPlace(ModernReleaseInstallState.OlderBuild));
     }
 
@@ -322,26 +322,26 @@ namespace Kp2aModern.Tests
       var stable = new ModernReleaseInfo
       {
         Channel = ModernReleaseChannel.Stable,
-        TagName = "v1.17-modern.20",
-        VersionName = "1.17-modern.20+abcdef1",
+        TagName = "v1.17-wm.20",
+        VersionName = "1.17-wm.20+abcdef1",
         VersionCode = 25820,
         CommitSha = "abcdef1"
       };
 
-      Assert.True(ModernReleaseUpdateHelper.ShouldShowStableUpdateBanner(stable, 25818, "1.17-modern.18+298ba21", dismissedTag: null));
-      Assert.False(ModernReleaseUpdateHelper.ShouldShowStableUpdateBanner(stable, 25818, "1.17-modern.18+298ba21", dismissedTag: "v1.17-modern.20"));
-      Assert.True(ModernReleaseUpdateHelper.ShouldShowStableUpdateBanner(stable, 25818, "1.17-modern.18+298ba21", dismissedTag: "v1.17-modern.19"));
-      Assert.False(ModernReleaseUpdateHelper.ShouldShowStableUpdateBanner(stable, 25820, "1.17-modern.20+abcdef1", dismissedTag: null));
+      Assert.True(ModernReleaseUpdateHelper.ShouldShowStableUpdateBanner(stable, 25818, "1.17-wm.18+298ba21", dismissedTag: null));
+      Assert.False(ModernReleaseUpdateHelper.ShouldShowStableUpdateBanner(stable, 25818, "1.17-wm.18+298ba21", dismissedTag: "v1.17-wm.20"));
+      Assert.True(ModernReleaseUpdateHelper.ShouldShowStableUpdateBanner(stable, 25818, "1.17-wm.18+298ba21", dismissedTag: "v1.17-wm.19"));
+      Assert.False(ModernReleaseUpdateHelper.ShouldShowStableUpdateBanner(stable, 25820, "1.17-wm.20+abcdef1", dismissedTag: null));
 
       var preview = new ModernReleaseInfo
       {
         Channel = ModernReleaseChannel.Preview,
         TagName = "pr-9",
-        VersionName = "1.17-modern.21+9999999",
+        VersionName = "1.17-wm.21+9999999",
         VersionCode = 25821,
         CommitSha = "9999999"
       };
-      Assert.False(ModernReleaseUpdateHelper.ShouldShowStableUpdateBanner(preview, 25818, "1.17-modern.18+298ba21", dismissedTag: null));
+      Assert.False(ModernReleaseUpdateHelper.ShouldShowStableUpdateBanner(preview, 25818, "1.17-wm.18+298ba21", dismissedTag: null));
     }
   }
 }

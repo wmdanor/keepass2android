@@ -16,9 +16,10 @@
 #nullable enable
 
 using System;
-using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
+using System.Web;
 
 namespace keepass2android.modern.Core
 {
@@ -140,8 +141,9 @@ namespace keepass2android.modern.Core
           return false;
         }
 
-        var query = ParseQuery(uri.Query);
-        if (!query.TryGetValue("secret", out string? rawSecret) || string.IsNullOrWhiteSpace(rawSecret))
+        var query = HttpUtility.ParseQueryString(uri.Query);
+        string? rawSecret = query["secret"];
+        if (string.IsNullOrWhiteSpace(rawSecret))
         {
           error = "The otpauth:// URI does not contain a secret parameter.";
           return false;
@@ -156,8 +158,7 @@ namespace keepass2android.modern.Core
 
         config.Secret = NormalizeBase32Secret(cleanSecret, fixAmbiguousChars: false);
 
-        if (query.TryGetValue("encoder", out string? encoder)
-            && string.Equals(encoder, "steam", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(query["encoder"], "steam", StringComparison.OrdinalIgnoreCase))
         {
           config.IsSteam = true;
           config.Digits = 5;
@@ -165,8 +166,7 @@ namespace keepass2android.modern.Core
           config.Algorithm = OtpAlgorithm.Sha1;
         }
 
-        if (query.TryGetValue("digits", out string? digitsStr)
-            && int.TryParse(digitsStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out int digits))
+        if (int.TryParse(query["digits"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int digits))
         {
           if (digits < 5 || digits > 10)
           {
@@ -176,8 +176,7 @@ namespace keepass2android.modern.Core
           config.Digits = digits;
         }
 
-        if (query.TryGetValue("period", out string? periodStr)
-            && int.TryParse(periodStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out int period))
+        if (int.TryParse(query["period"], NumberStyles.Integer, CultureInfo.InvariantCulture, out int period))
         {
           if (period <= 0 || period > 86400)
           {
@@ -187,7 +186,9 @@ namespace keepass2android.modern.Core
           config.Period = period;
         }
 
-        if (query.TryGetValue("algorithm", out string? algStr))
+        // Some apps write "SHA-256"
+        string? algStr = query["algorithm"]?.Replace("-", string.Empty);
+        if (!string.IsNullOrEmpty(algStr))
         {
           if (string.Equals(algStr, "SHA256", StringComparison.OrdinalIgnoreCase))
             config.Algorithm = OtpAlgorithm.Sha256;
@@ -214,7 +215,8 @@ namespace keepass2android.modern.Core
           config.AccountName = path;
         }
 
-        if (query.TryGetValue("issuer", out string? qIssuer) && !string.IsNullOrWhiteSpace(qIssuer))
+        string? qIssuer = query["issuer"];
+        if (!string.IsNullOrWhiteSpace(qIssuer))
           config.Issuer = qIssuer.Trim();
 
         return true;
@@ -222,7 +224,10 @@ namespace keepass2android.modern.Core
 
       // Raw Base32 secret
       string normalized = NormalizeBase32Secret(trimmed, fixAmbiguousChars: true);
-      if (string.IsNullOrEmpty(normalized) || !IsValidBase32(normalized))
+      // Normalizing drops characters which are no Base32. A mistyped secret must be rejected, or it gives wrong codes.
+      bool hasInvalidChars = trimmed.Any(ch => !char.IsWhiteSpace(ch) && ch != '-' && ch != '='
+          && NormalizeBase32Secret(ch.ToString()).Length == 0);
+      if (hasInvalidChars || !IsValidBase32(normalized))
       {
         error = "Enter a valid Base32 secret or an otpauth://totp/ URI.";
         return false;
@@ -239,7 +244,7 @@ namespace keepass2android.modern.Core
     {
       string issuer = !string.IsNullOrWhiteSpace(config.Issuer)
           ? config.Issuer.Trim()
-          : (string.IsNullOrWhiteSpace(entryTitle) ? "Keepass2Android" : entryTitle.Trim());
+          : (string.IsNullOrWhiteSpace(entryTitle) ? "KeePassWM" : entryTitle.Trim());
       string account = !string.IsNullOrWhiteSpace(config.AccountName)
           ? config.AccountName.Trim()
           : (userName ?? string.Empty).Trim();
@@ -278,27 +283,6 @@ namespace keepass2android.modern.Core
       }
 
       return sb.ToString();
-    }
-
-    private static Dictionary<string, string> ParseQuery(string query)
-    {
-      var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-      if (string.IsNullOrEmpty(query))
-        return result;
-
-      string trimmed = query.StartsWith('?') ? query.Substring(1) : query;
-      foreach (string part in trimmed.Split('&', StringSplitOptions.RemoveEmptyEntries))
-      {
-        int eq = part.IndexOf('=');
-        if (eq <= 0)
-          continue;
-
-        string k = Uri.UnescapeDataString(part.Substring(0, eq).Replace('+', ' '));
-        string v = Uri.UnescapeDataString(part.Substring(eq + 1).Replace('+', ' '));
-        result[k] = v;
-      }
-
-      return result;
     }
   }
 }

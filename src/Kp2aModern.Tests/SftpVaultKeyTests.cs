@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using keepass2android.Io;
 using keepass2android.modern.Core;
 using Xunit;
 
@@ -40,9 +41,16 @@ namespace Kp2aModern.Tests
     [InlineData("sftp://user@host.example.com/vault.kdbx", false)]
     [InlineData("https://example.com/vault.kdbx?key=vault:auto", false)]
     [InlineData("/storage/emulated/0/vault.kdbx", false)]
-    public void IsVaultKeySftpPath_DetectsRawAndEncodedVaultSelectorsOnly(string path, bool expected)
+    [InlineData("sftp://user:p%40ss@192.168.1.5:22/my folder/vault#1.kdbx?key=vault:auto", true)]
+    [InlineData("sftp://user@host.example.com/vault.kdbx?key=id_rsa&key=vault:auto", true)]
+    [InlineData("sftp://user@host.example.com/vault.kdbx?key=vault:auto&key=id_rsa", false)]
+    [InlineData("sftp://user@host.example.com/vault.kdbx?phrase=%ZZ&key=vault:auto", true)]
+    [InlineData("sftp://user@host.example.com/vault.kdbx?", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void IsVaultKeyPath_DetectsRawAndEncodedVaultSelectorsOnly(string? path, bool expected)
     {
-      Assert.Equal(expected, ModernSftpVaultKeyHelper.IsVaultKeySftpPath(path));
+      Assert.Equal(expected, SftpVaultKeyPath.IsVaultKeyPath(path));
     }
 
     [Fact]

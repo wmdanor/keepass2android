@@ -41,7 +41,7 @@
           android:layout_width="wrap_content"
           android:layout_height="wrap_content"
           android:layout_weight="0"
-          android:text="Keepass2Android"
+          android:text="KeePassWM"
           android:inputType="text"
           android:textSize="@dimen/splash_fontsize"
           android:fontFamily="sans-serif-light"

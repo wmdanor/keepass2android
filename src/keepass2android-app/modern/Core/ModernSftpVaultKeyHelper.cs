@@ -39,7 +39,7 @@ namespace keepass2android.modern.Core
 
   /// <summary>
   /// Pure C# helper for vault-backed SFTP SSH key selectors (vault:auto / vault:&lt;UUID&gt;),
-  /// URI detection, and deterministic candidate ranking respecting SSH MaxAuthTries.
+  /// and deterministic candidate ranking respecting SSH MaxAuthTries.
   /// Zero Android or KeePassLib dependencies so it can be exhaustively unit-tested on net9.0.
   /// </summary>
   public static class ModernSftpVaultKeyHelper
@@ -95,43 +95,6 @@ namespace keepass2android.modern.Core
       {
         selector = ModernTemplateSchema.ToUppercaseHexUuid(bytes);
         return true;
-      }
-
-      return false;
-    }
-
-    /// <summary>
-    /// Returns true if an IOConnectionInfo path is an sftp:// URI configured with key=vault:*.
-    /// Handles both raw ("key=vault:auto") and URL-encoded ("key=vault%3Aauto") query parameters.
-    /// </summary>
-    public static bool IsVaultKeySftpPath(string? path)
-    {
-      if (string.IsNullOrWhiteSpace(path))
-        return false;
-
-      string trimmed = path.Trim();
-      if (!trimmed.StartsWith("sftp://", StringComparison.OrdinalIgnoreCase))
-        return false;
-
-      int qIdx = trimmed.IndexOf('?');
-      if (qIdx < 0 || qIdx >= trimmed.Length - 1)
-        return false;
-
-      string query = trimmed.Substring(qIdx + 1);
-      foreach (string part in query.Split('&'))
-      {
-        int eq = part.IndexOf('=');
-        if (eq <= 0)
-          continue;
-
-        string rawKey = part.Substring(0, eq);
-        string rawVal = part.Substring(eq + 1);
-        string decodedKey = SafeUrlDecode(rawKey);
-        if (!string.Equals(decodedKey, "key", StringComparison.OrdinalIgnoreCase))
-          continue;
-
-        string decodedVal = SafeUrlDecode(rawVal);
-        return IsVaultKeyName(decodedVal);
       }
 
       return false;
@@ -213,18 +176,6 @@ namespace keepass2android.modern.Core
           || (!string.IsNullOrEmpty(entry.Title) && entry.Title.Contains(needle, StringComparison.OrdinalIgnoreCase))
           || (!string.IsNullOrEmpty(entry.Username) && entry.Username.Contains(needle, StringComparison.OrdinalIgnoreCase))
           || (!string.IsNullOrEmpty(entry.Notes) && entry.Notes.Contains(needle, StringComparison.OrdinalIgnoreCase));
-    }
-
-    private static string SafeUrlDecode(string raw)
-    {
-      try
-      {
-        return Uri.UnescapeDataString(raw.Replace('+', ' '));
-      }
-      catch
-      {
-        return raw;
-      }
     }
   }
 }

@@ -1,6 +1,8 @@
 #nullable enable
 
+using System;
 using System.Collections.Generic;
+using System.IO;
 using keepass2android;
 using Xunit;
 
@@ -8,8 +10,39 @@ namespace Kp2aModern.Tests
 {
   public class EntryLinkMatcherTests
   {
+    private static readonly PublicSuffixList PublicSuffixes = LoadPublicSuffixes();
+
+    private static PublicSuffixList LoadPublicSuffixes()
+    {
+      using var reader = new StreamReader(Path.Combine(AppContext.BaseDirectory, "Assets", "publicsuffix.txt"));
+      return new PublicSuffixList(reader);
+    }
+
     private static int Score(string query, string key, string value) =>
-      EntryLinkMatcher.GetMatchScore(query, new Dictionary<string, string> { [key] = value });
+      EntryLinkMatcher.GetMatchScore(query, new Dictionary<string, string> { [key] = value }, PublicSuffixes);
+
+    [Theory]
+    [InlineData("github.io", true)]
+    [InlineData("co.uk", true)]
+    [InlineData("anything.ck", true)] // *.ck
+    [InlineData("www.ck", false)] // !www.ck
+    [InlineData("xn--55qx5d.cn", true)] // 公司.cn
+    [InlineData("alice.github.io", false)]
+    [InlineData("google.com", false)]
+    [InlineData("xn--mnchen-3ya.de", false)]
+    [InlineData("a..b", false)]
+    [InlineData("", false)]
+    public void PublicSuffixesAreRecognized(string host, bool expected)
+    {
+      Assert.Equal(expected, PublicSuffixes.IsPublicSuffix(host));
+    }
+
+    [Fact]
+    public void SharedHostingDomainOnlyMatchesItself()
+    {
+      Assert.Equal(EntryLinkMatcher.ExactMatch, Score("github.io", "URL", "https://github.io"));
+      Assert.True(Score("blog.alice.github.io", "URL", "https://alice.github.io") > 0);
+    }
 
     [Theory]
     // The visited domain is only a part of the saved one
@@ -28,6 +61,10 @@ namespace Kp2aModern.Tests
     // A saved subdomain isn't valid for its parent or for a sibling
     [InlineData("google.com", "https://accounts.google.com")]
     [InlineData("mallory.github.io", "https://alice.github.io")]
+    // Anybody can register names below these
+    [InlineData("mallory.github.io", "https://github.io")]
+    [InlineData("mallory.github.io", "https://www.github.io")]
+    [InlineData("mallory.co.uk", "https://co.uk")]
     // Too short to be a parent domain
     [InlineData("google.com", "com")]
     [InlineData("evil.localhost", "localhost")]

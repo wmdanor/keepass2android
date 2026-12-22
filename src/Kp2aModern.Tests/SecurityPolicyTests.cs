@@ -1,6 +1,7 @@
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Xml.Linq;
 using keepass2android.modern.Core;
 using Xunit;
 
@@ -8,6 +9,33 @@ namespace Kp2aModern.Tests
 {
   public class SecurityPolicyTests
   {
+    [Theory]
+    [InlineData("AndroidManifest_modern_net.xml")]
+    [InlineData("AndroidManifest_modern_nonet.xml")]
+    public void AppData_IsNotPartOfAndroidBackups(string manifest)
+    {
+      XElement application = XDocument.Load(Path.Combine(AppContext.BaseDirectory, "Manifests", manifest)).Root!.Element("application")!;
+      Assert.Equal("false", application.Attribute(XName.Get("allowBackup", "http://schemas.android.com/apk/res/android"))?.Value);
+    }
+
+    [Theory]
+    [InlineData("AndroidManifest_modern_net.xml", "keepasswm")]
+    [InlineData("AndroidManifest_modern_nonet.xml", "keepasswm_nonet")]
+    public void Manifest_SharesNoIdentifierWithKp2aModern(string manifest, string part)
+    {
+      XNamespace android = "http://schemas.android.com/apk/res/android";
+      XElement root = XDocument.Load(Path.Combine(AppContext.BaseDirectory, "Manifests", manifest)).Root!;
+      string packageId = "io.github.wmdanor." + part;
+      Assert.Equal(packageId, root.Attribute("package")?.Value);
+
+      // Android refuses to install an app if another one already owns one of its provider authorities or permissions
+      Assert.All(root.Descendants("provider"),
+          p => Assert.StartsWith(packageId + ".", p.Attribute(android + "authorities")!.Value));
+      // The code builds these names from AppNames.PackagePart
+      Assert.All(root.Elements("permission"),
+          p => Assert.StartsWith("keepass2android." + part + ".permission.", p.Attribute(android + "name")!.Value));
+    }
+
     [Theory]
     [InlineData("MainPreferenceFragment")]
     [InlineData("SettingsFragmentApp")]

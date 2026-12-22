@@ -57,45 +57,7 @@ namespace keepass2android.Io
     public static Func<string, string, int, string, IReadOnlyList<VaultSshIdentityMaterial>>? VaultIdentityResolver { get; set; }
     public static Func<bool>? IsVaultUnlockedForSftp { get; set; }
 
-    public static bool IsVaultKeyPath(IOConnectionInfo? ioc)
-    {
-      string? path = ioc?.Path;
-      if (string.IsNullOrWhiteSpace(path))
-        return false;
-
-      string trimmed = path.Trim();
-      if (!trimmed.StartsWith("sftp://", StringComparison.OrdinalIgnoreCase))
-        return false;
-
-      int qIdx = trimmed.IndexOf('?');
-      if (qIdx < 0 || qIdx >= trimmed.Length - 1)
-        return false;
-
-      string query = trimmed.Substring(qIdx + 1);
-      foreach (string part in query.Split('&'))
-      {
-        int eq = part.IndexOf('=');
-        if (eq <= 0)
-          continue;
-
-        string key;
-        string val;
-        try
-        {
-          key = Uri.UnescapeDataString(part.Substring(0, eq).Replace('+', ' '));
-          val = Uri.UnescapeDataString(part.Substring(eq + 1).Replace('+', ' '));
-        }
-        catch
-        {
-          continue;
-        }
-
-        if (string.Equals(key, "key", StringComparison.OrdinalIgnoreCase))
-          return val.Trim().StartsWith("vault:", StringComparison.OrdinalIgnoreCase);
-      }
-
-      return false;
-    }
+    public static bool IsVaultKeyPath(IOConnectionInfo? ioc) => SftpVaultKeyPath.IsVaultKeyPath(ioc?.Path);
 
     public SftpFileStorage(Context ctx, IKp2aApp app, bool debugEnabled) :
         base(new Keepass2android.Javafilestorage.SftpStorage(ctx.ApplicationContext), app)

@@ -1,28 +1,42 @@
-# Keepass2Android Modern UI (`modern-ui`)
+# KeePassWM for Android (`modern-ui`)
 
-A 1Password-inspired Modern Material UI layer for Keepass2Android styled with the **KeePassXC Modern** Light and Dark palette, while maintaining full KDBX format, database template, and feature compatibility with upstream Keepass2Android and [`wmdanor/keepassxc`](https://github.com/wmdanor/keepassxc).
+KeePassWM is an independent fork of [Keepass2Android](https://github.com/PhilippC/keepass2android) by Philipp Crocoll. It was called KP2A Modern until version `1.17-modern.<N>`.
+
+A 1Password-inspired Modern Material UI layer for Keepass2Android styled with the **KeePassWM** desktop Light and Dark palette, while maintaining full KDBX format, database template, and feature compatibility with upstream Keepass2Android and [`wmdanor/keepassxc`](https://github.com/wmdanor/keepassxc).
 
 ---
 
 ## Personal-Fork Defaults (No Google Play / Bloat)
 
 This branch is tuned for direct personal installation and fast updates:
-- **Side-by-Side Package ID (`ModernSideBySide=true` default):** Builds as `keepass2android.modern` (**KP2A Modern**) or `keepass2android.modern_nonet` (**KP2A Modern Offline**), so it installs cleanly alongside official Play Store Keepass2Android without certificate conflicts.
+- **Side-by-Side Package ID (`ModernSideBySide=true` default):** Builds as `io.github.wmdanor.keepasswm` (**KeePassWM**) or `io.github.wmdanor.keepasswm_nonet` (**KeePassWM Offline**), so it installs cleanly alongside official Play Store Keepass2Android without certificate conflicts.
 - **Slim Single-ABI (`android-arm64` default):** Targets `arm64-v8a` only by default for modern Android phones (~3.5x faster builds and smaller APKs). Pass `--all-abis` (`-p:AndroidAllAbis=true`) if you ever need legacy 32-bit or emulator ABIs.
 - **Zero Store / Donation Nag (`DonationMode=None` default):** Google Play Billing, donate menus, changelog donation links, and fullscreen birthday/holiday donate reminders are disabled by default.
 - **Persistent Personal Signing Key:** Uses `~/.config/kp2a-modern/personal.keystore` locally and encrypted GitHub Actions secrets (`PERSONAL_KEYSTORE_BASE64`, `PERSONAL_KEYSTORE_PASS`, `PERSONAL_KEY_PASS`) so every update—from GitHub Releases or local `adb install -r`—upgrades seamlessly in place without resetting Biometrics or QuickUnlock.
 
 ---
 
+## Moving from KP2A Modern
+
+Android treats KeePassWM as a new app, so it is installed next to KP2A Modern and starts without its settings.
+1. In KP2A Modern, sync your database. If the database exists only inside that app, export it first.
+2. Install KeePassWM and open the database again. Set up sync, biometric unlock and QuickUnlock.
+3. In Android settings, choose KeePassWM for autofill, passkeys and the keyboard.
+4. Uninstall KP2A Modern when everything works. Its in-app updater does not offer KeePassWM.
+
+The database itself does not change, and the source code keeps the upstream names. `src/keepass2android-app/modern/Branding.targets` puts the new name into the inherited texts during the build.
+
+---
+
 ## Which APK Should I Install? (`Net` vs `NoNet`)
 
-Each `modern-ui` CI build publishes a permanent versioned release `v1.17-modern.<N>` marked **`Latest`** on GitHub Releases:
+Each `modern-ui` CI build publishes a permanent versioned release `v1.17-wm.<N>` marked **`Latest`** on GitHub Releases:
 
-1. **`kp2a-modern-1.17-modern.<N>-arm64.apk` (`Net` flavor — Recommended / Default):**
-   - Full-featured **KP2A Modern** (`keepass2android.modern`).
+1. **`keepasswm-1.17-wm.<N>-arm64.apk` (`Net` flavor — Recommended / Default):**
+   - Full-featured **KeePassWM** (`io.github.wmdanor.keepasswm`).
    - Supports local/SAF/Syncthing files, WebDAV/SFTP/Dropbox/Drive/OneDrive sync, and camera TOTP QR code scanning.
-2. **`kp2a-modern-offline-1.17-modern.<N>-arm64.apk` (`NoNet` flavor — Strict Offline):**
-   - **KP2A Modern Offline** (`keepass2android.modern_nonet`) with **zero `INTERNET` permission** enforced by Android OS.
+2. **`keepasswm-offline-1.17-wm.<N>-arm64.apk` (`NoNet` flavor — Strict Offline):**
+   - **KeePassWM Offline** (`io.github.wmdanor.keepasswm_nonet`) with **zero `INTERNET` permission** enforced by Android OS.
    - Local/SAF/Syncthing vaults only; omits cloud sync and the Google Play Services barcode QR scanner.
 
 ---
@@ -30,22 +44,22 @@ Each `modern-ui` CI build publishes a permanent versioned release `v1.17-modern.
 ## Installing & Updating on Your Phone
 
 ### Method 1: Verified In-App Updates & PR Previews (`Net` Edition)
-Once KP2A Modern (`keepass2android.modern`) is installed, you can update to the latest stable release or install active PR preview builds directly inside the app:
+Once KeePassWM (`io.github.wmdanor.keepasswm`) is installed, you can update to the latest stable release or install active PR preview builds directly inside the app:
 1. Open the **Tools** tab -> **App Updates & Previews** -> **Check for Updates & Previews**.
-2. Switch between **Stable** (`v1.17-modern.<N>`) and **Previews (PR)** (`pr-<N>`) builds, then tap **Download & Install** / **Install Preview**.
+2. Switch between **Stable** (`v1.17-wm.<N>`) and **Previews (PR)** (`pr-<N>`) builds, then tap **Download & Install** / **Install Preview**.
 3. Optionally enable **Check for stable updates on launch** (throttled to at most once every 12 hours; checks stable releases only and never auto-installs).
 4. **Zero-third-party supply-chain verification:**
    - Hardcoded solely to `github.com/wmdanor/keepass2android` over HTTPS using system CAs only (cleartext and user CAs blocked via `network_security_config.xml`), with strict redirect allowlisting to official GitHub release asset hosts.
    - CI signing with `PERSONAL_KEYSTORE_BASE64` and release/PR-preview publishing are gated strictly to repository owner `wmdanor` (ephemeral CI keys are never published).
-   - Before launching Android's package installer via a cache-scoped `FileProvider`, the app verifies the APK's SHA-256 digest against GitHub's release digest/checksums, confirms the package ID matches `keepass2android.modern`, blocks downgrades, and verifies the APK's signing certificate SHA-256 **exactly matches** your installed personal signing key.
-   - The strict offline edition (`keepass2android.modern_nonet`) omits the updater, `INTERNET`, and `REQUEST_INSTALL_PACKAGES` entirely.
+   - Before launching Android's package installer via a cache-scoped `FileProvider`, the app verifies the APK's SHA-256 digest against GitHub's release digest/checksums, confirms the package ID matches `io.github.wmdanor.keepasswm`, blocks downgrades, and verifies the APK's signing certificate SHA-256 **exactly matches** your installed personal signing key.
+   - The strict offline edition (`io.github.wmdanor.keepasswm_nonet`) omits the updater, `INTERNET`, and `REQUEST_INSTALL_PACKAGES` entirely.
 
 ### Method 2: 1-Tap Phone Install via GitHub Releases (First Install or Offline Edition)
 1. Open [Latest Release](https://github.com/wmdanor/keepass2android/releases/latest) (or browse all builds at [Releases](https://github.com/wmdanor/keepass2android/releases)) on your phone.
-2. Download `kp2a-modern-1.17-modern.<N>-arm64.apk` (or `kp2a-modern-offline-1.17-modern.<N>-arm64.apk`).
+2. Download `keepasswm-1.17-wm.<N>-arm64.apk` (or `keepasswm-offline-1.17-wm.<N>-arm64.apk`).
 3. Tap the downloaded APK and choose **Install / Update**.
-   - *Checking your installed build:* Look at the footer of the **Tools** tab or **Settings -> About** to see your exact `1.17-modern.<N>+<sha> (build <versionCode>)`.
-   - *Android 13+ Autofill note:* If Autofill or Keyboard settings show *"Restricted setting"*, open **Android Settings -> Apps -> KP2A Modern -> ⋮ -> Allow restricted settings**, unlock once, then enable Autofill.
+   - *Checking your installed build:* Look at the footer of the **Tools** tab or **Settings -> About** to see your exact `1.17-wm.<N>+<sha> (build <versionCode>)`.
+   - *Android 13+ Autofill note:* If Autofill or Keyboard settings show *"Restricted setting"*, open **Android Settings -> Apps -> KeePassWM -> ⋮ -> Allow restricted settings**, unlock once, then enable Autofill.
 
 ### Method 3: 1-Command Local Linux Build & ADB Install
 On a Linux workstation with `.NET 9 SDK` (`dotnet workload install android`), `OpenJDK 17`, `Android SDK` (`platforms;android-26`, `platforms;android-35`, `platforms;android-36`, `build-tools;35.0.0`, `ndk;28.2.13676358`), and `adb`:

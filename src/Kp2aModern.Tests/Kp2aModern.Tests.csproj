@@ -16,6 +16,19 @@
 
   <ItemGroup>
     <Compile Include="..\Kp2aBusinessLogic\EntryLinkMatcher.cs" Link="Core\EntryLinkMatcher.cs" />
+    <Compile Include="..\Kp2aBusinessLogic\PublicSuffixList.cs" Link="Core\PublicSuffixList.cs" />
+    <Compile Include="..\Kp2aBusinessLogic\Io\SftpVaultKeyPath.cs" Link="Core\SftpVaultKeyPath.cs" />
+    <Compile Include="..\keepass2android-app\Totp\Base32.cs" Link="Totp\Base32.cs" />
+    <Compile Include="..\keepass2android-app\Totp\ITotpPluginAdapter.cs" Link="Totp\ITotpPluginAdapter.cs" />
+    <Compile Include="..\keepass2android-app\Totp\KeeWebOtpPluginAdapter.cs" Link="Totp\KeeWebOtpPluginAdapter.cs" />
+    <Compile Include="..\keepass2android-app\Totp\TotpData.cs" Link="Totp\TotpData.cs" />
+    <Compile Include="..\keepass2android-app\Totp\TOTPEncoder.cs" Link="Totp\TOTPEncoder.cs" />
+    <Compile Include="..\keepass2android-app\Totp\TOTPProvider.cs" Link="Totp\TOTPProvider.cs" />
+    <Compile Include="..\KeePassLib2Android\Cryptography\PopularPasswords.cs" Link="KeePassLib\PopularPasswords.cs" />
+    <Compile Include="..\KeePassLib2Android\Cryptography\QualityEstimation.cs" Link="KeePassLib\QualityEstimation.cs" />
+    <Compile Include="..\KeePassLib2Android\Cryptography\PasswordGenerator\PwCharSet.cs" Link="KeePassLib\PwCharSet.cs" />
+    <Compile Include="..\KeePassLib2Android\Delegates\Handlers.cs" Link="KeePassLib\Handlers.cs" />
+    <Compile Include="..\KeePassLib2Android\Utility\MemUtil.cs" Link="KeePassLib\MemUtil.cs" />
     <Compile Include="..\keepass2android-app\Wordlist.cs" Link="Core\Wordlist.cs" />
     <Compile Include="..\keepass2android-app\modern\Core\ModernTemplateSchema.cs" Link="Core\ModernTemplateSchema.cs" />
     <Compile Include="..\keepass2android-app\modern\Core\CustomFieldOrderHelper.cs" Link="Core\CustomFieldOrderHelper.cs" />
@@ -34,6 +47,12 @@
     <Compile Include="..\keepass2android-app\modern\Core\MasterPasswordCheck.cs" Link="Core\MasterPasswordCheck.cs" />
     <Compile Include="..\keepass2android-app\modern\Core\MasterKeyChangePlan.cs" Link="Core\MasterKeyChangePlan.cs" />
     <Compile Include="..\keepass2android-app\modern\Core\CleartextTransportPolicy.cs" Link="Core\CleartextTransportPolicy.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\keepass2android-app\Assets\MostPopularPasswords.txt" Link="Assets\MostPopularPasswords.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\keepass2android-app\Assets\publicsuffix.txt" Link="Assets\publicsuffix.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\keepass2android-app\Manifests\AndroidManifest_modern_*.xml" LinkBase="Manifests" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

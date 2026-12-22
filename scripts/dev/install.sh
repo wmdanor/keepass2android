@@ -19,7 +19,7 @@ usage() {
     cat <<'EOF'
 Usage: scripts/dev/install.sh [options]
 
-Builds signed personal Release APKs (keepass2android.modern / keepass2android.modern_nonet)
+Builds signed personal Release APKs (io.github.wmdanor.keepasswm / io.github.wmdanor.keepasswm_nonet)
 and installs them onto an attached Android device via ADB.
 
 Options:
@@ -93,7 +93,7 @@ mkdir -p "$DIST_DIR"
 
 if [[ -z "${MODERN_VERSION_NAME:-}" ]]; then
     SHORT_SHA="$(git -C "$REPO_ROOT" rev-parse --short=7 HEAD 2>/dev/null || echo dev)"
-    export MODERN_VERSION_NAME="1.17-modern.local+${SHORT_SHA}"
+    export MODERN_VERSION_NAME="1.17-wm.local+${SHORT_SHA}"
 fi
 
 ABI_TAG="arm64"
@@ -112,11 +112,11 @@ BUILT_APKS=()
 
 for flavor in "${FLAVORS[@]}"; do
     if [[ "$flavor" == "NoNet" ]]; then
-        src_apk="$PUBLISH_DIR/keepass2android.modern_nonet-Signed.apk"
-        dest_apk="$DIST_DIR/kp2a-modern-offline-${ABI_TAG}.apk"
+        src_apk="$PUBLISH_DIR/io.github.wmdanor.keepasswm_nonet-Signed.apk"
+        dest_apk="$DIST_DIR/keepasswm-offline-${ABI_TAG}.apk"
     else
-        src_apk="$PUBLISH_DIR/keepass2android.modern-Signed.apk"
-        dest_apk="$DIST_DIR/kp2a-modern-${ABI_TAG}.apk"
+        src_apk="$PUBLISH_DIR/io.github.wmdanor.keepasswm-Signed.apk"
+        dest_apk="$DIST_DIR/keepasswm-${ABI_TAG}.apk"
     fi
 
     echo "==> Building signed Release APK ($flavor, arm64-default, side-by-side, no Play/donate bloat)..."

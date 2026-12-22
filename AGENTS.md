@@ -85,7 +85,7 @@ Choose in this order:
   - `ModernUiWidgets.cs`, `UiInterfacePreference.cs`: Shared cohesive controls (`ModernFlowLayout`, rounded buttons/inputs, icon tinting) and Modern/Classic UI preference toggle.
 - **Cross-Platform UX & Releases**:
   - [`docs/CROSS_PLATFORM_UX_DECISIONS.md`](docs/CROSS_PLATFORM_UX_DECISIONS.md): Shared UX architecture contract with `wmdanor/keepassxc`.
-  - [`MODERN_UI.md`](MODERN_UI.md): User install guide, side-by-side package IDs (`keepass2android.modern` / `keepass2android.modern_nonet`), and immutable release convention (`v1.17-modern.<N>`).
+  - [`MODERN_UI.md`](MODERN_UI.md): User install guide, side-by-side package IDs (`io.github.wmdanor.keepasswm` / `io.github.wmdanor.keepasswm_nonet`), and immutable release convention (`v1.17-wm.<N>`).
 - **CI & Security Gate**:
   - `.github/workflows/modern-ui-ci.yml`, `.github/workflows/modern-ui.yml`, `.github/workflows/security-audit-gate.yml`
   - `scripts/dev/security-hygiene.sh`, `scripts/dev/check-pr-security-audit.py`

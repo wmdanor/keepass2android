@@ -75,7 +75,7 @@ namespace keepass2android.modern.Core
   }
 
   /// <summary>
-  /// Platform-independent supply-chain verifier and GitHub Releases parser for KP2A Modern.
+  /// Platform-independent supply-chain verifier and GitHub Releases parser for KeePassWM.
   /// Enforces a strict zero-third-party trust boundary: only HTTPS endpoints belonging to
   /// GitHub and repository <c>wmdanor/keepass2android</c>, trusted publishers, verified SHA-256
   /// digests, and exact signing-certificate equality with the installed personal APK.
@@ -113,7 +113,7 @@ namespace keepass2android.modern.Core
     };
 
     private static readonly Regex StableTagRegex =
-        new(@"^v(?<ver>\d+\.\d+-modern\.(?<build>\d+))$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        new(@"^v(?<ver>\d+\.\d+-wm\.(?<build>\d+))$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly Regex PreviewTagRegex =
         new(@"^pr-(?<pr>\d+)$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -264,8 +264,8 @@ namespace keepass2android.modern.Core
             fallbackStableVersionCode = 25800L + buildNum;
           fallbackVersionName = releaseVer;
           expectedAssetName = isOfflineFlavor
-              ? $"kp2a-modern-offline-{releaseVer}-arm64.apk"
-              : $"kp2a-modern-{releaseVer}-arm64.apk";
+              ? $"keepasswm-offline-{releaseVer}-arm64.apk"
+              : $"keepasswm-{releaseVer}-arm64.apk";
         }
         else if (isPrerelease && previewMatch.Success)
         {
@@ -278,8 +278,8 @@ namespace keepass2android.modern.Core
           prNumber = parsedPr;
           fallbackVersionName = tagName;
           expectedAssetName = isOfflineFlavor
-              ? $"kp2a-modern-offline-pr-{parsedPr}-arm64.apk"
-              : $"kp2a-modern-pr-{parsedPr}-arm64.apk";
+              ? $"keepasswm-offline-pr-{parsedPr}-arm64.apk"
+              : $"keepasswm-pr-{parsedPr}-arm64.apk";
         }
         else
         {
