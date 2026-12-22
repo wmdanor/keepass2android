@@ -22,64 +22,39 @@ using KeePassLib.Keys;
 
 namespace keepass2android
 {
+  /// <summary>
+  /// Replaces the master key and saves the database. The previous key is restored if saving fails.
+  /// </summary>
   public class SetPassword : OperationWithFinishHandler
   {
 
-    private readonly String _password;
-    private readonly String _keyfile;
+    private readonly CompositeKey _newKey;
     private readonly IKp2aApp _app;
-    private readonly bool _dontSave;
+    private readonly Database _db;
 
-    public SetPassword(IKp2aApp app, String password, String keyfile, OnOperationFinishedHandler operationFinishedHandler) : base(app, operationFinishedHandler)
-    {
-
-      _app = app;
-      _password = password;
-      _keyfile = keyfile;
-      _dontSave = false;
-    }
-
-    public SetPassword(IKp2aApp app, String password, String keyfile, OnOperationFinishedHandler operationFinishedHandler, bool dontSave)
-        : base(app, operationFinishedHandler)
+    /// <param name="newKey">The complete new key, including the parts which are kept (key file, hardware key).</param>
+    public SetPassword(IKp2aApp app, Database db, CompositeKey newKey, OnOperationFinishedHandler operationFinishedHandler) : base(app, operationFinishedHandler)
     {
       _app = app;
-      _password = password;
-      _keyfile = keyfile;
-      _dontSave = dontSave;
+      _db = db;
+      _newKey = newKey;
     }
 
 
     public override void Run()
     {
       StatusLogger.UpdateMessage(UiStringKey.SettingPassword);
-      PwDatabase pm = _app.CurrentDb.KpDatabase;
-      CompositeKey newKey = new CompositeKey();
-      if (String.IsNullOrEmpty(_password) == false)
-      {
-        newKey.AddUserKey(new KcpPassword(_password));
-      }
-      if (String.IsNullOrEmpty(_keyfile) == false)
-      {
-        try
-        {
-          newKey.AddUserKey(new KcpKeyFile(_keyfile));
-        }
-        catch (Exception)
-        {
-          //TODO MessageService.ShowWarning (strKeyFile, KPRes.KeyFileError, exKF);
-          return;
-        }
-      }
+      PwDatabase pm = _db.KpDatabase;
 
       DateTime previousMasterKeyChanged = pm.MasterKeyChanged;
       CompositeKey previousKey = pm.MasterKey;
 
       pm.MasterKeyChanged = DateTime.Now;
-      pm.MasterKey = newKey;
+      pm.MasterKey = _newKey;
 
       // Save Database
       _operationFinishedHandler = new AfterSave(_app, previousKey, previousMasterKeyChanged, pm, operationFinishedHandler);
-      SaveDb save = new SaveDb(_app, _app.CurrentDb, operationFinishedHandler, _dontSave, null);
+      SaveDb save = new SaveDb(_app, _db, operationFinishedHandler, false, null);
       save.SetStatusLogger(StatusLogger);
       save.Run();
     }

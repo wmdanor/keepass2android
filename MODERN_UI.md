@@ -116,4 +116,5 @@ On a Linux workstation with `.NET 9 SDK` (`dotnet workload install android`), `O
 
 ### 4. KeePassXC Modern Palette & Security Hygiene
 - **Light (`values/colors_modern.xml`) & Dark (`values-night/colors_modern.xml`)**: Neutral surfaces (`#F4F5F7` / `#FFFFFF` light, `#18191C` / `#23252A` dark) paired with KeePass green accents (`#4C7D1E` light, `#6EC052` dark) and optional Material You dynamic color override (`use_dynamic_colors_key`).
+- **Change Master Key (`ModernChangeMasterKeyActivity` + `MasterKeyChangePlan`)**: Password, key file (system file picker) and hardware key (KeePassXC compatible challenge-response through ykDroid) are changed one by one. Parts which are not touched are kept.
 - **Security**: All Modern activities inherit `LockCloseActivity` (`FLAG_SECURE` + lock timeout enforcement), apply `SetNoPersonalizedLearning` / `flagNoPersonalizedLearning`, copy via `CopyToClipboardService.CopyValueToClipboardWithTimeout`, scrub revealed secrets, TOTP timers, and QR modals in `ScrubSensitiveState()` on `OnPause`/`OnDestroy`/Lock, and render notes strictly as plain text.
