@@ -32,7 +32,21 @@ namespace PluginTOTP
     public const string HashSha512 = "HMAC-SHA-512";
 
 
-    public bool IsTotpEntry { get; set; }
+    private bool _isTotpEntry;
+
+    /// <summary>
+    /// False if the period or length can't be used: TOTPProvider would throw while an entry is displayed.
+    /// </summary>
+    public bool IsTotpEntry
+    {
+      get
+      {
+        return _isTotpEntry
+               && int.TryParse(Duration, out int duration) && duration > 0
+               && (Encoder == EncoderSteam || (int.TryParse(Length, out int length) && length > 0 && length <= 10));
+      }
+      set { _isTotpEntry = value; }
+    }
 
     public byte[] TotpSecret { get; set; }
     public string TotpSeed
