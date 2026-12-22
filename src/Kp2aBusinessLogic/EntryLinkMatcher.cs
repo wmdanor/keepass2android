@@ -49,7 +49,8 @@ namespace keepass2android
     /// </summary>
     /// <param name="query">A URL, a domain without scheme or "androidapp://" followed by a package name.</param>
     /// <param name="fields">Entry fields with resolved references. Fields which are no link fields are ignored.</param>
-    public static int GetMatchScore(string? query, IEnumerable<KeyValuePair<string, string>> fields)
+    /// <param name="publicSuffixes">Domains like github.io, whose subdomains belong to different owners.</param>
+    public static int GetMatchScore(string? query, IEnumerable<KeyValuePair<string, string>> fields, PublicSuffixList publicSuffixes)
     {
       string trimmedQuery = (query ?? string.Empty).Trim();
       string? queryPackage = GetPackageName(trimmedQuery);
@@ -73,13 +74,13 @@ namespace keepass2android
         }
         else if (package == null)
         {
-          best = Math.Max(best, GetHostScore(queryHost!, GetHost(value)));
+          best = Math.Max(best, GetHostScore(queryHost!, GetHost(value), publicSuffixes));
         }
       }
       return best;
     }
 
-    private static int GetHostScore(string queryHost, string? entryHost)
+    private static int GetHostScore(string queryHost, string? entryHost, PublicSuffixList publicSuffixes)
     {
       if (entryHost == null)
         return 0;
@@ -97,7 +98,9 @@ namespace keepass2android
       if (entryHost.IndexOf('.') < 0 || IPAddress.TryParse(entryHost, out _))
         return 0;
 
-      return queryHost.EndsWith("." + entryHost, StringComparison.Ordinal) ? entryHost.Length : 0;
+      return queryHost.EndsWith("." + entryHost, StringComparison.Ordinal) && !publicSuffixes.IsPublicSuffix(entryHost)
+        ? entryHost.Length
+        : 0;
     }
 
     // This is an identifier and no URL: Uri would change it to lower case, but package names are case-sensitive

@@ -119,6 +119,12 @@ namespace keepass2android
       return pgResults;
     }
 
+    private static readonly Lazy<PublicSuffixList> PublicSuffixes = new Lazy<PublicSuffixList>(() =>
+    {
+      using var reader = new System.IO.StreamReader(Android.App.Application.Context.Assets!.Open("publicsuffix.txt"));
+      return new PublicSuffixList(reader);
+    });
+
     /// <summary>
     /// Returns the entries which are linked to the given website or app ("androidapp://package"), closest matches first.
     /// </summary>
@@ -133,7 +139,7 @@ namespace keepass2android
         if (!entry.GetSearchingEnabled())
           continue;
 
-        int score = EntryLinkMatcher.GetMatchScore(url, GetLinkFields(database, entry));
+        int score = EntryLinkMatcher.GetMatchScore(url, GetLinkFields(database, entry), PublicSuffixes.Value);
         if (score > 0)
           matches.Add(new KeyValuePair<int, PwEntry>(score, entry));
       }

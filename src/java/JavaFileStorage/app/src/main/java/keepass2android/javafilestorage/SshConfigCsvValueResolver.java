@@ -86,7 +86,7 @@ class SshConfigCsvValueResolver {
                 prepends.add(iVal.substring(1));
             } else if (iVal.charAt(iVal.length() - 1) == ADD && evLen > 1) {
                 appends.add(iVal.substring(0, evLen - 1));
-            } else if (iVal.charAt(iVal.length() - 1) == REMOVE && evLen > 1) {
+            } else if (iVal.charAt(0) == REMOVE && evLen > 1) {
                 removes.add(createMatcher(iVal.substring(1)));
             } else {
                 // This looks like a straight replace

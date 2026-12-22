@@ -15,8 +15,9 @@
 
 using System;
 using System.Collections.Generic;
-using System.Web;
+using System.Globalization;
 using Android.Content;
+using keepass2android.modern.Core;
 using PluginTOTP;
 
 namespace keepass2android
@@ -33,39 +34,21 @@ namespace keepass2android
       }
       res.InternalFields.Add("otp");
 
-      string otpUriStart = "otpauth://totp/";
-
-      if (!data.StartsWith(otpUriStart))
+      // The editor uses the same parser, so that both agree on the settings
+      if (!data.TrimStart().StartsWith("otpauth://", StringComparison.OrdinalIgnoreCase)
+          || !OtpUriHelper.TryParseInput(data, out ParsedOtpConfig config, out _))
         return res;
 
-
-      try
+      res.TotpSeed = config.Secret;
+      res.Length = config.Digits.ToString(CultureInfo.InvariantCulture);
+      res.Duration = config.Period.ToString(CultureInfo.InvariantCulture);
+      res.Encoder = config.IsSteam ? TotpData.EncoderSteam : TotpData.EncoderRfc6238;
+      res.HashAlgorithm = config.Algorithm switch
       {
-        Uri myUri = new Uri(data);
-        var parsedQuery = HttpUtility.ParseQueryString(myUri.Query);
-        res.TotpSeed = parsedQuery.Get("secret");
-        res.Length = parsedQuery.Get("digits");
-        res.Duration = parsedQuery.Get("period");
-        res.Encoder = parsedQuery.Get("encoder");
-        string algo = parsedQuery.Get("algorithm");
-        if (algo == "SHA512")
-          res.HashAlgorithm = TotpData.HashSha512;
-        if (algo == "SHA256")
-          res.HashAlgorithm = TotpData.HashSha256;
-
-
-        //set defaults according to https://github.com/google/google-authenticator/wiki/Key-Uri-Format
-        if (res.Length == null)
-          res.Length = "6";
-        if (res.Duration == null)
-          res.Duration = "30";
-        if (res.Encoder == null)
-          res.Encoder = TotpData.EncoderRfc6238;
-      }
-      catch (Exception e)
-      {
-        return res;
-      }
+        OtpAlgorithm.Sha256 => TotpData.HashSha256,
+        OtpAlgorithm.Sha512 => TotpData.HashSha512,
+        _ => TotpData.HashSha1
+      };
 
       res.IsTotpEntry = true;
       return res;
