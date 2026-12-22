@@ -13,6 +13,13 @@
         android:entryValues="@array/clipboard_timeout_values"
         android:dialogTitle="@string/clipboard_timeout"
         android:defaultValue="@string/clipboard_timeout_default" />
+
+    <CheckBoxPreference
+        android:key="modern_copy_secrets_as_link"
+        android:title="@string/copy_secrets_as_link_title"
+        android:summary="@string/copy_secrets_as_link_summary"
+        android:persistent="true"
+        android:defaultValue="true" />
     <ListPreference
         android:key="@string/app_timeout_key"
         android:title="@string/app_timeout"

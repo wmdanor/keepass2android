@@ -872,7 +872,11 @@ namespace keepass2android
           DoPostWarn();
         }
         if (!supersededByNewerCopy)
+        {
+          // Also if the user copied something else in the meantime and the clipboard is left alone
+          keepass2android.modern.SecretClipProvider.Clear();
           CancelClearAlarm(_service);
+        }
       }
 
       private void DoPostWarn()

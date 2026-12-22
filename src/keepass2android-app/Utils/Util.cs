@@ -283,7 +283,12 @@ namespace keepass2android
     {
       Android.Content.ClipboardManager clipboardManager =
           (ClipboardManager)context.GetSystemService(Context.ClipboardService);
-      ClipData clipData = Android.Content.ClipData.NewPlainText("KP2A", text);
+      bool asLink = isProtected && text != "" && keepass2android.modern.SecretClipProvider.IsEnabled(context);
+      if (!asLink)
+        keepass2android.modern.SecretClipProvider.Clear();
+      ClipData clipData = asLink
+          ? keepass2android.modern.SecretClipProvider.CreateClip(text)
+          : Android.Content.ClipData.NewPlainText("KP2A", text);
       if (isProtected)
       {
         //ClipDescription.Extras is only available since 24 
@@ -301,7 +306,19 @@ namespace keepass2android
         return;
       }
 
-      clipboardManager.PrimaryClip = clipData;
+      try
+      {
+        clipboardManager.PrimaryClip = clipData;
+      }
+      catch (Java.Lang.SecurityException e) when (asLink)
+      {
+        // The device does not accept a link, so copy the text itself
+        Kp2aLog.LogUnexpectedError(e);
+        keepass2android.modern.SecretClipProvider.Clear();
+        ClipData plainClip = Android.Content.ClipData.NewPlainText("KP2A", text);
+        plainClip.Description.Extras = clipData.Description.Extras;
+        clipboardManager.PrimaryClip = plainClip;
+      }
       if (text == "")
       {
         //on some devices, adding empty text does not seem to work. Try again with some garbage.

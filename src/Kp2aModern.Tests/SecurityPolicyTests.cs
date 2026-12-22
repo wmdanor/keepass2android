@@ -212,5 +212,36 @@ namespace Kp2aModern.Tests
       Assert.Equal(encrypted, CleartextTransportPolicy.IsEncrypted(url));
       Assert.Equal(warns, CleartextTransportPolicy.ShouldWarnForUrl(url));
     }
+
+    [Fact]
+    public void SecretClipStore_OnlyServesTheLatestSecretUntilCleared()
+    {
+      var store = new SecretClipStore();
+      string first = store.Put("first");
+      Assert.Equal("first", store.Read(first));
+
+      string second = store.Put("second");
+      Assert.NotEqual(first, second);
+      Assert.Null(store.Read(first));
+      Assert.Equal("second", store.Read(second));
+      Assert.Null(store.Read(null));
+      Assert.Null(store.Read(""));
+
+      store.Clear();
+      Assert.Null(store.Read(second));
+      Assert.Null(store.Read(null));
+    }
+
+    [Theory]
+    [InlineData("com.android.chrome", true)]
+    [InlineData("com.google.android.inputmethod.latin", false)]
+    [InlineData("keepass2android.modern", true)] // also provides a keyboard
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void SecretClipStore_KeyboardsMayNotRead(string? caller, bool expected)
+    {
+      var keyboards = new[] { "com.google.android.inputmethod.latin", "keepass2android.modern" };
+      Assert.Equal(expected, SecretClipStore.MayRead(caller, "keepass2android.modern", keyboards));
+    }
   }
 }

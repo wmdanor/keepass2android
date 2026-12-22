@@ -506,6 +506,7 @@ namespace keepass2android
       {
         base.OnCreate(savedInstanceState);
         FindPreference(GetString(Resource.String.keyfile_key)).PreferenceChange += OnRememberKeyFileHistoryChanged;
+        FindPreference(keepass2android.modern.SecretClipProvider.PreferenceKey).Visible = keepass2android.modern.UiInterfacePreference.IsModern(Activity);
 
 
       }
