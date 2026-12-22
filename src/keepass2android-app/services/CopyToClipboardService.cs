@@ -458,14 +458,17 @@ namespace keepass2android
     }
 
     /// <summary>
-    /// The timer stops with the process and pauses while the device sleeps. The alarm covers these cases, but Android
-    /// may deliver it a few minutes late.
+    /// The timer stops with the process and pauses in the background or while the device sleeps. The alarm covers
+    /// these cases. Without the exact alarm permission (Classic builds) Android may deliver it a few minutes late.
     /// </summary>
     private static void ScheduleClearAlarm(Context ctx, long delayMs)
     {
       AlarmManager am = (AlarmManager)ctx.GetSystemService(AlarmService);
       long triggerAt = SystemClock.ElapsedRealtime() + delayMs;
-      if ((int)Build.VERSION.SdkInt >= 23)
+      int sdk = (int)Build.VERSION.SdkInt;
+      if (sdk >= 23 && (sdk < 31 || am.CanScheduleExactAlarms()))
+        am.SetExactAndAllowWhileIdle(AlarmType.ElapsedRealtimeWakeup, triggerAt, GetClearAlarmIntent(ctx));
+      else if (sdk >= 23)
         am.SetAndAllowWhileIdle(AlarmType.ElapsedRealtimeWakeup, triggerAt, GetClearAlarmIntent(ctx));
       else
         am.Set(AlarmType.ElapsedRealtimeWakeup, triggerAt, GetClearAlarmIntent(ctx));

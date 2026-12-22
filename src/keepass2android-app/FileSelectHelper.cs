@@ -373,6 +373,16 @@ namespace keepass2android
 
 
       }
+      string scheme = defaultPath.Substring(0, defaultPath.IndexOf(_schemeSeparator, StringComparison.Ordinal));
+      var urlView = dlgContents.FindViewById<EditText>(Resource.Id.http_url);
+      var securityView = dlgContents.FindViewById<TextView>(Resource.Id.http_security);
+      void ShowConnectionSecurity() => securityView.SetText(
+          CleartextTransportPolicy.IsEncrypted(CleartextTransportPolicy.ResolveUrl(urlView.Text, scheme))
+              ? Resource.String.connection_encrypted
+              : Resource.String.connection_not_encrypted);
+      urlView.AfterTextChanged += (sender, args) => ShowConnectionSecurity();
+      ShowConnectionSecurity();
+
       builder.SetView(dlgContents);
       builder.SetPositiveButton(Android.Resource.String.Ok,
                                 (sender, args) =>
@@ -382,9 +392,7 @@ namespace keepass2android
                                   string user = dlgContents.FindViewById<EditText>(Resource.Id.http_user).Text;
                                   string password = dlgContents.FindViewById<EditText>(Resource.Id.http_password).Text;
 
-                                  string scheme = defaultPath.Substring(0, defaultPath.IndexOf(_schemeSeparator, StringComparison.Ordinal));
-                                  if (host.Contains(_schemeSeparator) == false)
-                                    host = scheme + _schemeSeparator + host;
+                                  host = CleartextTransportPolicy.ResolveUrl(host, scheme);
                                   string httpPath = CreateWebdavStorage(activity).BuildFullPath(host, user,
                                                                                                         password);
                                   ConfirmCleartext(activity, CleartextTransportPolicy.ShouldWarnForUrl(host), host,

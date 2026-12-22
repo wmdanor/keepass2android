@@ -44,6 +44,15 @@ namespace keepass2android.modern.Core
       return !Uri.TryCreate(trimmed, UriKind.Absolute, out Uri? uri) || !IsLocalHost(uri.Host);
     }
 
+    /// <summary>The URL which is used for the typed text: the selected scheme applies unless one was typed.</summary>
+    public static string ResolveUrl(string? typedText, string selectedScheme)
+    {
+      string typed = (typedText ?? string.Empty).Trim();
+      return typed.Contains("://", StringComparison.Ordinal) ? typed : selectedScheme + "://" + typed;
+    }
+
+    public static bool IsEncrypted(string url) => url.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
+
     public static bool IsLocalHost(string? host)
     {
       string name = (host ?? string.Empty).Trim().TrimEnd('.').ToLowerInvariant();

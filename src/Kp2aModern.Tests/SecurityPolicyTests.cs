@@ -198,5 +198,19 @@ namespace Kp2aModern.Tests
       detector.OnStopped(1, isFinishing: true);
       Assert.False(detector.OnDestroyed(1, isFinishing: true));
     }
+
+    [Theory]
+    [InlineData("example.com", "http", false, true)]
+    [InlineData("http://example.com", "https", false, true)]
+    [InlineData(" http://example.com", "http", false, true)]
+    [InlineData("example.com", "https", true, false)]
+    [InlineData("https://example.com", "http", true, false)]
+    [InlineData("nas.local", "http", false, false)]
+    public void Cleartext_UsesSelectedSchemeUnlessTyped(string typed, string scheme, bool encrypted, bool warns)
+    {
+      string url = CleartextTransportPolicy.ResolveUrl(typed, scheme);
+      Assert.Equal(encrypted, CleartextTransportPolicy.IsEncrypted(url));
+      Assert.Equal(warns, CleartextTransportPolicy.ShouldWarnForUrl(url));
+    }
   }
 }
