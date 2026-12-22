@@ -15,6 +15,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Kp2aBusinessLogic\EntryLinkMatcher.cs" Link="Core\EntryLinkMatcher.cs" />
     <Compile Include="..\keepass2android-app\Wordlist.cs" Link="Core\Wordlist.cs" />
     <Compile Include="..\keepass2android-app\modern\Core\ModernTemplateSchema.cs" Link="Core\ModernTemplateSchema.cs" />
     <Compile Include="..\keepass2android-app\modern\Core\CustomFieldOrderHelper.cs" Link="Core\CustomFieldOrderHelper.cs" />

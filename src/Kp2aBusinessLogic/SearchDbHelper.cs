@@ -16,6 +16,7 @@ This file is part of Keepass2Android, Copyright 2013 Philipp Crocoll. This file 
   */
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.RegularExpressions;
 using KeePass.Util.Spr;
 using KeePassLib;
@@ -68,30 +69,6 @@ namespace keepass2android
     }
 
 
-    public PwGroup SearchForExactUrl(Database database, string url)
-    {
-      SearchParameters sp = SearchParameters.None;
-      sp.SearchInUrls = true;
-      sp.SearchString = url;
-
-      if (sp.RegularExpression) // Validate regular expression
-      {
-        new Regex(sp.SearchString);
-      }
-
-      string strGroupName = _app.GetResourceString(UiStringKey.search_results) + " (\"" + sp.SearchString + "\")";
-      PwGroup pgResults = new PwGroup(true, true, strGroupName, PwIcon.EMailSearch) { IsVirtual = true };
-
-      PwObjectList<PwEntry> listResults = pgResults.Entries;
-
-
-      database.Root.SearchEntries(sp, listResults, new NullStatusLogger());
-
-
-      return pgResults;
-
-    }
-
     public PwGroup SearchForUuid(Database database, string uuid)
     {
       SearchParameters sp = SearchParameters.None;
@@ -112,11 +89,6 @@ namespace keepass2android
 
       return pgResults;
 
-    }
-
-    private static String ExtractHost(String url)
-    {
-      return UrlUtil.GetHost(url.Trim());
     }
 
     /// <summary>
@@ -147,35 +119,43 @@ namespace keepass2android
       return pgResults;
     }
 
-    public PwGroup SearchForHost(Database database, String url, bool allowSubdomains)
+    /// <summary>
+    /// Returns the entries which are linked to the given website or app ("androidapp://package"), closest matches first.
+    /// </summary>
+    public PwGroup SearchForUrl(Database database, string url)
     {
-      String host = ExtractHost(url);
-      string strGroupName = _app.GetResourceString(UiStringKey.search_results) + " (\"" + host + "\")";
+      string strGroupName = _app.GetResourceString(UiStringKey.search_results) + " (\"" + url + "\")";
       PwGroup pgResults = new PwGroup(true, true, strGroupName, PwIcon.EMailSearch) { IsVirtual = true };
-      if (String.IsNullOrWhiteSpace(host))
-        return pgResults;
+
+      var matches = new List<KeyValuePair<int, PwEntry>>();
       foreach (PwEntry entry in database.EntriesById.Values)
       {
         if (!entry.GetSearchingEnabled())
           continue;
-        string otherUrl = entry.Strings.ReadSafe(PwDefs.UrlField);
-        otherUrl = SprEngine.Compile(otherUrl, new SprContext(entry, database.KpDatabase, SprCompileFlags.References));
-        String otherHost = ExtractHost(otherUrl);
-        if ((allowSubdomains) && (otherHost.StartsWith("www.")))
-          otherHost = otherHost.Substring(4); //remove "www."
-        if (String.IsNullOrWhiteSpace(otherHost))
-        {
-          continue;
-        }
-        if (string.Equals(host, otherHost, StringComparison.OrdinalIgnoreCase) ||
-            host.EndsWith("." + otherHost, StringComparison.OrdinalIgnoreCase))
-        {
-          pgResults.AddEntry(entry, false);
-        }
+
+        int score = EntryLinkMatcher.GetMatchScore(url, GetLinkFields(database, entry));
+        if (score > 0)
+          matches.Add(new KeyValuePair<int, PwEntry>(score, entry));
       }
+
+      foreach (var match in matches.OrderByDescending(m => m.Key))
+        pgResults.AddEntry(match.Value, false);
+
       return pgResults;
+    }
+
+    private static IEnumerable<KeyValuePair<string, string>> GetLinkFields(Database database, PwEntry entry)
+    {
+      foreach (var field in entry.Strings)
+      {
+        if (!EntryLinkMatcher.IsLinkField(field.Key))
+          continue;
+
+        string value = SprEngine.Compile(field.Value.ReadString(),
+          new SprContext(entry, database.KpDatabase, SprCompileFlags.References));
+        yield return new KeyValuePair<string, string>(field.Key, value);
+      }
     }
 
   }
 }
-

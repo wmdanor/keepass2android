@@ -201,24 +201,17 @@ namespace keepass2android
     }
 
 
-    public PwGroup SearchForExactUrl(String url)
+    /// <summary>
+    /// Returns the entries which are linked to the given website or app, closest matches first.
+    /// </summary>
+    public PwGroup SearchForUrl(String url)
     {
-      PwGroup group = SearchHelper.SearchForExactUrl(this, url);
-
-      return group;
-
+      return SearchHelper.SearchForUrl(this, url);
     }
+
     public PwGroup SearchForUuid(String uuid)
     {
       PwGroup group = SearchHelper.SearchForUuid(this, uuid);
-
-      return group;
-
-    }
-
-    public PwGroup SearchForHost(String url, bool allowSubdomains)
-    {
-      PwGroup group = SearchHelper.SearchForHost(this, url, allowSubdomains);
 
       return group;
 
