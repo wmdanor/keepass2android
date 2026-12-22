@@ -31,6 +31,9 @@ namespace keepass2android
     /// <summary>Broadcast this intent to lock the database (with quick unlock if enabled) after some timeout occurred. As the locking is not triggered explicitly by the user, we expect to show the QuickUnlock dialog instead of leaving the app</summary>
     public const String LockDatabaseByTimeout = "keepass2android." + AppNames.PackagePart + ".lock_database_by_timeout";
 
+    /// <summary>Sent by an alarm when the clipboard timeout is over, also if the app was closed in the meantime</summary>
+    public const String ClearClipboardByTimeout = "keepass2android." + AppNames.PackagePart + ".clear_clipboard_by_timeout";
+
     /// <summary>Broadcast this intent to close the database (no quick unlock, full close)</summary>
     public const String CloseDatabase = "keepass2android." + AppNames.PackagePart + ".close_database";
 

@@ -84,10 +84,16 @@ if ! grep -q 'ContentProvider(.*Exported = false' "$app_dir/AttachmentContentPro
     fail "AttachmentContentProvider must not be exported: decrypted attachments are shared by URI grant only."
 fi
 
-# 2d. The workflow holding the signing key must only use actions pinned to a commit
-if grep -E '^[[:space:]]*(-[[:space:]]*)?uses:' .github/workflows/modern-ui.yml | grep -vqE '@[0-9a-f]{40}([[:space:]]|$)'; then
-    fail ".github/workflows/modern-ui.yml uses an action which is not pinned to a commit SHA."
+if ! grep -A2 'intent.Action == Intents.CopyStringToClipboard$' "$app_dir/services/CopyToClipboardService.cs" | grep -q 'NotSticky'; then
+    fail "CopyToClipboardService must not have copied secrets redelivered after the app was closed."
 fi
+
+# 2d. The workflows holding a signing key must only use actions pinned to a commit
+for workflow in .github/workflows/modern-ui.yml .github/workflows/release.yml; do
+    if grep -E '^[[:space:]]*(-[[:space:]]*)?uses:' "$workflow" | grep -vqE '@[0-9a-f]{40}([[:space:]]|$)'; then
+        fail "$workflow uses an action which is not pinned to a commit SHA."
+    fi
+done
 
 # 3. Collect added lines across committed branch delta + working tree and check Android/KP2A security invariants
 python3 - "$base_ref" <<'PY' || fail "Diff static hygiene checks failed."

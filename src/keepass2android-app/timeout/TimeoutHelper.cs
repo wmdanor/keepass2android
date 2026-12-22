@@ -107,6 +107,7 @@ namespace keepass2android
       {
         bool timedOut = Timeout.CheckIfTimedOutWithoutAlarm(act);
         Timeout.ResumingApp(act);
+        TaskRemovedLockService.Update(act);
         return timedOut;
       }
       return false;

@@ -1,4 +1,6 @@
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using keepass2android.modern.Core;
 using Xunit;
 
@@ -112,6 +114,103 @@ namespace Kp2aModern.Tests
       // an explicitly chosen key always works, and so does a vault without any enabled key
       Assert.Single(ModernSftpVaultKeyHelper.SelectCandidates(entries, "A2", "nas.home", "me"));
       Assert.Equal(2, ModernSftpVaultKeyHelper.SelectCandidates(entries.Skip(1), ModernSftpVaultKeyHelper.AutoSelector, "other", "me").Count);
+    }
+
+    [Theory]
+    [InlineData("correct horse", "correct horse", true)]
+    [InlineData("p\u00e4ssw\u00f6rd", "p\u00e4ssw\u00f6rd", true)]
+    [InlineData("correct horse", "Correct horse", false)]
+    [InlineData("correct horse", "correct horse ", false)]
+    [InlineData("correct horse", "", false)]
+    [InlineData("correct horse", null, false)]
+    public void MasterPasswordCheck_ComparesWithCurrentKey(string current, string? entered, bool expected)
+    {
+      byte[] keyData = SHA256.HashData(Encoding.UTF8.GetBytes(current));
+      Assert.Equal(expected, MasterPasswordCheck.Matches(keyData, entered));
+    }
+
+    [Fact]
+    public void MasterPasswordCheck_MissingKeyData_NeverMatches()
+    {
+      Assert.False(MasterPasswordCheck.Matches(null, ""));
+      Assert.False(MasterPasswordCheck.Matches(new byte[0], ""));
+    }
+
+    [Theory]
+    [InlineData("http://example.com/dav", true)]
+    [InlineData("HTTP://example.com:8080/db.kdbx", true)]
+    [InlineData("http://8.8.8.8/dav", true)]
+    [InlineData("http://172.32.0.1/", true)]
+    [InlineData("http://local.example.com/", true)]
+    [InlineData("http://[2001:4860:4860::8888]/", true)]
+    [InlineData("http://bad host/", true)]
+    [InlineData("https://example.com/dav", false)]
+    [InlineData("http://192.168.1.10/dav", false)]
+    [InlineData("http://10.0.0.5:5005/", false)]
+    [InlineData("http://172.16.4.1/", false)]
+    [InlineData("http://100.100.1.1/", false)]
+    [InlineData("http://[fd12::1]/", false)]
+    [InlineData("http://[::1]/", false)]
+    [InlineData("http://nas/dav", false)]
+    [InlineData("http://nas.local/dav", false)]
+    [InlineData("http://box.tail1234.ts.net/", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void Cleartext_WarnsOnlyForPublicHosts(string? url, bool expected)
+    {
+      Assert.Equal(expected, CleartextTransportPolicy.ShouldWarnForUrl(url));
+    }
+
+    [Fact]
+    public void TaskRemoval_StoppedAppRemovedFromRecents_IsDetectedOnLastActivity()
+    {
+      var detector = new TaskRemovalDetector();
+      foreach (int id in new[] { 1, 2 })
+      {
+        detector.OnCreated(id);
+        detector.OnStarted(id);
+        detector.OnStopped(id, isFinishing: false);
+      }
+      Assert.False(detector.OnDestroyed(2, isFinishing: true));
+      Assert.True(detector.OnDestroyed(1, isFinishing: true));
+    }
+
+    [Theory]
+    [InlineData(true, true)] // the activity finished itself, e.g. after autofill or with the back button
+    [InlineData(false, false)] // rotation, or Android freed memory
+    public void TaskRemoval_OtherEnds_AreIgnored(bool finishingAtStop, bool finishingAtDestroy)
+    {
+      var detector = new TaskRemovalDetector();
+      detector.OnCreated(1);
+      detector.OnStarted(1);
+      detector.OnStopped(1, finishingAtStop);
+      Assert.False(detector.OnDestroyed(1, finishingAtDestroy));
+    }
+
+    [Fact]
+    public void TaskRemoval_FinishedAfterReturningToTheApp_IsIgnored()
+    {
+      var detector = new TaskRemovalDetector();
+      detector.OnCreated(1);
+      detector.OnStarted(1);
+      detector.OnStopped(1, isFinishing: false);
+      detector.OnStarted(1);
+      detector.OnStopped(1, isFinishing: true);
+      Assert.False(detector.OnDestroyed(1, isFinishing: true));
+    }
+
+    [Theory]
+    [InlineData("example.com", "http", false, true)]
+    [InlineData("http://example.com", "https", false, true)]
+    [InlineData(" http://example.com", "http", false, true)]
+    [InlineData("example.com", "https", true, false)]
+    [InlineData("https://example.com", "http", true, false)]
+    [InlineData("nas.local", "http", false, false)]
+    public void Cleartext_UsesSelectedSchemeUnlessTyped(string typed, string scheme, bool encrypted, bool warns)
+    {
+      string url = CleartextTransportPolicy.ResolveUrl(typed, scheme);
+      Assert.Equal(encrypted, CleartextTransportPolicy.IsEncrypted(url));
+      Assert.Equal(warns, CleartextTransportPolicy.ShouldWarnForUrl(url));
     }
   }
 }

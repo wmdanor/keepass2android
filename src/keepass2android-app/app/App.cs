@@ -401,6 +401,7 @@ namespace keepass2android
     {
       // Start or update the notification icon service to reflect the current state
       var ctx = LocaleManager.LocalizedAppContext;
+      TaskRemovedLockService.Update(ctx);
       if ((DatabaseIsUnlocked || QuickLocked)
           && keepass2android.modern.ModernNotificationPreferences.IsVaultStatusNotificationEnabled(ctx))
       {
@@ -1834,6 +1835,7 @@ namespace keepass2android
       CreateNotificationChannels();
 
       Kp2a.OnCreate(this);
+      RegisterActivityLifecycleCallbacks(new TaskRemovalLifecycleCallbacks());
       AndroidEnvironment.UnhandledExceptionRaiser += MyApp_UnhandledExceptionHandler;
 
       IntentFilter intentFilter = new IntentFilter();

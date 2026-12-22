@@ -436,7 +436,67 @@ namespace keepass2android
       }
 
 
-      return StartCommandResult.RedeliverIntent;
+      // Redelivery would put the secret back on the clipboard after the app was closed
+      return intent.Action == Intents.CopyStringToClipboard
+          ? StartCommandResult.NotSticky
+          : StartCommandResult.RedeliverIntent;
+    }
+
+    public override void OnTaskRemoved(Intent rootIntent)
+    {
+      base.OnTaskRemoved(rootIntent);
+      // The process may be ended right after this, and the timer with it
+      RunClearTaskNow();
+    }
+
+    private static PendingIntent GetClearAlarmIntent(Context ctx)
+    {
+      Intent intent = new Intent(ctx, typeof(ApplicationBroadcastReceiver))
+          .SetPackage(ctx.PackageName)
+          .SetAction(Intents.ClearClipboardByTimeout);
+      return PendingIntent.GetBroadcast(ctx, 0, intent, Util.AddMutabilityFlag(PendingIntentFlags.UpdateCurrent, PendingIntentFlags.Immutable));
+    }
+
+    /// <summary>
+    /// The timer stops with the process and pauses in the background or while the device sleeps. The alarm covers
+    /// these cases. Without the exact alarm permission (Classic builds) Android may deliver it a few minutes late.
+    /// </summary>
+    private static void ScheduleClearAlarm(Context ctx, long delayMs)
+    {
+      AlarmManager am = (AlarmManager)ctx.GetSystemService(AlarmService);
+      long triggerAt = SystemClock.ElapsedRealtime() + delayMs;
+      int sdk = (int)Build.VERSION.SdkInt;
+      if (sdk >= 23 && (sdk < 31 || am.CanScheduleExactAlarms()))
+        am.SetExactAndAllowWhileIdle(AlarmType.ElapsedRealtimeWakeup, triggerAt, GetClearAlarmIntent(ctx));
+      else if (sdk >= 23)
+        am.SetAndAllowWhileIdle(AlarmType.ElapsedRealtimeWakeup, triggerAt, GetClearAlarmIntent(ctx));
+      else
+        am.Set(AlarmType.ElapsedRealtimeWakeup, triggerAt, GetClearAlarmIntent(ctx));
+    }
+
+    private static void CancelClearAlarm(Context ctx)
+    {
+      ((AlarmManager)ctx.GetSystemService(AlarmService)).Cancel(GetClearAlarmIntent(ctx));
+    }
+
+    private static CopyToClipboardService _runningInstance;
+
+    /// <summary>Called when the clear alarm fires. The timer cancels the alarm, so the clipboard was not cleared yet.</summary>
+    public static void OnClearAlarm(Context ctx)
+    {
+      Kp2aLog.Log("Clipboard timeout alarm");
+      if (_runningInstance == null || !_runningInstance.RunClearTaskNow())
+        Util.CopyToClipboard(ctx, "", false);
+    }
+
+    private bool RunClearTaskNow()
+    {
+      ClearClipboardTask task = _clearClipboardTask;
+      if (task == null)
+        return false;
+      task.Cancel();
+      task.Run();
+      return true;
     }
 
     private void OnLockDatabase()
@@ -486,8 +546,10 @@ namespace keepass2android
       if (_clearClipboardTask != null)
       {
         Kp2aLog.Log("Clearing clipboard due to stop CopyToClipboardService");
-        _clearClipboardTask.Run();
+        RunClearTaskNow();
       }
+      if (_runningInstance == this)
+        _runningInstance = null;
 
       Kp2aLog.Log("Destroyed Show-Notification-Receiver.");
 
@@ -773,9 +835,12 @@ namespace keepass2android
 
       long clipClearTime = long.Parse(sClipClear);
 
+      _runningInstance = this;
       _clearClipboardTask = new ClearClipboardTask(this, text, _uiThreadCallback);
+      CancelClearAlarm(this);
       if (clipClearTime > 0)
       {
+        ScheduleClearAlarm(this, clipClearTime);
         _clipboardClearCount++;
         _timer.Schedule(_clearClipboardTask, clipClearTime);
       }
@@ -806,6 +871,8 @@ namespace keepass2android
           Util.CopyToClipboard(_service, "", false);
           DoPostWarn();
         }
+        if (!supersededByNewerCopy)
+          CancelClearAlarm(_service);
       }
 
       private void DoPostWarn()

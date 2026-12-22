@@ -296,6 +296,13 @@
     <string name="modern_updates_error_network">Could not reach GitHub Releases. Check your internet connection.</string>
     <string name="modern_updates_error_security">Security check blocked this package: %1$s</string>
     <string name="settings_blocked_while_locked">Unlock the database to open these settings.</string>
+    <string name="hint_current_master_password">current master password</string>
+    <string name="error_current_master_password">The current master password is not correct.</string>
+    <string name="cleartext_warning_title">Connection is not encrypted</string>
+    <string name="cleartext_warning_message">Your login for %1$s would be sent over the internet without encryption, and others could read it. Use an encrypted connection (https or FTPS) if the server supports it.</string>
+    <string name="connection_encrypted">Encrypted connection (https)</string>
+    <string name="connection_not_encrypted">Not encrypted (http): others on the way could read your login and see your database file</string>
+    <string name="cleartext_warning_continue">Connect anyway</string>
     <string name="modern_url_blocked">This type of link cannot be opened from an entry.</string>
     <string name="modern_updates_signing_key_label">Personal signing key: %1$s</string>
 </resources>

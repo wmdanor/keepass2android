@@ -28,6 +28,9 @@
     <Compile Include="..\keepass2android-app\modern\Core\SettingsAccessPolicy.cs" Link="Core\SettingsAccessPolicy.cs" />
     <Compile Include="..\keepass2android-app\modern\Core\ClipboardClearPolicy.cs" Link="Core\ClipboardClearPolicy.cs" />
     <Compile Include="..\keepass2android-app\modern\Core\EntryUrlPolicy.cs" Link="Core\EntryUrlPolicy.cs" />
+    <Compile Include="..\keepass2android-app\modern\Core\TaskRemovalDetector.cs" Link="Core\TaskRemovalDetector.cs" />
+    <Compile Include="..\keepass2android-app\modern\Core\MasterPasswordCheck.cs" Link="Core\MasterPasswordCheck.cs" />
+    <Compile Include="..\keepass2android-app\modern\Core\CleartextTransportPolicy.cs" Link="Core\CleartextTransportPolicy.cs" />
   </ItemGroup>
 
 </Project>
