@@ -413,6 +413,10 @@ class AdbUiDevice:
             time.sleep(poll_interval)
 
     def tap_coords(self, x: int, y: int) -> None:
+        u2_dev = self._get_u2()
+        if u2_dev is not None:
+            u2_dev.click(x, y)  # type: ignore[attr-defined]
+            return
         self.shell("input", "tap", str(x), str(y))
 
     def tap_node(self, node: UiNode) -> None:
@@ -423,6 +427,7 @@ class AdbUiDevice:
         self,
         *,
         timeout: float = 15.0,
+        settle_s: float = 0.35,
         short_id: Optional[str] = None,
         text: Optional[str] = None,
         text_contains: Optional[str] = None,
@@ -433,6 +438,11 @@ class AdbUiDevice:
         predicate: Optional[Callable[[UiNode], bool]] = None,
         description: Optional[str] = None,
     ) -> UiNode:
+        def _visible_predicate(n: UiNode) -> bool:
+            if n.area <= 0:
+                return False
+            return predicate(n) if predicate is not None else True
+
         node = self.wait_for(
             timeout=timeout,
             short_id=short_id,
@@ -442,9 +452,11 @@ class AdbUiDevice:
             content_desc_contains=content_desc_contains,
             class_name=class_name,
             clickable=clickable,
-            predicate=predicate,
+            predicate=_visible_predicate,
             description=description,
         )
+        if settle_s > 0:
+            time.sleep(settle_s)
         self.tap_node(node)
         return node
 

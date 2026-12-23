@@ -122,9 +122,18 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
             timeout=15.0,
             description="System file picker storage option",
         )
+        time.sleep(1.0)
+        if find_nodes(self.device.dump_nodes(), text="Select the storage type"):
+            self.device.tap(
+                text="System file picker",
+                timeout=10.0,
+                description="Retry System file picker after activity settle",
+            )
+            time.sleep(1.0)
+        self.device.wait_until_gone(text="Select the storage type", timeout=10.0)
 
         # Wait for Android DocumentsUI to appear
-        time.sleep(1.5)
+        time.sleep(0.8)
         nodes = self.device.dump_nodes()
         file_nodes = find_nodes(nodes, text="e2e_test_vault.kdbx")
         if not file_nodes:
