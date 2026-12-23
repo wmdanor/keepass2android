@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<KeePassFile>
+  <Meta>
+    <DatabaseName>KeePassWM E2E Vault</DatabaseName>
+    <DatabaseDescription>Synthetic made-up vault for automated Android E2E testing. Contains zero real secrets.</DatabaseDescription>
+    <RecycleBinEnabled>True</RecycleBinEnabled>
+  </Meta>
+  <Root>
+    <Group>
+      <Name>KeePassWM E2E Vault</Name>
+      <Entry>
+        <String>
+          <Key>Title</Key>
+          <Value>Alpha Login</Value>
+        </String>
+        <String>
+          <Key>UserName</Key>
+          <Value>alice@alpha.example.test</Value>
+        </String>
+        <String>
+          <Key>Password</Key>
+          <Value ProtectInMemory="True">Tr0ub4dor&amp;Alpha99!Test</Value>
+        </String>
+        <String>
+          <Key>URL</Key>
+          <Value>https://alpha.example.test/login</Value>
+        </String>
+        <String>
+          <Key>Notes</Key>
+          <Value>Synthetic E2E test notes for Alpha Login</Value>
+        </String>
+        <String>
+          <Key>otp</Key>
+          <Value ProtectInMemory="True">otpauth://totp/Alpha:alice@alpha.example.test?secret=JBSWY3DPEHPK3PXP&amp;issuer=Alpha</Value>
+        </String>
+        <String>
+          <Key>Recovery Hint</Key>
+          <Value>Synthetic blue oak 42</Value>
+        </String>
+        <Tags>Favorite;work</Tags>
+      </Entry>
+      <Entry>
+        <String>
+          <Key>Title</Key>
+          <Value>Beta Weak Login</Value>
+        </String>
+        <String>
+          <Key>UserName</Key>
+          <Value>bob@beta.example.test</Value>
+        </String>
+        <String>
+          <Key>Password</Key>
+          <Value ProtectInMemory="True">password123</Value>
+        </String>
+        <String>
+          <Key>URL</Key>
+          <Value>https://beta.example.test</Value>
+        </String>
+        <Tags>personal</Tags>
+      </Entry>
+      <Group>
+        <Name>Work Apps</Name>
+        <Entry>
+          <String>
+            <Key>Title</Key>
+            <Value>Gamma Portal</Value>
+          </String>
+          <String>
+            <Key>UserName</Key>
+            <Value>carol@gamma.example.test</Value>
+          </String>
+          <String>
+            <Key>Password</Key>
+            <Value ProtectInMemory="True">Gamma#Strong9876!Pass</Value>
+          </String>
+          <String>
+            <Key>URL</Key>
+            <Value>https://gamma.example.test/portal</Value>
+          </String>
+          <Tags>work</Tags>
+        </Entry>
+      </Group>
+    </Group>
+  </Root>
+</KeePassFile>
