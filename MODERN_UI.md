@@ -2,7 +2,7 @@
 
 KeePassWM is an independent fork of [Keepass2Android](https://github.com/PhilippC/keepass2android) by Philipp Crocoll. It was called KP2A Modern until version `1.17-modern.<N>`.
 
-A 1Password-inspired Modern Material UI layer for Keepass2Android styled with the **KeePassWM** desktop Light and Dark palette, while maintaining full KDBX format, database template, and feature compatibility with upstream Keepass2Android and [`wmdanor/keepassxc`](https://github.com/wmdanor/keepassxc).
+A 1Password-inspired Modern Material UI layer for Keepass2Android styled with the **KeePassWM** desktop Light and Dark palette, while maintaining full KDBX format, database template, and feature compatibility with upstream Keepass2Android and [`wmdanor/keepasswm-desktop`](https://github.com/wmdanor/keepasswm-desktop).
 
 ---
 
@@ -49,13 +49,13 @@ Once KeePassWM (`io.github.wmdanor.keepasswm`) is installed, you can update to t
 2. Switch between **Stable** (`v1.17-wm.<N>`) and **Previews (PR)** (`pr-<N>`) builds, then tap **Download & Install** / **Install Preview**.
 3. Optionally enable **Check for stable updates on launch** (throttled to at most once every 12 hours; checks stable releases only and never auto-installs).
 4. **Zero-third-party supply-chain verification:**
-   - Hardcoded solely to this repository, under its current name `wmdanor/keepass2android` and its planned new name `wmdanor/keepasswm-android`, over HTTPS using system CAs only (cleartext and user CAs blocked via `network_security_config.xml`), with strict redirect allowlisting to official GitHub release asset hosts.
+   - Hardcoded solely to this repository, `wmdanor/keepasswm-android`, and its old name `wmdanor/keepass2android`, over HTTPS using system CAs only (cleartext and user CAs blocked via `network_security_config.xml`), with strict redirect allowlisting to official GitHub release asset hosts.
    - CI signing with `PERSONAL_KEYSTORE_BASE64` and release/PR-preview publishing are gated strictly to repository owner `wmdanor` (ephemeral CI keys are never published).
    - Before launching Android's package installer via a cache-scoped `FileProvider`, the app verifies the APK's SHA-256 digest against GitHub's release digest/checksums, confirms the package ID matches `io.github.wmdanor.keepasswm`, blocks downgrades, and verifies the APK's signing certificate SHA-256 **exactly matches** your installed personal signing key.
    - The strict offline edition (`io.github.wmdanor.keepasswm_nonet`) omits the updater, `INTERNET`, and `REQUEST_INSTALL_PACKAGES` entirely.
 
 ### Method 2: 1-Tap Phone Install via GitHub Releases (First Install or Offline Edition)
-1. Open [Latest Release](https://github.com/wmdanor/keepass2android/releases/latest) (or browse all builds at [Releases](https://github.com/wmdanor/keepass2android/releases)) on your phone.
+1. Open [Latest Release](https://github.com/wmdanor/keepasswm-android/releases/latest) (or browse all builds at [Releases](https://github.com/wmdanor/keepasswm-android/releases)) on your phone.
 2. Download `keepasswm-1.17-wm.<N>-arm64.apk` (or `keepasswm-offline-1.17-wm.<N>-arm64.apk`).
 3. Tap the downloaded APK and choose **Install / Update**.
    - *Checking your installed build:* Look at the footer of the **Tools** tab or **Settings -> About** to see your exact `1.17-wm.<N>+<sha> (build <versionCode>)`.
@@ -76,7 +76,7 @@ On a Linux workstation with `.NET 9 SDK` (`dotnet workload install android`), `O
 
 # Optional: push this workstation's signing key to GitHub Actions secrets
 # so local builds and GitHub Release builds share one signing certificate:
-./scripts/dev/keystore.sh sync-github wmdanor/keepass2android
+./scripts/dev/keystore.sh sync-github wmdanor/keepasswm-android
 ```
 
 ---
@@ -113,7 +113,7 @@ On a Linux workstation with `.NET 9 SDK` (`dotnet workload install android`), `O
     - **Browse**: Self-contained organization directory combining **Item Types & Templates** (`Favorites`, `Logins`, `2FA`, `Passkeys`, Templates, `Manage Templates…`), **Folders** (excluding internal `EntryTemplatesGroup` and `RecycleBin`), **Tags**, and **Watchtower & Trash** (`Weak`, `Reused`, `Expired`, `Expiring Within 30 Days`, `Recycle Bin`). All drill-downs stay inside **Browse**, **re-tapping `Browse`** immediately pops back to Browse root, and context-aware `+` adapts to the active folder or template.
     - **Tools**: Live Random & Diceware Passphrase generator (`PassphraseGeneratorEngine` + `Wordlist.DefaultWords`), clickable Vault Password Health metrics (`PasswordHealthEvaluator` drilling cleanly into Browse), and Template / Settings shortcuts.
   - **Tablets / Foldables (`layout-sw600dp/modern_vault.xml`)**: `NavigationRailView` + `380dp` master list pane + live right-hand detail pane driven by shared `ModernEntryDetailRenderer`.
-  - See [docs/CROSS_PLATFORM_UX_DECISIONS.md](docs/CROSS_PLATFORM_UX_DECISIONS.md) for the shared Android ↔ desktop (`wmdanor/keepassxc`) navigation and KDBX UX specification.
+  - See [docs/CROSS_PLATFORM_UX_DECISIONS.md](docs/CROSS_PLATFORM_UX_DECISIONS.md) for the shared Android ↔ desktop (`wmdanor/keepasswm-desktop`) navigation and KDBX UX specification.
 - **Entry Detail (`ModernEntryActivity` + `ModernEntryDetailRenderer`)**:
   - Card-grouped Header, Quick Actions (`Copy Username`, `Copy Password`, `Copy 2FA`, `Open URL`), Live TOTP card with 1-second countdown + `QRCoder` setup QR modal, Passkey (`KPEX_PASSKEY_*`) card, template/ordered custom fields card, Additional URLs (`KP2A_URL_*`), plain-text Notes card, Attachments (image preview + SAF `ActionCreateDocument` export), and Entry History snapshots (`Restore Version` / `Delete Snapshot`).
 - **Entry Editor (`ModernEntryEditActivity`)**:
@@ -123,12 +123,12 @@ On a Linux workstation with `.NET 9 SDK` (`dotnet workload install android`), `O
   - Unified view of vault templates and KeePassXC's 5 built-in templates (`Credit Card` icon `66`, `Bank Account` icon `37`, `Secure Note` icon `44`, `Wi-Fi Network` icon `1`, `Identity` icon `9`).
   - **Save Entry as Template…** extracts custom/template schemas and `KeePassXC.CustomFieldOrder` while stripping live passwords, protected values, TOTP secrets, passkey keys, and personal notes.
 
-### 3. KeePassXC Modern & Legacy KP2A Compatibility
+### 3. KeePassXC & Legacy KP2A Compatibility
 - **Lazy Built-In Materialization**: KeePassXC's 5 built-in templates are presented virtually with zero database-open nag dialogs; selecting one only materializes an `_etm_template=1` entry into the database's `EntryTemplatesGroup` (`Templates`) when the user saves a new entry or explicitly customizes the template.
 - **Custom Field Ordering**: Reads and persists `KeePassXC.CustomFieldOrder` JSON arrays in `PwEntry.CustomData`.
 - **Legacy KP2A Templates & GUID Links**: Supports both 32-character uppercase hex and braced/hyphenated GUIDs in `_etm_template_uuid`, plus KP2A special template keys (`@exp_date`, `@tags`, `@override`, `@confirm`, `KP2A_TemplateId`).
 
-### 4. KeePassXC Modern Palette & Security Hygiene
+### 4. KeePassWM Palette & Security Hygiene
 - **Light (`values/colors_modern.xml`) & Dark (`values-night/colors_modern.xml`)**: Neutral surfaces (`#F4F5F7` / `#FFFFFF` light, `#18191C` / `#23252A` dark) paired with KeePass green accents (`#4C7D1E` light, `#6EC052` dark) and optional Material You dynamic color override (`use_dynamic_colors_key`).
 - **Change Master Key (`ModernChangeMasterKeyActivity` + `MasterKeyChangePlan`)**: Password, key file (system file picker) and hardware key (KeePassXC compatible challenge-response through ykDroid) are changed one by one. Parts which are not touched are kept.
 - **Security**: All Modern activities inherit `LockCloseActivity` (`FLAG_SECURE` + lock timeout enforcement), apply `SetNoPersonalizedLearning` / `flagNoPersonalizedLearning`, copy via `CopyToClipboardService.CopyValueToClipboardWithTimeout`, scrub revealed secrets, TOTP timers, and QR modals in `ScrubSensitiveState()` on `OnPause`/`OnDestroy`/Lock, and render notes strictly as plain text.

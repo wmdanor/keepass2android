@@ -110,7 +110,7 @@ detect_github_repo() {
         echo "${BASH_REMATCH[1]}"
         return 0
     fi
-    echo "wmdanor/keepass2android"
+    echo "wmdanor/keepasswm-android"
 }
 
 sync_github() {

@@ -33,7 +33,7 @@ namespace keepass2android.modern
 {
   /// <summary>
   /// Interactive Material dialog for checking, downloading, cryptographically verifying,
-  /// and installing Stable and PR Preview releases from <c>github.com/wmdanor/keepass2android</c>.
+  /// and installing Stable and PR Preview releases from <c>github.com/wmdanor/keepasswm-android</c>.
   /// Renders all release metadata strictly as plain text via native Android TextView controls.
   /// </summary>
   public sealed class ModernUpdateDialog

@@ -1,6 +1,12 @@
 # Agent Development Guide
 
-This repository maintains all fork additions on **`modern-ui`**, branched off upstream Keepass2Android `main` (`5fe3c7d`). Stability and security are the top priority: `modern-ui` is protected so every new change lands via Pull Request with passing automated regression CI and a transparent GitHub Security Audit.
+This is the Android app of **KeePassWM** ([`wmdanor/keepasswm-android`](https://github.com/wmdanor/keepasswm-android)), an unofficial fork of Keepass2Android. It was called KP2A Modern, in the repository `wmdanor/keepass2android`. Its companions are [`wmdanor/keepasswm-desktop`](https://github.com/wmdanor/keepasswm-desktop) and [`wmdanor/keepasswm-firefox`](https://github.com/wmdanor/keepasswm-firefox).
+
+- Use **KeePassWM** in text the user sees, and for the package IDs (`io.github.wmdanor.keepasswm`, `io.github.wmdanor.keepasswm_nonet`), APK files and release tags. `src/keepass2android-app/modern/Branding.targets` puts the name into inherited texts during the build, so do not edit the upstream translations for it.
+- Keep the original names in the source code, project files, `KP2A_*` and `KeePassXC.*` database fields and the signing key folder `~/.config/kp2a-modern`. Changing them breaks compatibility and makes upstream merges harder.
+- Write **Keepass2Android** only for the original project.
+
+All fork additions live on **`modern-ui`**, branched off upstream Keepass2Android `main` (`5fe3c7d`). Stability and security are the top priority: `modern-ui` is protected so every new change lands via Pull Request with passing automated regression CI and a transparent GitHub Security Audit.
 
 ## Branch Topology & Governance
 
@@ -84,7 +90,7 @@ Choose in this order:
   - `ModernEntryEditActivity.cs`, `ModernTemplateManagerActivity.cs`, `ModernTemplateEditorActivity.cs`: Template-aware editor and `_etm_*` template manager.
   - `ModernUiWidgets.cs`, `UiInterfacePreference.cs`: Shared cohesive controls (`ModernFlowLayout`, rounded buttons/inputs, icon tinting) and Modern/Classic UI preference toggle.
 - **Cross-Platform UX & Releases**:
-  - [`docs/CROSS_PLATFORM_UX_DECISIONS.md`](docs/CROSS_PLATFORM_UX_DECISIONS.md): Shared UX architecture contract with `wmdanor/keepassxc`.
+  - [`docs/CROSS_PLATFORM_UX_DECISIONS.md`](docs/CROSS_PLATFORM_UX_DECISIONS.md): Shared UX architecture contract with `wmdanor/keepasswm-desktop`.
   - [`MODERN_UI.md`](MODERN_UI.md): User install guide, side-by-side package IDs (`io.github.wmdanor.keepasswm` / `io.github.wmdanor.keepasswm_nonet`), and immutable release convention (`v1.17-wm.<N>`).
 - **CI & Security Gate**:
   - `.github/workflows/modern-ui-ci.yml`, `.github/workflows/modern-ui.yml`, `.github/workflows/security-audit-gate.yml`
