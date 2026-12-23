@@ -164,6 +164,11 @@ namespace keepass2android
 
     public void Lock(bool allowQuickUnlock = true, bool lockWasTriggeredByTimeout = false)
     {
+      Lock(allowQuickUnlock, lockWasTriggeredByTimeout, lockWasTriggeredByScreenOff: false);
+    }
+
+    private void Lock(bool allowQuickUnlock, bool lockWasTriggeredByTimeout, bool lockWasTriggeredByScreenOff)
+    {
       _lastUserVerificationElapsedMs = null;
       keepass2android.modern.Core.PasswordHealthEvaluator.ClearCache();
       if (OpenDatabases.Any())
@@ -213,8 +218,9 @@ namespace keepass2android
       UpdateOngoingNotification();
       var intent = new Intent(Intents.DatabaseLocked);
       intent.SetPackage(LocaleManager.LocalizedAppContext.PackageName);
-      if (lockWasTriggeredByTimeout)
-        intent.PutExtra("ByTimeout", true);
+      bool appIsVisible = ProcessLifecycleOwner.Get().Lifecycle.CurrentState.IsAtLeast(Lifecycle.State.Started);
+      intent.PutExtra(Intents.ExtraReturnToUnlock,
+        keepass2android.modern.Core.LockExitPolicy.ReturnsToUnlock(lockWasTriggeredByTimeout, lockWasTriggeredByScreenOff, appIsVisible));
       LocaleManager.LocalizedAppContext.SendBroadcast(intent);
     }
 
@@ -1492,7 +1498,7 @@ namespace keepass2android
                                           LocaleManager.LocalizedAppContext.GetString(Resource.String.LockWhenScreenOff_key),
                                           false))
       {
-        App.Kp2a.Lock();
+        Lock(true, lockWasTriggeredByTimeout: false, lockWasTriggeredByScreenOff: true);
       }
     }
 
@@ -1880,9 +1886,8 @@ namespace keepass2android
 
     private void StopBackgroundSyncService()
     {
-      Intent stopServiceIntent = new Intent(Context, typeof(BackgroundSyncService));
-      stopServiceIntent.SetAction(BackgroundSyncService.ActionStop);
-      Context.StartService(stopServiceIntent);
+      // Not StartService: Android may still regard the app as in the background here, and would then crash it
+      Context.StopService(new Intent(Context, typeof(BackgroundSyncService)));
     }
 
     private void CreateNotificationChannels()

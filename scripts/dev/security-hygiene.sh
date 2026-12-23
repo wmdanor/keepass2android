@@ -88,12 +88,21 @@ if ! grep -A2 'intent.Action == Intents.CopyStringToClipboard$' "$app_dir/servic
     fail "CopyToClipboardService must not have copied secrets redelivered after the app was closed."
 fi
 
-# 2d. The workflows holding a signing key must only use actions pinned to a commit
-for workflow in .github/workflows/modern-ui.yml .github/workflows/release.yml; do
+# 2d. The workflows building or signing releases must only use actions pinned to a commit
+for workflow in .github/workflows/modern-ui.yml .github/workflows/modern-ui-sign.yml .github/workflows/release.yml; do
     if grep -E '^[[:space:]]*(-[[:space:]]*)?uses:' "$workflow" | grep -vqE '@[0-9a-f]{40}([[:space:]]|$)'; then
         fail "$workflow uses an action which is not pinned to a commit SHA."
     fi
 done
+
+# 2e. Only the signing workflow, which never runs pull request code, may use the signing key
+signing_workflow=".github/workflows/modern-ui-sign.yml"
+if [[ "$(grep -rl 'PERSONAL_KEY' .github/workflows)" != "$signing_workflow" ]]; then
+    fail "Only $signing_workflow may use the PERSONAL_KEY* signing secrets."
+fi
+if grep -qE '^[[:space:]]*(pull_request|pull_request_target):' "$signing_workflow"; then
+    fail "$signing_workflow must not run on pull request events."
+fi
 
 # 3. Collect added lines across committed branch delta + working tree and check Android/KP2A security invariants
 python3 - "$base_ref" <<'PY' || fail "Diff static hygiene checks failed."

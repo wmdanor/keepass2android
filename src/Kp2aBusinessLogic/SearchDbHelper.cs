@@ -150,6 +150,18 @@ namespace keepass2android
       return pgResults;
     }
 
+    /// <summary>
+    /// Returns the entries which may already contain a login for the given website or app. This includes other subdomains
+    /// of the website, so the result must not be used to suggest logins.
+    /// </summary>
+    public List<PwEntry> FindEntriesOfSameSite(Database database, string url)
+    {
+      return database.EntriesById.Values
+        .Where(entry => entry.GetSearchingEnabled()
+                        && EntryLinkMatcher.IsSameSiteOrApp(url, GetLinkFields(database, entry), PublicSuffixes.Value))
+        .ToList();
+    }
+
     private static IEnumerable<KeyValuePair<string, string>> GetLinkFields(Database database, PwEntry entry)
     {
       foreach (var field in entry.Strings)

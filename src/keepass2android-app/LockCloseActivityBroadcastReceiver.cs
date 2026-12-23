@@ -30,7 +30,7 @@ namespace keepass2android
       switch (intent.Action)
       {
         case Intents.DatabaseLocked:
-          _activity.OnLockDatabase(intent.GetBooleanExtra("ByTimeout", false));
+          _activity.OnLockDatabase(lockedByTimeout: intent.GetBooleanExtra(Intents.ExtraReturnToUnlock, false));
           break;
         case Intent.ActionScreenOff:
           App.Kp2a.OnScreenOff();
