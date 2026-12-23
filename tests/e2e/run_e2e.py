@@ -517,15 +517,35 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         )
 
         # On emulators without a screen lock, QuickUnlock intentionally blocks password-based
-        # QuickUnlock and shows QuickUnlock_buttonCloseDb. Close DB if shown and verify PasswordActivity.
+        # QuickUnlock and shows QuickUnlock_buttonCloseDb. Tapping it closes the database
+        # (App.Kp2a.Lock(false)) and exits the activity; relaunching must then require unlock.
         close_db_btns = find_nodes(nodes, short_id="QuickUnlock_buttonCloseDb")
         if close_db_btns:
             self.device.capture_screenshot("05_quick_unlock_blocked")
             self.device.tap_node(close_db_btns[0])
+            self.device.wait_until_gone(short_id="QuickUnlock_buttonCloseDb", timeout=12.0)
+            self.device.shell(
+                "monkey",
+                "-p",
+                E2EConfig.package,
+                "-c",
+                "android.intent.category.LAUNCHER",
+                "1",
+                timeout=30.0,
+            )
             self.device.wait_for(
-                short_id="password_edit",
-                timeout=15.0,
-                description="PasswordActivity after closing database from QuickUnlock",
+                predicate=lambda n: n.short_id in ("password_edit", "start_open_file"),
+                timeout=20.0,
+                description="Locked screen (PasswordActivity or FileSelect) on relaunch after closing DB",
+            )
+            relaunch_nodes = self.device.dump_nodes()
+            self.assertFalse(
+                find_nodes(relaunch_nodes, short_id="modern_recycler_view"),
+                "Vault must remain locked after closing database and relaunching app",
+            )
+            self.assertFalse(
+                find_nodes(relaunch_nodes, text=ALPHA_TITLE),
+                "Vault entries must not be visible after relaunching locked app",
             )
         else:
             # Either PasswordActivity or QuickUnlock form is shown
