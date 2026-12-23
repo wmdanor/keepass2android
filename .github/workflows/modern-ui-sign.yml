@@ -1,0 +1,262 @@
+name: Sign & Publish APKs
+
+# Signs the APKs built by modern-ui.yml. A workflow_run workflow always runs from the default branch,
+# so a pull request cannot change what happens here. The signing key is stored in the `release`
+# environment, which must be limited to the modern-ui branch (scripts/dev/keystore.sh sync-github does it).
+#
+# This job must never check out or run pull request code, or anything from the downloaded artifact.
+on:
+  workflow_run:
+    workflows:
+      - Modern UI Personal Build
+    types:
+      - completed
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.event }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+permissions: {}
+
+# Also turns on pipefail
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  sign-and-publish:
+    name: Sign & Publish APKs
+    if: >-
+      github.repository_owner == 'wmdanor' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.path == '.github/workflows/modern-ui.yml' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.actor.login == 'wmdanor' &&
+      github.event.workflow_run.triggering_actor.login == 'wmdanor'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+      statuses: write
+    env:
+      RUN_EVENT: ${{ github.event.workflow_run.event }}
+      HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      BUILD_NUM: ${{ github.event.workflow_run.run_number }}
+      UNSIGNED_DIR: ${{ github.workspace }}/unsigned
+      SIGNED_DIR: ${{ github.workspace }}/signed
+
+    steps:
+      - name: Decide what to publish
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$RUN_EVENT" = "pull_request" ]; then
+            # Closed pull requests and builds replaced by a newer commit have nothing to publish.
+            PR="$(gh api -X GET "repos/${GITHUB_REPOSITORY}/pulls" \
+              -f state=open -f base=modern-ui -f "head=${GITHUB_REPOSITORY_OWNER}:${HEAD_BRANCH}" \
+              | jq -c --arg sha "$HEAD_SHA" 'map(select(.head.sha == $sha and .user.login == "wmdanor")) | .[0] // empty')"
+            if [ -z "$PR" ]; then
+              echo "::notice::No open pull request by wmdanor is at ${HEAD_SHA}, so nothing is signed."
+              exit 0
+            fi
+            {
+              echo "kind=preview"
+              echo "pr_number=$(jq -r .number <<<"$PR")"
+              echo "pr_title=$(jq -r '.title | gsub("[\\r\\n]+"; " ")' <<<"$PR")"
+            } >> "$GITHUB_OUTPUT"
+          elif [ "$RUN_EVENT" = "push" ] || [ "$RUN_EVENT" = "workflow_dispatch" ]; then
+            if [ "$HEAD_BRANCH" != "modern-ui" ]; then
+              echo "::notice::Builds of ${HEAD_BRANCH} are not published."
+              exit 0
+            fi
+            # A tag can also be called modern-ui, so check that the commit is really on the branch.
+            STATUS="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${HEAD_SHA}...refs/heads/modern-ui" --jq .status)"
+            if [ "$STATUS" != "identical" ] && [ "$STATUS" != "ahead" ]; then
+              echo "::error::${HEAD_SHA} is not on modern-ui."
+              exit 1
+            fi
+            echo "kind=stable" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout signing script from modern-ui
+        if: steps.target.outputs.kind != ''
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 50
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Download unsigned APKs
+        if: steps.target.outputs.kind != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: unsigned-apks
+          path: ${{ env.UNSIGNED_DIR }}
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Sign APKs
+        id: sign
+        if: steps.target.outputs.kind != ''
+        env:
+          PERSONAL_KEYSTORE_BASE64: ${{ secrets.PERSONAL_KEYSTORE_BASE64 }}
+          PERSONAL_KEYSTORE_PASS: ${{ secrets.PERSONAL_KEYSTORE_PASS }}
+          PERSONAL_KEY_PASS: ${{ secrets.PERSONAL_KEY_PASS }}
+        run: ./scripts/dev/sign-release-apks.sh "$UNSIGNED_DIR" "$SIGNED_DIR" "$BUILD_NUM"
+
+      - name: Publish versioned GitHub Release
+        if: steps.target.outputs.kind == 'stable'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_NAME: ${{ steps.sign.outputs.version_name }}
+          VERSION_CODE: ${{ steps.sign.outputs.version_code }}
+          RELEASE_VER: ${{ steps.sign.outputs.release_ver }}
+        run: |
+          SHORT_SHA="${HEAD_SHA:0:7}"
+          RELEASE_TAG="v${RELEASE_VER}"
+          mkdir -p dist
+          mv "$SIGNED_DIR/net.apk" "dist/keepasswm-${RELEASE_VER}-arm64.apk"
+          mv "$SIGNED_DIR/nonet.apk" "dist/keepasswm-offline-${RELEASE_VER}-arm64.apk"
+
+          PREV_TAG="$(git tag -l 'v1.17-wm.*' 'v1.17-modern.*' --sort=-v:refname | grep -Fxv "$RELEASE_TAG" | head -n 1 || true)"
+          if [ -z "$PREV_TAG" ] && git rev-parse -q --verify "refs/tags/modern-ui-latest" >/dev/null 2>&1; then
+            PREV_TAG="modern-ui-latest"
+          fi
+
+          if [ -n "$PREV_TAG" ]; then
+            CHANGES="$(git log --no-merges --format='- `%h` %s' "${PREV_TAG}..${HEAD_SHA}" || true)"
+          else
+            CHANGES="$(git log -n 10 --no-merges --format='- `%h` %s' "$HEAD_SHA" || true)"
+          fi
+          if [ -z "$CHANGES" ]; then
+            CHANGES="- \`${SHORT_SHA}\` $(git log -1 --format=%s "$HEAD_SHA")"
+          fi
+
+          CHECKSUMS="$(cd dist && sha256sum *.apk)"
+
+          {
+            printf '**Version:** `%s` (Android build `%s`)\n' "$VERSION_NAME" "$VERSION_CODE"
+            printf '**Commit:** `%s`\n' "$HEAD_SHA"
+            if [ -n "$PREV_TAG" ]; then
+              printf '**Previous release:** `%s`\n' "$PREV_TAG"
+            fi
+            printf '\n### Changes in this build\n%s\n' "$CHANGES"
+            printf '\n### Which APK should I install?\n'
+            printf -- '- **`keepasswm-%s-arm64.apk`** *(Recommended — Standard `Net` edition, `io.github.wmdanor.keepasswm`)*:\n' "$RELEASE_VER"
+            printf '  Full-featured build supporting local files, SAF/Syncthing, cloud/WebDAV/SFTP/Drive/OneDrive sync, and camera TOTP QR scanning.\n'
+            printf -- '- **`keepasswm-offline-%s-arm64.apk`** *(Offline `NoNet` edition, `io.github.wmdanor.keepasswm_nonet`)*:\n' "$RELEASE_VER"
+            printf '  Zero-internet-permission variant enforced by Android OS; opens local/SAF/Syncthing vaults only and omits the camera QR scanner.\n'
+            printf '\nTo verify which version is installed on your phone, check **Tools** (bottom footer) or **Settings -> About**.\n'
+            printf '\n### SHA-256 Checksums\n```text\n%s\n```\n' "$CHECKSUMS"
+            printf '\n> **Android 13+ tip:** If Autofill is grayed out as a "Restricted setting", open *Android Settings -> Apps -> KeePassWM -> ⋮ -> Allow restricted settings*.\n'
+          } > "$RUNNER_TEMP/release-notes.md"
+
+          if gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/*.apk --clobber -R "$GITHUB_REPOSITORY"
+            gh release edit "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" \
+              --latest \
+              --title "KeePassWM ${RELEASE_VER} (${SHORT_SHA})" \
+              --notes-file "$RUNNER_TEMP/release-notes.md"
+          else
+            gh release create "$RELEASE_TAG" dist/*.apk -R "$GITHUB_REPOSITORY" \
+              --target "$HEAD_SHA" \
+              --latest \
+              --title "KeePassWM ${RELEASE_VER} (${SHORT_SHA})" \
+              --notes-file "$RUNNER_TEMP/release-notes.md"
+          fi
+
+      - name: Publish PR Preview Release (1-click APK download)
+        if: steps.target.outputs.kind == 'preview'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.target.outputs.pr_number }}
+          PR_TITLE: ${{ steps.target.outputs.pr_title }}
+          VERSION_NAME: ${{ steps.sign.outputs.version_name }}
+          VERSION_CODE: ${{ steps.sign.outputs.version_code }}
+        run: |
+          PR_SHORT_SHA="${HEAD_SHA:0:7}"
+          PR_TAG="pr-${PR_NUMBER}"
+          PR_TITLE_SAFE="$(printf '%s' "$PR_TITLE" | tr '\r\n' '  ' | sed 's/[[:space:]]\+/ /g')"
+          NET_APK="keepasswm-pr-${PR_NUMBER}-arm64.apk"
+          NONET_APK="keepasswm-offline-pr-${PR_NUMBER}-arm64.apk"
+
+          mkdir -p "$RUNNER_TEMP/pr-dist"
+          cp -f "$SIGNED_DIR/net.apk" "$RUNNER_TEMP/pr-dist/${NET_APK}"
+          cp -f "$SIGNED_DIR/nonet.apk" "$RUNNER_TEMP/pr-dist/${NONET_APK}"
+          CHECKSUMS="$(cd "$RUNNER_TEMP/pr-dist" && sha256sum *.apk)"
+
+          NET_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${PR_TAG}/${NET_APK}"
+          NONET_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${PR_TAG}/${NONET_APK}"
+
+          {
+            printf 'Temporary preview APKs for PR #%s (automatically deleted when this PR is merged or closed).\n\n' "$PR_NUMBER"
+            printf '**PR Title:** %s\n' "$PR_TITLE_SAFE"
+            printf '**Commit:** `%s`\n' "$HEAD_SHA"
+            printf '**Version:** `%s` (Android build `%s`)\n' "$VERSION_NAME" "$VERSION_CODE"
+            printf '\n### 1-Click APK Downloads\n'
+            printf -- '- **[Standard `Net` arm64 APK (`%s`)](%s)** *(Recommended)*\n' "$NET_APK" "$NET_URL"
+            printf -- '- **[Offline `NoNet` arm64 APK (`%s`)](%s)**\n' "$NONET_APK" "$NONET_URL"
+            printf '\n### SHA-256 Checksums\n```text\n%s\n```\n' "$CHECKSUMS"
+          } > "$RUNNER_TEMP/pr-release-notes.md"
+
+          if gh release view "$PR_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$PR_TAG" "$RUNNER_TEMP/pr-dist/"*.apk --clobber -R "$GITHUB_REPOSITORY"
+            gh release edit "$PR_TAG" -R "$GITHUB_REPOSITORY" \
+              --prerelease \
+              --latest=false \
+              --target "$HEAD_SHA" \
+              --title "PR #${PR_NUMBER} Preview (${PR_SHORT_SHA})" \
+              --notes-file "$RUNNER_TEMP/pr-release-notes.md"
+          else
+            gh release create "$PR_TAG" "$RUNNER_TEMP/pr-dist/"*.apk -R "$GITHUB_REPOSITORY" \
+              --prerelease \
+              --latest=false \
+              --target "$HEAD_SHA" \
+              --title "PR #${PR_NUMBER} Preview (${PR_SHORT_SHA})" \
+              --notes-file "$RUNNER_TEMP/pr-release-notes.md"
+          fi
+
+          {
+            printf '<!-- pr-preview-apk -->\n'
+            printf '## PR Preview APKs (1-Click Download)\n'
+            printf 'Built from commit `%s` (`%s`, build `%s`):\n\n' "$PR_SHORT_SHA" "$VERSION_NAME" "$VERSION_CODE"
+            printf -- '- **[Download Standard `Net` APK (`%s`)](%s)** *(Recommended)*\n' "$NET_APK" "$NET_URL"
+            printf -- '- **[Download Offline `NoNet` APK (`%s`)](%s)**\n\n' "$NONET_APK" "$NONET_URL"
+            printf '<details>\n<summary>SHA-256 Checksums</summary>\n\n```text\n%s\n```\n</details>\n\n' "$CHECKSUMS"
+            printf '_This temporary preview prerelease (`%s`) updates on each push and is automatically deleted when the PR is merged or closed._\n' "$PR_TAG"
+          } > "$RUNNER_TEMP/pr-comment.md"
+
+          EXISTING_COMMENT_ID="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --paginate \
+            --jq '.[] | select(.body | contains("<!-- pr-preview-apk -->")) | .id' | head -n 1 || true)"
+
+          if [ -n "$EXISTING_COMMENT_ID" ]; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${EXISTING_COMMENT_ID}" \
+              -F "body=@${RUNNER_TEMP}/pr-comment.md" >/dev/null
+          else
+            gh pr comment "$PR_NUMBER" -R "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/pr-comment.md"
+          fi
+
+          # The PR can be closed while this job runs, after the cleanup job has already looked for the release.
+          if [ "$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq .state)" != "open" ]; then
+            gh release delete "$PR_TAG" --yes --cleanup-tag -R "$GITHUB_REPOSITORY"
+            echo "::notice::PR #${PR_NUMBER} was closed, so its preview was deleted again."
+          fi
+
+      # Checks of this workflow belong to modern-ui, so show the result on the built commit.
+      - name: Report result on the commit
+        if: always() && steps.target.outputs.kind != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ job.status == 'success' && 'success' || 'failure' }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/statuses/${HEAD_SHA}" \
+            -f state="$STATE" \
+            -f context="Signed APKs" \
+            -f description="Build ${BUILD_NUM}" \
+            -f target_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null

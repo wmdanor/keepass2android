@@ -9,6 +9,10 @@ CFG_DIR="${KP2A_MODERN_CONFIG_DIR:-$HOME/.config/kp2a-modern}"
 KEYSTORE_PATH="$CFG_DIR/personal.keystore"
 ENV_FILE="$CFG_DIR/keystore.env"
 KEY_ALIAS="kp2a"
+# Only workflows running on this branch may read the signing key
+RELEASE_ENVIRONMENT="release"
+RELEASE_BRANCH="modern-ui"
+SIGNING_SECRETS=(PERSONAL_KEYSTORE_BASE64 PERSONAL_KEYSTORE_PASS PERSONAL_KEY_PASS)
 
 usage() {
     cat <<'EOF'
@@ -17,7 +21,8 @@ Usage: scripts/dev/keystore.sh <command> [args]
 Commands:
   ensure                 Create ~/.config/kp2a-modern/personal.keystore if missing and print SHA-256 fingerprint
   status                 Print existing keystore path and SHA-256 signing certificate fingerprint
-  sync-github [repo]     Upload personal signing keystore as encrypted GitHub Actions secrets
+  sync-github [repo]     Store the signing key in the repository's "release" environment, which only modern-ui
+                         can use, and delete copies stored as repository secrets, which any branch can read
 EOF
 }
 
@@ -113,23 +118,65 @@ detect_github_repo() {
     echo "wmdanor/keepasswm-android"
 }
 
+# Installed apps only accept updates signed with the same key, so never upload another one.
+require_release_key() {
+    local fingerprint
+    fingerprint="$(KEYSTORE_PASS="$KEYSTORE_PASS" keytool -list -v \
+        -keystore "$KEYSTORE_PATH" \
+        -alias "$KEY_ALIAS" \
+        -storepass:env KEYSTORE_PASS 2>/dev/null \
+        | sed -n 's/^[[:space:]]*SHA256: //p' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+    if [[ "$fingerprint" != "$(<"$REPO_ROOT/scripts/dev/signing-cert.sha256")" ]]; then
+        echo "Error: $KEYSTORE_PATH is not the key which signs the KeePassWM releases. Nothing was changed on GitHub." >&2
+        exit 1
+    fi
+}
+
+limit_environment_to_release_branch() {
+    local repo="$1" api policies
+    api="repos/$repo/environments/$RELEASE_ENVIRONMENT"
+    if [[ "$(gh api "$api" --jq '.deployment_branch_policy.custom_branch_policies' 2>/dev/null || true)" != "true" ]]; then
+        gh api -X PUT "$api" --input - >/dev/null \
+            <<<'{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}'
+    fi
+    policies="$(gh api "$api/deployment-branch-policies" --jq '.branch_policies[] | "\(.type) \(.name)"')"
+    if [[ -z "$policies" ]]; then
+        gh api -X POST "$api/deployment-branch-policies" -f name="$RELEASE_BRANCH" -f type=branch >/dev/null
+        policies="$(gh api "$api/deployment-branch-policies" --jq '.branch_policies[] | "\(.type) \(.name)"')"
+    fi
+    if [[ "$policies" != "branch $RELEASE_BRANCH" ]]; then
+        echo "Error: the $RELEASE_ENVIRONMENT environment must allow only the branch $RELEASE_BRANCH, but allows:" >&2
+        echo "$policies" >&2
+        echo "Fix it at https://github.com/$repo/settings/environments and run this again." >&2
+        exit 1
+    fi
+}
+
 sync_github() {
     require_cmd gh
     require_cmd base64
+    require_cmd keytool
     gh auth status >/dev/null
-    ensure_keystore >/dev/null
     load_existing
+    require_release_key
 
     local repo
     repo="$(detect_github_repo "${1:-}")"
-    base64 -w0 < "$KEYSTORE_PATH" | gh secret set PERSONAL_KEYSTORE_BASE64 -R "$repo"
-    printf '%s' "$KEYSTORE_PASS" | gh secret set PERSONAL_KEYSTORE_PASS -R "$repo"
-    printf '%s' "$KEYSTORE_PASS" | gh secret set PERSONAL_KEY_PASS -R "$repo"
+    limit_environment_to_release_branch "$repo"
+    base64 -w0 < "$KEYSTORE_PATH" | gh secret set PERSONAL_KEYSTORE_BASE64 --env "$RELEASE_ENVIRONMENT" -R "$repo"
+    printf '%s' "$KEYSTORE_PASS" | gh secret set PERSONAL_KEYSTORE_PASS --env "$RELEASE_ENVIRONMENT" -R "$repo"
+    printf '%s' "$KEYSTORE_PASS" | gh secret set PERSONAL_KEY_PASS --env "$RELEASE_ENVIRONMENT" -R "$repo"
+    echo "Stored the signing key in the $RELEASE_ENVIRONMENT environment of $repo, which only $RELEASE_BRANCH can use."
 
-    echo "Synced personal signing keystore secrets to GitHub repo '$repo':"
-    echo "  - PERSONAL_KEYSTORE_BASE64"
-    echo "  - PERSONAL_KEYSTORE_PASS"
-    echo "  - PERSONAL_KEY_PASS"
+    # A workflow on any branch can read repository secrets, so none may be left there.
+    local repo_secrets name
+    repo_secrets="$(gh secret list -R "$repo" --json name --jq '.[].name')"
+    for name in "${SIGNING_SECRETS[@]}"; do
+        if grep -qx "$name" <<<"$repo_secrets"; then
+            gh secret delete "$name" -R "$repo"
+            echo "Deleted the repository secret $name."
+        fi
+    done
     print_fingerprint
     unset KEYSTORE_PASS
 }

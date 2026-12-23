@@ -24,7 +24,7 @@ origin/main                   # Upstream Keepass2Android history (unchanged)
 2. **Required PR checks before merge:**
    - `Static Security Hygiene & Audit Gate` (`.github/workflows/modern-ui-ci.yml`: `./scripts/dev/security-hygiene.sh`, `check-pr-security-audit.py --self-test`)
    - `Unit Tests & Regression Suite` (`.github/workflows/modern-ui-ci.yml`: `./scripts/dev/test.sh`)
-   - `Build & Publish Personal arm64 APKs` (`.github/workflows/modern-ui.yml`: full signed arm64 `Net` + `NoNet` Android build; publishes a versioned GitHub Release only on `push` to `modern-ui`)
+   - `Build & Publish Personal arm64 APKs` (`.github/workflows/modern-ui.yml`: full arm64 `Net` + `NoNet` Android build, without the signing key. `.github/workflows/modern-ui-sign.yml` then signs the APKs and publishes the PR preview, or a versioned GitHub Release on `push` to `modern-ui`)
    - `security-audit/transparent-review` (`.github/workflows/security-audit-gate.yml` -> `scripts/dev/check-pr-security-audit.py`)
 3. **Transparent GitHub Security Audit requirement on every PR:**
    - Before merging any PR into `modern-ui`, an authorized maintainer/auditor (`OWNER`, `MEMBER`, or `COLLABORATOR`) must post a public PR comment or PR review using the transparent format in [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md):
@@ -93,7 +93,7 @@ Choose in this order:
   - [`docs/CROSS_PLATFORM_UX_DECISIONS.md`](docs/CROSS_PLATFORM_UX_DECISIONS.md): Shared UX architecture contract with `wmdanor/keepasswm-desktop`.
   - [`MODERN_UI.md`](MODERN_UI.md): User install guide, side-by-side package IDs (`io.github.wmdanor.keepasswm` / `io.github.wmdanor.keepasswm_nonet`), and immutable release convention (`v1.17-wm.<N>`).
 - **CI & Security Gate**:
-  - `.github/workflows/modern-ui-ci.yml`, `.github/workflows/modern-ui.yml`, `.github/workflows/security-audit-gate.yml`
+  - `.github/workflows/modern-ui-ci.yml`, `.github/workflows/modern-ui.yml`, `.github/workflows/modern-ui-sign.yml`, `.github/workflows/security-audit-gate.yml`
   - `scripts/dev/security-hygiene.sh`, `scripts/dev/check-pr-security-audit.py`
 
 ---
@@ -101,7 +101,7 @@ Choose in this order:
 ## Android Build & Security Gotchas
 
 1. **BundleTool fixed zip timestamp (`1981-01-01`):** `keepass2android-app.csproj` includes `RefreshSignedUniversalApkTimestamp` after `_CreateUniversalApkFromBundle` so `dotnet publish` always overwrites `publish/*-Signed.apk`.
-2. **Never commit keystores:** Keep local signing keystores outside git (e.g., `~/.config/kp2a-modern/personal.keystore`). CI uses `PERSONAL_KEYSTORE_BASE64` / `PERSONAL_KEYSTORE_PASS` / `PERSONAL_KEY_PASS` secrets.
+2. **Never commit keystores:** Keep local signing keystores outside git (e.g., `~/.config/kp2a-modern/personal.keystore`). CI uses the `PERSONAL_KEYSTORE_BASE64` / `PERSONAL_KEYSTORE_PASS` / `PERSONAL_KEY_PASS` secrets of the `release` environment, which only `modern-ui` can use. Never add them as repository secrets, which any branch can read, and never check out or run pull request code in `modern-ui-sign.yml`. Changes to that workflow only take effect once they are on `modern-ui`.
 3. **Plain-text & timed clipboard hygiene:** Never render untrusted KDBX fields in `WebView` or `Html.FromHtml`, never write secrets directly to `ClipboardManager` (always use `CopyToClipboardService.CopyValueToClipboardWithTimeout`), and scrub revealed secrets on `OnPause`/`OnDestroy`/lock via `ScrubSensitiveState()`.
 4. **Comment hygiene:** Preserve existing comments and docstrings unrelated to your changes.
 

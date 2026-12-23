@@ -12,7 +12,7 @@ This branch is tuned for direct personal installation and fast updates:
 - **Side-by-Side Package ID (`ModernSideBySide=true` default):** Builds as `io.github.wmdanor.keepasswm` (**KeePassWM**) or `io.github.wmdanor.keepasswm_nonet` (**KeePassWM Offline**), so it installs cleanly alongside official Play Store Keepass2Android without certificate conflicts.
 - **Slim Single-ABI (`android-arm64` default):** Targets `arm64-v8a` only by default for modern Android phones (~3.5x faster builds and smaller APKs). Pass `--all-abis` (`-p:AndroidAllAbis=true`) if you ever need legacy 32-bit or emulator ABIs.
 - **Zero Store / Donation Nag (`DonationMode=None` default):** Google Play Billing, donate menus, changelog donation links, and fullscreen birthday/holiday donate reminders are disabled by default.
-- **Persistent Personal Signing Key:** Uses `~/.config/kp2a-modern/personal.keystore` locally and encrypted GitHub Actions secrets (`PERSONAL_KEYSTORE_BASE64`, `PERSONAL_KEYSTORE_PASS`, `PERSONAL_KEY_PASS`) so every update—from GitHub Releases or local `adb install -r`—upgrades seamlessly in place without resetting Biometrics or QuickUnlock.
+- **Persistent Personal Signing Key:** Uses `~/.config/kp2a-modern/personal.keystore` locally and encrypted secrets in the `release` environment on GitHub, which only the `modern-ui` branch can use, so every update—from GitHub Releases or local `adb install -r`—upgrades seamlessly in place without resetting Biometrics or QuickUnlock.
 
 ---
 
@@ -50,7 +50,7 @@ Once KeePassWM (`io.github.wmdanor.keepasswm`) is installed, you can update to t
 3. Optionally enable **Check for stable updates on launch** (throttled to at most once every 12 hours; checks stable releases only and never auto-installs).
 4. **Zero-third-party supply-chain verification:**
    - Hardcoded solely to this repository, `wmdanor/keepasswm-android`, and its old name `wmdanor/keepass2android`, over HTTPS using system CAs only (cleartext and user CAs blocked via `network_security_config.xml`), with strict redirect allowlisting to official GitHub release asset hosts.
-   - CI signing with `PERSONAL_KEYSTORE_BASE64` and release/PR-preview publishing are gated strictly to repository owner `wmdanor` (ephemeral CI keys are never published).
+   - APKs are built without the signing key. A separate workflow, which always runs from `modern-ui` and never runs pull request code, signs and publishes them, only for builds and pull requests by the repository owner `wmdanor`. A signed preview still contains unmerged code, so install previews only from pull requests you trust.
    - Before launching Android's package installer via a cache-scoped `FileProvider`, the app verifies the APK's SHA-256 digest against GitHub's release digest/checksums, confirms the package ID matches `io.github.wmdanor.keepasswm`, blocks downgrades, and verifies the APK's signing certificate SHA-256 **exactly matches** your installed personal signing key.
    - The strict offline edition (`io.github.wmdanor.keepasswm_nonet`) omits the updater, `INTERNET`, and `REQUEST_INSTALL_PACKAGES` entirely.
 
@@ -74,7 +74,7 @@ On a Linux workstation with `.NET 9 SDK` (`dotnet workload install android`), `O
 # Or build both into dist/ without needing a phone plugged in:
 ./scripts/dev/install.sh --both --build-only
 
-# Optional: push this workstation's signing key to GitHub Actions secrets
+# Optional: store this workstation's signing key in the release environment on GitHub
 # so local builds and GitHub Release builds share one signing certificate:
 ./scripts/dev/keystore.sh sync-github wmdanor/keepasswm-android
 ```
