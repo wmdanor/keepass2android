@@ -80,6 +80,21 @@ Choose in this order:
 
 ---
 
+## Code Map
+
+`./scripts/dev/codemap.sh` looks up code in a local index, so you do not have to read whole files. It needs Node.js and npm. The index updates itself on each run.
+
+| Need | Command |
+| :--- | :--- |
+| Find the right lines in a large file | `./scripts/dev/codemap.sh outline src/keepass2android-app/modern/ModernVaultActivity.cs` |
+| Read one function with its callers and callees | `./scripts/dev/codemap.sh node <symbol>` |
+| See who calls a function, or what a change can affect | `./scripts/dev/codemap.sh callers <symbol>`, `./scripts/dev/codemap.sh impact <symbol>` |
+
+- Use `rg` to find the right area or any plain text. Use the map once you know a file or symbol name.
+- It misses some calls, such as those made by Android or from XML layouts. Before you rename or delete something, confirm with `rg`.
+
+---
+
 ## Architecture & Module Map
 
 - **`src/Kp2aModern.Core/`**: Platform-independent C# core logic shared across tests and Android (`ModernTemplateSchema`, `ModernVaultFilterEngine`, `PasswordHealthEvaluator`, `PassphraseGeneratorEngine`, `OtpUriHelper`, KDBX template & custom-field compatibility).
