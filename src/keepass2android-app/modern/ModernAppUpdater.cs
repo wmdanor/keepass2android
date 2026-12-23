@@ -95,7 +95,8 @@ namespace keepass2android.modern
 
   /// <summary>
   /// Zero-third-party GitHub Releases updater for KeePassWM (Net flavor only).
-  /// Strictly pins repository <c>wmdanor/keepass2android</c>, validates HTTPS redirects against
+  /// Strictly pins repository <c>wmdanor/keepasswm-android</c> (<c>keepass2android</c> before its rename),
+  /// validates HTTPS redirects against
   /// official GitHub release hosts, enforces SHA-256 digest equality, and verifies that the
   /// downloaded APK's package ID and signing certificate exactly match the currently installed
   /// personal build before invoking Android's native package installer.
@@ -243,22 +244,18 @@ namespace keepass2android.modern
 
     public static async Task<ModernReleaseCatalog> FetchCatalogAsync(Context context, CancellationToken ct)
     {
-      var apiUri = new Uri(ModernReleaseUpdateHelper.TrustedReleasesApiUrl);
-      if (!ModernReleaseUpdateHelper.IsTrustedReleasesApiUri(apiUri))
-        throw new ModernUpdateSecurityException("Untrusted GitHub API endpoint.");
-
       var installed = GetInstalledAppIdentity(context);
       using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
       cts.CancelAfter(TimeSpan.FromSeconds(20));
 
-      using var req = new HttpRequestMessage(HttpMethod.Get, apiUri);
-      req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
-      req.Headers.TryAddWithoutValidation("X-GitHub-Api-Version", "2022-11-28");
-      req.Headers.TryAddWithoutValidation("User-Agent", BuildUserAgent(installed.VersionName));
-
-      using HttpResponseMessage resp = await SharedHttpClient.Value
-          .SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token)
-          .ConfigureAwait(false);
+      using HttpResponseMessage resp = await ModernReleaseUpdateHelper.GetReleasesAsync(apiUri =>
+      {
+        var req = new HttpRequestMessage(HttpMethod.Get, apiUri);
+        req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+        req.Headers.TryAddWithoutValidation("X-GitHub-Api-Version", "2022-11-28");
+        req.Headers.TryAddWithoutValidation("User-Agent", BuildUserAgent(installed.VersionName));
+        return SharedHttpClient.Value.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+      }).ConfigureAwait(false);
 
       if (resp.StatusCode == HttpStatusCode.Forbidden || (int)resp.StatusCode == 429)
       {
