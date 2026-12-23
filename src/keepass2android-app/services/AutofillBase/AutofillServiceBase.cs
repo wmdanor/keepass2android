@@ -252,7 +252,7 @@ namespace keepass2android.services.AutofillBase
               // If this screen asks only for the username, save it together with the password from the next screen
               if (Build.VERSION.SdkInt >= BuildVersionCodes.Q && !saveType.HasFlag(SaveDataType.Password)
                   && (saveType.HasFlag(SaveDataType.Username) || saveType.HasFlag(SaveDataType.EmailAddress)))
-                saveInfoBuilder.SetFlags(SaveFlags.DelaySave);
+                saveInfoBuilder.SetFlags(Android.Service.Autofill.SaveFlags.DelaySave);
               responseBuilder.SetSaveInfo(saveInfoBuilder.Build());
             }
 
