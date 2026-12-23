@@ -457,7 +457,7 @@ namespace keepass2android.modern.Core
           AssetSizeBytes = assetSize,
           ExpectedSha256Hex = expectedSha256,
           ReleaseHtmlUrl = string.IsNullOrEmpty(htmlUrl)
-              ? $"https://{TrustedWebHost}/{TrustedRepositories[^1]}/releases" // GitHub redirects the old name
+              ? $"https://{TrustedWebHost}/{TrustedRepositories[0]}/releases"
               : htmlUrl
         };
 

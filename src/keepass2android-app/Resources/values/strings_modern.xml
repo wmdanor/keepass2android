@@ -273,7 +273,7 @@
     <string name="modern_updates_card_title">App Updates &amp; Previews</string>
     <string name="modern_updates_check_button">Check for Updates &amp; Previews</string>
     <string name="modern_updates_auto_check_toggle">Check for stable updates on launch</string>
-    <string name="modern_updates_trust_caption">Source: github.com/wmdanor/keepass2android · Verified via HTTPS, SHA-256, and your personal signing key</string>
+    <string name="modern_updates_trust_caption">Source: github.com/wmdanor/keepasswm-android · Verified via HTTPS, SHA-256, and your personal signing key</string>
     <string name="modern_updates_banner_title">Update available: %1$s</string>
     <string name="modern_updates_banner_action">Update</string>
     <string name="modern_updates_banner_dismiss">Dismiss</string>

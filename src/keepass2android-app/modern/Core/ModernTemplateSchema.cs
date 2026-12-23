@@ -318,7 +318,7 @@ namespace keepass2android.modern.Core
     }
 
     /// <summary>
-    /// Exact 5 built-in templates matching wmdanor/keepassxc (src/core/VaultSession.cpp).
+    /// Exact 5 built-in templates matching wmdanor/keepasswm-desktop (src/core/VaultSession.cpp).
     /// IconNumbers correspond to KeePass PwIcon enum indices (66=Money, 37=Homebanking, 44=Note, 1=World, 9=Identity).
     /// </summary>
     public static List<ModernTemplateInfo> BuiltInTemplates()

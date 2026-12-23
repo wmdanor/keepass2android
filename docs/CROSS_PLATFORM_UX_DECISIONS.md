@@ -1,6 +1,6 @@
-# Cross-Platform UX Architecture Decisions (`wmdanor/keepass2android` ↔ `wmdanor/keepassxc`)
+# Cross-Platform UX Architecture Decisions (`wmdanor/keepasswm-android` ↔ `wmdanor/keepasswm-desktop`)
 
-This document captures the vault organization, navigation, and styling decisions established during the **Keepass2Android Modern UI (`modern-ui`)** overhaul so the [`wmdanor/keepassxc`](https://github.com/wmdanor/keepassxc) desktop Modern UI (`src/gui2/ModernWindow`) agent can evolve desktop and mobile into a single cohesive 1Password-style experience on top of standard KDBX files.
+This document captures the vault organization, navigation, and styling decisions established during the **Keepass2Android Modern UI (`modern-ui`)** overhaul so the [`wmdanor/keepasswm-desktop`](https://github.com/wmdanor/keepasswm-desktop) desktop Modern UI (`src/gui2/ModernWindow`) agent can evolve desktop and mobile into a single cohesive 1Password-style experience on top of standard KDBX files.
 
 ---
 
@@ -76,9 +76,9 @@ Every interactive control across dialogs, forms, unlock screens, and detail view
 
 ---
 
-## 4. Guidance for Adapting Desktop `wmdanor/keepassxc` (`src/gui2/ModernWindow`)
+## 4. Guidance for Adapting Desktop `wmdanor/keepasswm-desktop` (`src/gui2/ModernWindow`)
 
-When updating the [`wmdanor/keepassxc`](https://github.com/wmdanor/keepassxc) desktop Modern UI to stay aligned with this mobile workflow:
+When updating the [`wmdanor/keepasswm-desktop`](https://github.com/wmdanor/keepasswm-desktop) desktop Modern UI to stay aligned with this mobile workflow:
 
 1. **Shift Sidebar Priority from Folder-First to Type/Template-First**
    - Keep `All Items` + `Favorites` at the top, followed immediately by **Item Types & Templates** (`Logins`, `2FA / TOTP`, `Passkeys`, and custom/built-in Templates), then **Folders** (collapsible section), **Tags**, and **Watchtower / Trash**.
@@ -111,7 +111,7 @@ UX convergence is strictly a **UI presentation & discovery layer**. Both Android
 
 ## 6. Shared SSH Key (`builtin:ssh-key`) & `KeeAgent.settings` Contract
 
-Desktop (`wmdanor/keepassxc` `modern-ui`) and Android (`wmdanor/keepass2android` `modern-ui`) share a unified native **SSH Key** entry contract built on standard KeePassXC / KeeAgent KDBX storage:
+Desktop (`wmdanor/keepasswm-desktop` `modern-ui`) and Android (`wmdanor/keepasswm-android` `modern-ui`) share a unified native **SSH Key** entry contract built on standard KeePassXC / KeeAgent KDBX storage:
 
 - **Entry Detection**: An entry is treated as an `SSH Key` if **any** of the following hold:
   1. `KP2A_TemplateId` equals `"builtin:ssh-key"` (case-insensitive),
