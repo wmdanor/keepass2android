@@ -27,6 +27,7 @@ class UiNode:
 
     resource_id: str
     text: str
+    hint: str
     content_desc: str
     class_name: str
     package: str
@@ -86,6 +87,7 @@ def parse_hierarchy(xml_text: str) -> list[UiNode]:
             UiNode(
                 resource_id=attrib.get("resource-id", ""),
                 text=attrib.get("text", ""),
+                hint=attrib.get("hint", ""),
                 content_desc=attrib.get("content-desc", ""),
                 class_name=attrib.get("class", ""),
                 package=attrib.get("package", ""),
@@ -125,6 +127,7 @@ def find_nodes(
     resource_id: Optional[str] = None,
     text: Optional[str] = None,
     text_contains: Optional[str] = None,
+    hint: Optional[str] = None,
     content_desc: Optional[str] = None,
     content_desc_contains: Optional[str] = None,
     class_name: Optional[str] = None,
@@ -142,6 +145,8 @@ def find_nodes(
         if text is not None and node.text != text:
             continue
         if text_contains is not None and text_contains not in node.text:
+            continue
+        if hint is not None and node.hint != hint:
             continue
         if content_desc is not None and node.content_desc != content_desc:
             continue
@@ -175,7 +180,7 @@ def find_fatal_crashes(logcat_text: str, package_name: str) -> list[str]:
 
 
 class AdbUiDevice:
-    """Black-box Android device driver backed by `adb` and built-in `uiautomator`."""
+    """Black-box Android device driver backed by `adb` and `uiautomator2` (fallback: `adb shell uiautomator`)."""
 
     DUMP_REMOTE_PATH = "/data/local/tmp/kp2a_e2e_uidump.xml"
 
@@ -188,8 +193,29 @@ class AdbUiDevice:
         self.serial = serial
         self.artifacts_dir = artifacts_dir
         self.adb_bin = adb_bin
+        self._u2_device: Optional[object] = None
+        self._u2_checked: bool = False
         if self.artifacts_dir is not None:
             self.artifacts_dir.mkdir(parents=True, exist_ok=True)
+
+    def _get_u2(self) -> Optional[object]:
+        if self._u2_checked:
+            return self._u2_device
+        self._u2_checked = True
+        try:
+            import uiautomator2 as u2  # type: ignore[import-not-found]
+        except ImportError:
+            return None
+        dev = u2.connect(self.serial) if self.serial else u2.connect()
+        try:
+            dev.settings["wait_timeout"] = 5.0
+            # Disable waitForIdleTimeout so screens with a 1-second live TOTP countdown
+            # never stall hierarchy dumps waiting for a 1000ms quiet window.
+            dev.jsonrpc.setConfigurator({"waitForIdleTimeout": 0, "waitForSelectorTimeout": 0})
+        except Exception:
+            pass
+        self._u2_device = dev
+        return dev
 
     def _base_cmd(self) -> list[str]:
         cmd = [self.adb_bin]
@@ -232,6 +258,8 @@ class AdbUiDevice:
         self.shell("svc", "power", "stayon", "true", check=False)
         self.shell("wm", "dismiss-keyguard", check=False)
         self.shell("input", "keyevent", "KEYCODE_WAKEUP", check=False)
+        # Warm up uiautomator2 server up front if installed.
+        self._get_u2()
 
     def clear_logcat(self) -> None:
         self.adb("logcat", "-c", check=False)
@@ -241,6 +269,19 @@ class AdbUiDevice:
         return proc.stdout
 
     def dump_xml(self, retries: int = 4) -> str:
+        u2_dev = self._get_u2()
+        if u2_dev is not None:
+            last_exc: Optional[Exception] = None
+            for attempt in range(retries):
+                try:
+                    xml_text = u2_dev.dump_hierarchy(compressed=False)  # type: ignore[attr-defined]
+                    if xml_text and "<hierarchy" in xml_text:
+                        return xml_text
+                except Exception as exc:
+                    last_exc = exc
+                time.sleep(0.25 * (attempt + 1))
+            raise RuntimeError(f"uiautomator2 dump_hierarchy failed after {retries} attempts: {last_exc}")
+
         last_err = ""
         for attempt in range(retries):
             self.shell("rm", "-f", self.DUMP_REMOTE_PATH, check=False)
@@ -253,7 +294,7 @@ class AdbUiDevice:
                 timeout=20.0,
             )
             combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
-            if proc.returncode == 0 and "UI hierchary dumped to" in combined or "UI hierarchy dumped to" in combined:
+            if (proc.returncode == 0 and "UI hierchary dumped to" in combined) or "UI hierarchy dumped to" in combined:
                 xml_proc = self.adb("shell", "cat", self.DUMP_REMOTE_PATH, check=False, timeout=15.0)
                 if xml_proc.returncode == 0 and "<hierarchy" in xml_proc.stdout:
                     return xml_proc.stdout
@@ -274,12 +315,14 @@ class AdbUiDevice:
                 return f"<unable to dump screen: {exc}>"
         parts: list[str] = []
         for n in nodes:
-            if n.text or n.short_id or n.content_desc:
+            if n.text or n.hint or n.short_id or n.content_desc:
                 label = []
                 if n.short_id:
                     label.append(f"id={n.short_id}")
                 if n.text:
                     label.append(f"text={n.text!r}")
+                if n.hint:
+                    label.append(f"hint={n.hint!r}")
                 if n.content_desc:
                     label.append(f"desc={n.content_desc!r}")
                 parts.append(" ".join(label))

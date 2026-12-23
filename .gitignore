@@ -185,4 +185,5 @@ keystore.env
 /dist/
 /stamp.nuget_*
 /e2e-artifacts/
+/.e2e-venv/
 __pycache__/

@@ -184,12 +184,14 @@ if [[ "$BUILD_ONLY" == "true" ]]; then
     exit 0
 fi
 
+PYTHON_BIN="${E2E_PYTHON:-python3}"
+
 echo "==> Running offline E2E harness unit tests..."
-python3 -m unittest discover -s "$REPO_ROOT/tests/e2e" -p 'test_*.py' -v
+"$PYTHON_BIN" -m unittest discover -s "$REPO_ROOT/tests/e2e" -p 'test_*.py' -v
 
 echo "==> Running Android black-box E2E suite (package=$PACKAGE_ID)..."
 CMD=(
-    python3 "$REPO_ROOT/tests/e2e/run_e2e.py"
+    "$PYTHON_BIN" "$REPO_ROOT/tests/e2e/run_e2e.py"
     --package "$PACKAGE_ID"
     --fixture "$REPO_ROOT/tests/e2e/fixtures/e2e_test_vault.kdbx"
     --artifacts-dir "$ARTIFACTS_DIR"

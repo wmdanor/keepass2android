@@ -131,6 +131,12 @@ jobs:
       - name: Build x86_64 Release APK for Emulator E2E
         run: ./scripts/dev/test-e2e.sh --flavor Net --abi android-x64 --build-only
 
+      - name: Install pinned Android UIAutomator2 Python driver
+        run: |
+          python3 -m venv "$RUNNER_TEMP/e2e-venv"
+          "$RUNNER_TEMP/e2e-venv/bin/pip" install --no-cache-dir -r tests/e2e/requirements.txt
+          echo "E2E_PYTHON=$RUNNER_TEMP/e2e-venv/bin/python" >> "$GITHUB_ENV"
+
       - name: Enable KVM group permissions
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

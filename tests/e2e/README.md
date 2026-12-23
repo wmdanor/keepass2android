@@ -3,7 +3,7 @@
 Automated black-box UI end-to-end tests that install and drive the real built **KeePassWM** APK on a real Android emulator (in GitHub Actions CI via KVM) or a locally connected Android emulator/device.
 
 ## Design
-- **Zero third-party test framework dependencies:** Uses only the standard Android SDK (`adb` + on-device `uiautomator`) and Python 3's standard library (`unittest`, `xml.etree.ElementTree`, `subprocess`).
+- **Minimal proven driver:** Uses standard Android SDK `adb`, Python 3's standard library (`unittest`, `xml.etree.ElementTree`, `subprocess`), and [`uiautomator2`](https://github.com/openatx/uiautomator2) (`==3.15.2`, MIT license, pinned in `tests/e2e/requirements.txt`). Built-in `adb shell uiautomator dump` hardcodes `waitForIdle(1000, 10000)` in AOSP and stalls on screens with live 1-second TOTP countdowns (`ModernEntryActivity`); `uiautomator2` drives Android's `UiAutomation` API via a lightweight `u2.jar` (`app_process`) with `waitForIdleTimeout=0`.
 - **Real Release APK:** Builds a genuine `Release` APK targeting `android-x64` (`RuntimeIdentifier=android-x64`) signed with an ephemeral keystore generated at build time via `keytool`.
 - **100% synthetic test fixture:** [`fixtures/e2e_test_vault.kdbx`](fixtures/e2e_test_vault.kdbx) is built from the plain-text XML source [`fixtures/e2e_test_vault.xml`](fixtures/e2e_test_vault.xml) using [`generate_fixture.sh`](generate_fixture.sh) (`keepassxc-cli import --decryption-time 100`). All credentials, URLs (`.test` RFC 2606), and TOTP secrets are synthetic made-up data:
   - Master password: `e2e-test-master-pass`
@@ -22,14 +22,18 @@ Automated black-box UI end-to-end tests that install and drive the real built **
 ## Running Locally
 
 ```bash
+# Install pinned uiautomator2 driver (once)
+python3 -m venv .e2e-venv
+.e2e-venv/bin/pip install -r tests/e2e/requirements.txt
+
 # Run offline unit tests for the ADB/UIAutomator XML driver
 python3 -m unittest discover -s tests/e2e -p 'test_*.py' -v
 
 # Build an android-x64 Release APK and run against a running x86_64 emulator
-./scripts/dev/test-e2e.sh
+E2E_PYTHON=.e2e-venv/bin/python ./scripts/dev/test-e2e.sh
 
 # Or run against an already-built APK on a specific ADB serial
-./scripts/dev/test-e2e.sh --apk dist/keepasswm-e2e-x64.apk --serial emulator-5554
+E2E_PYTHON=.e2e-venv/bin/python ./scripts/dev/test-e2e.sh --apk dist/keepasswm-e2e-x64.apk --serial emulator-5554
 
 # Regenerate the synthetic KDBX4 fixture after editing fixtures/e2e_test_vault.xml
 ./tests/e2e/generate_fixture.sh

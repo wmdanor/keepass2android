@@ -357,24 +357,24 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
 
         # Fill primary login fields created inside modern_edit_fields_container
         user_edit = self.device.wait_for(
-            class_name="android.widget.EditText",
-            text="Username",
+            predicate=lambda n: n.class_name == "android.widget.EditText"
+            and (n.text == "Username" or n.hint == "Username"),
             timeout=8.0,
             description="Entry edit Username EditText",
         )
         self.device.enter_text(user_edit, CREATED_USER, clear_first=False, hide_keyboard=True)
 
         pass_edit = self.device.wait_for(
-            class_name="android.widget.EditText",
-            text="Password",
+            predicate=lambda n: n.class_name == "android.widget.EditText"
+            and (n.text == "Password" or n.hint == "Password"),
             timeout=8.0,
             description="Entry edit Password EditText",
         )
         self.device.enter_text(pass_edit, CREATED_PASS, clear_first=False, hide_keyboard=True)
 
         url_edit = self.device.wait_for(
-            class_name="android.widget.EditText",
-            text="URL",
+            predicate=lambda n: n.class_name == "android.widget.EditText"
+            and (n.text == "URL" or n.hint == "URL"),
             timeout=8.0,
             description="Entry edit URL EditText",
         )
@@ -417,10 +417,11 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
     def test_06_browse_and_tools_tabs(self) -> None:
         # Switch to Browse tab
         self.device.tap(short_id="nav_modern_browse", timeout=10.0, description="Browse tab")
-        self.device.wait_for(text=WORK_FOLDER, timeout=12.0, description="Work Apps folder in Browse")
+        time.sleep(0.6)
+        work_folder_node = self.device.scroll_to_find(text=WORK_FOLDER, max_swipes=4)
 
         # Drill into 'Work Apps' folder -> Gamma Portal is listed, breadcrumb shown
-        self.device.tap(text=WORK_FOLDER, timeout=10.0, description="Work Apps folder row")
+        self.device.tap_node(work_folder_node)
         filter_label = self.device.wait_for(
             short_id="modern_filter_label",
             timeout=10.0,
