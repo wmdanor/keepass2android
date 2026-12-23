@@ -12,6 +12,15 @@ SERIAL=""
 ARTIFACTS_DIR="$REPO_ROOT/e2e-artifacts"
 BUILD_ONLY="false"
 SKIP_INSTALL="false"
+ALLOW_DEVICE_DATA_LOSS="false"
+TMP_KEYSTORE_DIR=""
+
+cleanup() {
+    if [[ -n "${TMP_KEYSTORE_DIR:-}" && -d "$TMP_KEYSTORE_DIR" ]]; then
+        rm -rf "$TMP_KEYSTORE_DIR"
+    fi
+}
+trap cleanup EXIT
 
 usage() {
     cat <<'EOF'
@@ -29,6 +38,8 @@ Options:
   --artifacts-dir <dir>    Directory for screenshots, XML dumps, and logcat (default: ./e2e-artifacts)
   --build-only             Build the target APK into dist/ and exit without running ADB tests
   --skip-install           Skip `adb install` and test an already-installed APK
+  --allow-device-data-loss Allow destructive E2E tests (pm clear / install) on a non-emulator
+                           device. WARNING: erases all KeePassWM app data on that device.
   -h, --help               Show this help text
 EOF
 }
@@ -63,6 +74,10 @@ while [[ $# -gt 0 ]]; do
             SKIP_INSTALL="true"
             shift
             ;;
+        --allow-device-data-loss)
+            ALLOW_DEVICE_DATA_LOSS="true"
+            shift
+            ;;
         -h|--help)
             usage
             exit 0
@@ -93,16 +108,14 @@ esac
 build_e2e_apk() {
     cd "$REPO_ROOT"
 
-    local tmp_keystore_dir=""
     if [[ -z "${KeyStore:-}" ]]; then
-        tmp_keystore_dir="$(mktemp -d)"
-        trap '[[ -n "${tmp_keystore_dir:-}" ]] && rm -rf "$tmp_keystore_dir"' EXIT
+        TMP_KEYSTORE_DIR="$(mktemp -d)"
         local eph_pass
         eph_pass="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
         export EPH_PASS="$eph_pass"
         keytool -genkeypair \
             -storetype PKCS12 \
-            -keystore "$tmp_keystore_dir/e2e-ephemeral.keystore" \
+            -keystore "$TMP_KEYSTORE_DIR/e2e-ephemeral.keystore" \
             -alias kp2a \
             -keyalg RSA \
             -keysize 2048 \
@@ -110,8 +123,8 @@ build_e2e_apk() {
             -dname "CN=KeePassWM E2E Ephemeral, O=Test, C=US" \
             -storepass:env EPH_PASS \
             -keypass:env EPH_PASS >/dev/null 2>&1
-        chmod 600 "$tmp_keystore_dir/e2e-ephemeral.keystore"
-        export KeyStore="$tmp_keystore_dir/e2e-ephemeral.keystore"
+        chmod 600 "$TMP_KEYSTORE_DIR/e2e-ephemeral.keystore"
+        export KeyStore="$TMP_KEYSTORE_DIR/e2e-ephemeral.keystore"
         export MyAndroidSigningStorePass="$eph_pass"
         export MyAndroidSigningKeyPass="$eph_pass"
         unset EPH_PASS
@@ -204,6 +217,9 @@ if [[ -n "$SERIAL" ]]; then
 fi
 if [[ "$SKIP_INSTALL" == "true" ]]; then
     CMD+=(--skip-install)
+fi
+if [[ "$ALLOW_DEVICE_DATA_LOSS" == "true" ]]; then
+    CMD+=(--allow-device-data-loss)
 fi
 
 "${CMD[@]}"

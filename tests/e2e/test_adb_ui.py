@@ -8,6 +8,7 @@ from adb_ui import (
     escape_for_adb_input_text,
     find_fatal_crashes,
     find_nodes,
+    is_emulator_properties,
     parse_bounds,
     parse_hierarchy,
 )
@@ -79,6 +80,14 @@ class AdbUiTests(unittest.TestCase):
         findings = find_fatal_crashes(crash_log, "io.github.wmdanor.keepasswm")
         self.assertEqual(len(findings), 1)
         self.assertIn("NullPointerException", findings[0])
+
+    def test_is_emulator_properties(self) -> None:
+        self.assertTrue(is_emulator_properties("1\n", ""))
+        self.assertTrue(is_emulator_properties("", "1\r\n"))
+        self.assertTrue(is_emulator_properties("1", "1"))
+        self.assertFalse(is_emulator_properties("0", "0"))
+        self.assertFalse(is_emulator_properties("", ""))
+        self.assertFalse(is_emulator_properties("false", ""))
 
 
 if __name__ == "__main__":

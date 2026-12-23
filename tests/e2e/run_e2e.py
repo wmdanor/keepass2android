@@ -54,6 +54,7 @@ class E2EConfig:
     fixture_path: Path = Path(__file__).resolve().parent / "fixtures" / "e2e_test_vault.kdbx"
     artifacts_dir: Path = Path("/tmp/keepasswm-e2e-artifacts")
     skip_install: bool = False
+    allow_device_data_loss: bool = False
 
 
 class KeePassWmAndroidE2ETests(unittest.TestCase):
@@ -68,6 +69,15 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
             serial=E2EConfig.serial,
             artifacts_dir=E2EConfig.artifacts_dir,
         )
+        cls.device.adb("wait-for-device", timeout=60.0)
+        if not E2EConfig.allow_device_data_loss and not cls.device.is_emulator():
+            raise RuntimeError(
+                f"Refusing to run destructive E2E tests (adb install / pm clear) on non-emulator "
+                f"device {E2EConfig.serial!r} for package {E2EConfig.package!r}. "
+                "Target an Android emulator, or pass --allow-device-data-loss ONLY on a dedicated "
+                "test device whose KeePassWM app data may be erased."
+            )
+
         cls.device.prepare_for_tests()
         cls.device.set_night_mode(False)
 
@@ -333,7 +343,7 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
             description="Revealed 6-digit TOTP code",
         )
 
-        # Tap 'Copy Username' quick action to exercise CopyToClipboardService without crash
+        # Tap 'Copy Username' quick action and verify it reaches the Android clipboard below
         self.device.tap(text="Copy Username", timeout=8.0, description="Copy Username quick action")
         time.sleep(0.4)
 
@@ -341,9 +351,31 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         self.device.scroll_to_find(text=ALPHA_CUSTOM_VAL, max_swipes=3)
         self.device.capture_screenshot("02_entry_detail_light")
 
-        # Return to vault list
+        # Return to vault list and paste into the search bar to confirm clipboard contents
         self.device.tap(short_id="btn_detail_back", timeout=10.0, description="Entry detail Back")
         self.device.wait_for(short_id="modern_recycler_view", timeout=12.0)
+
+        search_input = self.device.wait_for(
+            short_id="modern_search_input",
+            timeout=10.0,
+            description="Vault search input for clipboard paste verification",
+        )
+        self.device.tap_node(search_input)
+        time.sleep(0.3)
+        self.device.shell("input", "keyevent", "KEYCODE_PASTE")
+        pasted = self.device.wait_for(
+            short_id="modern_search_input",
+            text=ALPHA_USER,
+            timeout=8.0,
+            description=f"Pasted username {ALPHA_USER!r} in vault search input",
+        )
+        self.assertEqual(pasted.text, ALPHA_USER)
+
+        self.device.tap(short_id="btn_search_clear", timeout=10.0, description="Clear pasted search")
+        if self.device.is_ime_shown():
+            self.device.press_back()
+            time.sleep(0.2)
+        self.device.wait_for(text=BETA_TITLE, timeout=8.0)
         self._assert_no_fatal_crashes()
 
     # ------------------------------------------------------------------
@@ -559,6 +591,70 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         self.device.capture_screenshot("06_locked_screen")
         self._assert_no_fatal_crashes()
 
+    # ------------------------------------------------------------------
+    # Test 09: Re-unlock closed vault from disk and verify edited entry persisted
+    # ------------------------------------------------------------------
+    def test_09_reunlock_verifies_disk_persistence(self) -> None:
+        nodes = self.device.dump_nodes()
+        if find_nodes(nodes, short_id="QuickUnlock_buttonLock"):
+            # If QuickUnlock form is shown on a device with screen lock enabled, fully close DB first
+            self.device.tap(
+                short_id="QuickUnlock_buttonLock",
+                timeout=8.0,
+                description="Close database from QuickUnlock form",
+            )
+            self.device.wait_until_gone(short_id="QuickUnlock_buttonLock", timeout=12.0)
+            self.device.shell(
+                "monkey",
+                "-p",
+                E2EConfig.package,
+                "-c",
+                "android.intent.category.LAUNCHER",
+                "1",
+                timeout=30.0,
+            )
+            self.device.wait_for(
+                predicate=lambda n: n.short_id in ("password_edit", "start_open_file"),
+                timeout=20.0,
+                description="Locked screen before re-unlocking from disk",
+            )
+            nodes = self.device.dump_nodes()
+
+        if not find_nodes(nodes, short_id="password_edit"):
+            # Reopen e2e_test_vault.kdbx from recent files if shown, else via System file picker
+            recent = find_nodes(nodes, text_contains="e2e_test_vault.kdbx")
+            if recent:
+                self.device.tap_node(recent[0])
+            else:
+                self._open_fixture_via_system_file_picker()
+
+        self._unlock_on_password_screen(FIXTURE_MASTER_PASSWORD, clear_first=True)
+        self.device.wait_for(
+            short_id="modern_recycler_view",
+            timeout=30.0,
+            description="ModernVaultActivity after re-unlocking vault from disk",
+        )
+        self.device.wait_for(
+            text=EDITED_TITLE,
+            timeout=15.0,
+            description="Persisted Delta Edited Entry after re-unlocking .kdbx from disk",
+        )
+        self.device.tap(text=EDITED_TITLE, timeout=10.0, description="Open persisted Delta Edited Entry")
+        toolbar_title = self.device.wait_for(
+            short_id="detail_toolbar_title",
+            timeout=12.0,
+            description="Persisted entry detail toolbar title",
+        )
+        self.assertEqual(toolbar_title.text, EDITED_TITLE)
+        self.device.wait_for(
+            text=CREATED_USER,
+            timeout=10.0,
+            description="Persisted username dave@delta.example.test after re-unlocking from disk",
+        )
+        self.device.tap(short_id="btn_detail_back", timeout=10.0, description="Back from persisted entry")
+        self.device.wait_for(short_id="modern_recycler_view", timeout=12.0)
+        self._assert_no_fatal_crashes()
+
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Run KeePassWM Android black-box E2E tests.")
@@ -590,6 +686,14 @@ def main(argv: list[str]) -> int:
         action="store_true",
         help="Skip `adb install` and run against an already-installed APK.",
     )
+    parser.add_argument(
+        "--allow-device-data-loss",
+        action="store_true",
+        help=(
+            "Allow running destructive tests (pm clear / install) on a non-emulator physical "
+            "device. WARNING: erases all data of the target KeePassWM package."
+        ),
+    )
     args, unittest_args = parser.parse_known_args(argv)
 
     E2EConfig.serial = args.serial or detect_adb_serial()
@@ -598,6 +702,7 @@ def main(argv: list[str]) -> int:
     E2EConfig.fixture_path = args.fixture
     E2EConfig.artifacts_dir = args.artifacts_dir
     E2EConfig.skip_install = args.skip_install
+    E2EConfig.allow_device_data_loss = args.allow_device_data_loss
 
     print(
         f"Running KeePassWM Android E2E suite on {E2EConfig.serial} "

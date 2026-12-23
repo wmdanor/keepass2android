@@ -164,6 +164,11 @@ def find_nodes(
     return matched
 
 
+def is_emulator_properties(ro_kernel_qemu: str, ro_boot_qemu: str) -> bool:
+    """Returns True when Android system properties indicate a QEMU emulator."""
+    return ro_kernel_qemu.strip() == "1" or ro_boot_qemu.strip() == "1"
+
+
 def find_fatal_crashes(logcat_text: str, package_name: str) -> list[str]:
     """Scans logcat text for fatal AndroidRuntime or Mono crashes belonging to `package_name`."""
     lines = logcat_text.splitlines()
@@ -245,6 +250,12 @@ class AdbUiDevice:
     ) -> str:
         proc = self.adb("shell", *args, check=check, timeout=timeout)
         return proc.stdout
+
+    def is_emulator(self) -> bool:
+        """Returns True if the target ADB device reports QEMU emulator properties."""
+        kernel_qemu = self.shell("getprop", "ro.kernel.qemu", check=False)
+        boot_qemu = self.shell("getprop", "ro.boot.qemu", check=False)
+        return is_emulator_properties(kernel_qemu, boot_qemu)
 
     def prepare_for_tests(self) -> None:
         """Disables animations, keeps screen awake, and dismisses keyguard."""
