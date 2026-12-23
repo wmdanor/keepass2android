@@ -171,6 +171,7 @@ namespace keepass2android.modern
     {
       _dialog = builder.Create();
       _dialog.CancelEvent += (s, e) => Close(KeePass.ExitClose);
+      Util.MakeSecureDialog(_dialog, this);
       _dialog.Show();
     }
 
