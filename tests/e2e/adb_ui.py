@@ -441,9 +441,14 @@ class AdbUiDevice:
         if value:
             escaped = escape_for_adb_input_text(value)
             self.shell("input", "text", escaped)
-        if hide_keyboard:
+        if hide_keyboard and self.is_ime_shown():
             time.sleep(0.15)
             self.press_back()
+            time.sleep(0.2)
+
+    def is_ime_shown(self) -> bool:
+        out = self.shell("dumpsys", "input_method", check=False)
+        return "mInputShown=true" in out
 
     def press_back(self) -> None:
         self.shell("input", "keyevent", "KEYCODE_BACK")

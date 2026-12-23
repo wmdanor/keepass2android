@@ -115,7 +115,7 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
     def _launch_vault_open_intent(self) -> None:
         self.device.shell("am", "force-stop", E2EConfig.package)
         time.sleep(0.5)
-        self.device.shell(
+        out = self.device.shell(
             "am",
             "start",
             "-W",
@@ -123,10 +123,13 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
             "android.intent.action.VIEW",
             "-d",
             f"file://{self.remote_vault_path}",
-            "-n",
-            f"{E2EConfig.package}/keepass2android.SelectCurrentDbActivity",
+            "-t",
+            "application/octet-stream",
+            "-p",
+            E2EConfig.package,
             timeout=30.0,
         )
+        self.assertNotIn("Error:", out, f"am start failed:\n{out}")
 
     def _unlock_on_password_screen(self, password: str, *, clear_first: bool = False) -> None:
         pwd_edit = self.device.wait_for(
