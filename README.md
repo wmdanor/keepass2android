@@ -45,6 +45,10 @@ KeePassWM was called KP2A Modern until version `1.17-modern.<N>`. Android treats
 
 The phone and the computer share the database file, not an account. Put the file somewhere both can reach, such as your own server or a synced folder. Templates, favorites, custom field order, one-time codes and passkeys work in both apps.
 
+**Sync over SFTP.** An interrupted upload leaves the old file on the server as it was. If another device saved in the meantime, KeePassWM merges both versions before it uploads.
+
+Keep older versions of the database on the server, for example with file system snapshots or a regular backup. Syncing merges changes from both sides, so it also copies a wrong edit or deletion. KeePassWM doesn't set this up for you.
+
 ## Build from source
 
 [MODERN_UI.md](MODERN_UI.md#method-3-1-command-local-linux-build--adb-install) lists the requirements, explains the features in detail and shows how to build and install the app with one command. [AGENTS.md](AGENTS.md) describes the code, the tests and the rules for changes. The source code keeps its original names, so that changes from Keepass2Android are easy to merge.

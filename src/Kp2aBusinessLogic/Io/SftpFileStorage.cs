@@ -52,7 +52,7 @@ namespace keepass2android.Io
     }
   }
 
-  public class SftpFileStorage : JavaFileStorage
+  public class SftpFileStorage : JavaFileStorage, IConditionalReplace
   {
     public static Func<string, string, int, string, IReadOnlyList<VaultSshIdentityMaterial>>? VaultIdentityResolver { get; set; }
     public static Func<bool>? IsVaultUnlockedForSftp { get; set; }
@@ -93,6 +93,20 @@ namespace keepass2android.Io
     public override bool UserShouldBackup
     {
       get { return true; }
+    }
+
+    public bool SupportsConditionalReplace => true;
+
+    public bool ReplaceIfUnchanged(IOConnectionInfo ioc, byte[] data, string expectedHash)
+    {
+      try
+      {
+        return BaseStorage!.ReplaceFile(IocToPath(ioc), data, expectedHash);
+      }
+      catch (Java.Lang.Exception e)
+      {
+        throw LogAndConvertJavaException(e);
+      }
     }
 
     private sealed class VaultSshIdentityProviderAdapter : Java.Lang.Object, Keepass2android.Javafilestorage.IVaultSshIdentityProvider

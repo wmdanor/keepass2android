@@ -53,4 +53,9 @@ dependencies {
 
     implementation 'com.github.mwiede:jsch:2.27.2'
 
+    // Only for the unit tests, not part of the app
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.apache.sshd:sshd-sftp:2.14.0'
+    testRuntimeOnly 'org.slf4j:slf4j-nop:1.7.36'
+
 }

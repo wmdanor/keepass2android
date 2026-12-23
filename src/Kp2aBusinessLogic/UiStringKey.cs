@@ -105,6 +105,11 @@ namespace keepass2android
     ReadOnlyReason_LocalBackup,
     Ok,
     cancel,
-    FileNotFound
+    FileNotFound,
+    source_file_missing_title,
+    source_file_missing_message,
+    source_file_missing_restore,
+    source_file_missing_not_restored,
+    source_file_keeps_changing
   }
 }

@@ -82,6 +82,7 @@ namespace keepass2android.Io
     private readonly ICacheSupervisor _cacheSupervisor;
     private readonly string _legacyCacheDir;
     private readonly string _cacheDir;
+    private string _knownRemoteVersion;
 
     public CachingFileStorage(IFileStorage cachedStorage, Context cacheDirContext, ICacheSupervisor cacheSupervisor)
     {
@@ -257,7 +258,7 @@ namespace keepass2android.Io
         //no changes in remote file -> upload
         using (Stream localData = File.OpenRead(CachedFilePath(ioc)))
         {
-          if (TryUpdateRemoteFile(localData, ioc, true, hash))
+          if (TryUpdateRemoteFile(localData, ioc, true, GetLocalVersionHash(ioc), hash))
           {
             _cacheSupervisor.UpdatedRemoteFileOnLoad(ioc);
             Kp2aLog.Log("CFS: Updated remote file");
@@ -374,12 +375,40 @@ namespace keepass2android.Io
       return fileHash;
     }
 
-    private bool TryUpdateRemoteFile(Stream cachedData, IOConnectionInfo ioc, bool useFileTransaction, string hash)
+    /// <summary>
+    /// Tells that the data which will be written next takes this version of the source file into account, e.g.
+    /// because it was merged. By default, that is the version which was last in sync with the cache.
+    /// </summary>
+    public void SetKnownRemoteVersion(string hash)
+    {
+      _knownRemoteVersion = hash;
+    }
+
+    /// <summary>
+    /// True if the last write went only to the cache because another device had changed the source file.
+    /// A synchronization merges both.
+    /// </summary>
+    public bool SourceFileChangedBeforeWrite { get; private set; }
+
+    private string GetKnownRemoteVersion(IOConnectionInfo ioc)
+    {
+      if (_knownRemoteVersion != null)
+        return _knownRemoteVersion;
+      return File.Exists(BaseVersionFilePath(ioc)) ? GetBaseVersionHash(ioc) : null;
+    }
+
+    private bool TryUpdateRemoteFile(Stream cachedData, IOConnectionInfo ioc, bool useFileTransaction, string hash, string expectedRemoteHash)
     {
       try
       {
-        UpdateRemoteFile(cachedData, ioc, useFileTransaction, hash);
+        UpdateRemoteFile(cachedData, ioc, useFileTransaction, hash, expectedRemoteHash);
         return true;
+      }
+      catch (SourceFileChangedException e)
+      {
+        //no warning: nothing went wrong, the changes just need to be merged by a synchronization
+        Kp2aLog.Log("not saved to remote " + GetDisplayName(ioc) + ": " + e.Message);
+        return false;
       }
       catch (Exception e)
       {
@@ -395,12 +424,29 @@ namespace keepass2android.Io
       }
     }
 
-    protected void UpdateRemoteFile(Stream cachedData, IOConnectionInfo ioc, bool useFileTransaction, string hash)
+    /// <summary>
+    /// Writes the data to the source file.
+    /// </summary>
+    /// <param name="hash">The hash of the data</param>
+    /// <param name="expectedRemoteHash">If not null and if the storage supports it, the source file is only replaced
+    /// if it still has this hash. Otherwise a SourceFileChangedException is thrown.</param>
+    protected void UpdateRemoteFile(Stream cachedData, IOConnectionInfo ioc, bool useFileTransaction, string hash, string expectedRemoteHash = null)
     {
-      //try to write to remote:
-      using (
-          IWriteTransaction remoteTrans = _cachedStorage.OpenWriteTransaction(ioc, useFileTransaction))
+      SourceFileChangedBeforeWrite = false;
+      if (useFileTransaction && expectedRemoteHash != null && _cachedStorage.SupportsConditionalReplace)
       {
+        MemoryStream data = new MemoryStream();
+        cachedData.CopyTo(data);
+        if (!_cachedStorage.ReplaceIfUnchanged(ioc, data.ToArray(), expectedRemoteHash))
+        {
+          SourceFileChangedBeforeWrite = true;
+          throw new SourceFileChangedException();
+        }
+      }
+      else
+      {
+        //try to write to remote:
+        using IWriteTransaction remoteTrans = _cachedStorage.OpenWriteTransaction(ioc, useFileTransaction);
         Stream remoteStream = remoteTrans.OpenFile();
         MemUtil.CopyStream(cachedData, remoteStream);
         remoteStream.Close();
@@ -411,11 +457,12 @@ namespace keepass2android.Io
       File.WriteAllText(VersionFilePath(ioc), hash);
     }
 
-    public void UpdateRemoteFile(IOConnectionInfo ioc, bool useFileTransaction)
+    /// <param name="expectedRemoteHash">see above</param>
+    public void UpdateRemoteFile(IOConnectionInfo ioc, bool useFileTransaction, string expectedRemoteHash)
     {
       using (Stream cachedData = File.OpenRead(CachedFilePath(ioc)))
       {
-        UpdateRemoteFile(cachedData, ioc, useFileTransaction, GetLocalVersionHash(ioc));
+        UpdateRemoteFile(cachedData, ioc, useFileTransaction, GetLocalVersionHash(ioc), expectedRemoteHash);
       }
 
     }
@@ -484,11 +531,12 @@ namespace keepass2android.Io
         File.WriteAllText(_cachingFileStorage.VersionFilePath(_ioc), hash);
         //create another memory stream which is open for reading again
         MemoryStream openMemStream = new MemoryStream(output);
-        //update file on remote. This might overwrite changes there as well, see above.
+        //update file on remote. Where the storage supports it, this does not overwrite changes there.
         if (_cachingFileStorage.IsCached(_ioc))
         {
           //if the file already is in the cache, it's ok if writing to remote fails.
-          _cachingFileStorage.TryUpdateRemoteFile(openMemStream, _ioc, _useFileTransaction, hash);
+          _cachingFileStorage.TryUpdateRemoteFile(openMemStream, _ioc, _useFileTransaction, hash,
+              _cachingFileStorage.GetKnownRemoteVersion(_ioc));
         }
         else
         {

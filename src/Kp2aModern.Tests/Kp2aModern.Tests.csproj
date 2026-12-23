@@ -17,6 +17,15 @@
   <ItemGroup>
     <Compile Include="..\Kp2aBusinessLogic\EntryLinkMatcher.cs" Link="Core\EntryLinkMatcher.cs" />
     <Compile Include="..\Kp2aBusinessLogic\PublicSuffixList.cs" Link="Core\PublicSuffixList.cs" />
+    <Compile Include="..\Kp2aBusinessLogic\Io\CachingFileStorage.cs" Link="Sync\CachingFileStorage.cs" />
+    <Compile Include="..\Kp2aBusinessLogic\Io\FileDescription.cs" Link="Sync\FileDescription.cs" />
+    <Compile Include="..\Kp2aBusinessLogic\Io\IConditionalReplace.cs" Link="Sync\IConditionalReplace.cs" />
+    <Compile Include="..\Kp2aBusinessLogic\Io\IFileStorage.cs" Link="Sync\IFileStorage.cs" />
+    <Compile Include="..\Kp2aBusinessLogic\Io\OfflineSwitchableFileStorage.cs" Link="Sync\OfflineSwitchableFileStorage.cs" />
+    <Compile Include="..\Kp2aBusinessLogic\UiStringKey.cs" Link="Sync\UiStringKey.cs" />
+    <Compile Include="..\Kp2aBusinessLogic\database\SynchronizeCachedDatabase.cs" Link="Sync\SynchronizeCachedDatabase.cs" />
+    <Compile Include="..\Kp2aBusinessLogic\database\edit\OperationWithFinishHandler.cs" Link="Sync\OperationWithFinishHandler.cs" />
+    <Compile Include="..\KeePassLib2Android\Cryptography\HashingStreamEx.cs" Link="Sync\HashingStreamEx.cs" />
     <Compile Include="..\Kp2aBusinessLogic\Io\SftpVaultKeyPath.cs" Link="Core\SftpVaultKeyPath.cs" />
     <Compile Include="..\keepass2android-app\Totp\Base32.cs" Link="Totp\Base32.cs" />
     <Compile Include="..\keepass2android-app\Totp\ITotpPluginAdapter.cs" Link="Totp\ITotpPluginAdapter.cs" />

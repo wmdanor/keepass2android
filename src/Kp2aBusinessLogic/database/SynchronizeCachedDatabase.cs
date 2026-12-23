@@ -34,6 +34,10 @@ namespace keepass2android
     private IDatabaseModificationWatcher _modificationWatcher;
     private readonly Database _database;
 
+    //how often we start again if another device changes the source file while we are synchronizing
+    private const int MaxRetries = 3;
+    //a device which can't replace the file in one step makes it disappear for a moment
+    private static readonly TimeSpan MissingFileRetryDelay = TimeSpan.FromSeconds(3);
 
     public SynchronizeCachedDatabase(IKp2aApp app, Database database, OnOperationFinishedHandler operationFinishedHandler, IDatabaseModificationWatcher modificationWatcher)
         : base(app, operationFinishedHandler)
@@ -44,6 +48,11 @@ namespace keepass2android
     }
 
     public override void Run()
+    {
+      Run(MaxRetries);
+    }
+
+    private void Run(int retriesLeft)
     {
       try
       {
@@ -65,16 +74,13 @@ namespace keepass2android
         MemoryStream remoteData;
         try
         {
-          remoteData = cachingFileStorage.GetRemoteDataAndHash(ioc, out hash);
+          remoteData = GetRemoteDataAndHash(cachingFileStorage, ioc, out hash);
           Kp2aLog.Log("Checking for file change. Current hash = " + hash);
         }
         catch (FileNotFoundException)
         {
-          StatusLogger.UpdateSubMessage(_app.GetResourceString(UiStringKey.RestoringRemoteFile));
-          cachingFileStorage.UpdateRemoteFile(ioc,
-              _app.GetBooleanPreference(PreferenceKey.UseFileTransactions));
-          Finish(true, _app.GetResourceString(UiStringKey.SynchronizedDatabaseSuccessfully));
           Kp2aLog.Log("Checking for file change: file not found");
+          AskToRestoreRemoteFile(cachingFileStorage, ioc, retriesLeft);
           return;
         }
 
@@ -87,12 +93,18 @@ namespace keepass2android
           if (cachingFileStorage.HasLocalChanges(ioc))
           {
             //conflict! need to merge
-            var _saveDb = new SaveDb(_app, new ActionOnOperationFinished(_app,
+            SaveDb _saveDb = null;
+            _saveDb = new SaveDb(_app, new ActionOnOperationFinished(_app,
                 (success, result, activity) =>
                 {
                   if (!success)
                   {
+                    _database.SynchronizationRunning = false;
                     Finish(false, result);
+                  }
+                  else if (_saveDb.OrigFileChangedDuringSave)
+                  {
+                    RunInWorkerThread(() => Retry(retriesLeft));
                   }
                   else
                   {
@@ -149,8 +161,16 @@ namespace keepass2android
           {
             //but we have local changes -> upload:
             StatusLogger.UpdateSubMessage(_app.GetResourceString(UiStringKey.UploadingFile));
-            cachingFileStorage.UpdateRemoteFile(ioc,
-                _app.GetBooleanPreference(PreferenceKey.UseFileTransactions));
+            try
+            {
+              cachingFileStorage.UpdateRemoteFile(ioc,
+                  _app.GetBooleanPreference(PreferenceKey.UseFileTransactions), hash);
+            }
+            catch (SourceFileChangedException)
+            {
+              Retry(retriesLeft);
+              return;
+            }
             StatusLogger.UpdateSubMessage("");
             _database.LastSyncTime = DateTime.Now;
             Finish(true, _app.GetResourceString(UiStringKey.SynchronizedDatabaseSuccessfully));
@@ -182,6 +202,82 @@ namespace keepass2android
         Finish(false, ExceptionUtil.GetErrorMessage(e));
       }
 
+    }
+
+    private static MemoryStream GetRemoteDataAndHash(CachingFileStorage cachingFileStorage, IOConnectionInfo ioc, out string hash)
+    {
+      try
+      {
+        return cachingFileStorage.GetRemoteDataAndHash(ioc, out hash);
+      }
+      catch (FileNotFoundException)
+      {
+        Kp2aLog.Log("Source file not found, checking again.");
+        Java.Lang.Thread.Sleep((long)MissingFileRetryDelay.TotalMilliseconds);
+        return cachingFileStorage.GetRemoteDataAndHash(ioc, out hash);
+      }
+    }
+
+    /// <summary>
+    /// Starts again after another device changed the source file. Nothing was uploaded then.
+    /// </summary>
+    private void Retry(int retriesLeft)
+    {
+      Kp2aLog.Log("Source file changed during synchronization. Retries left: " + retriesLeft);
+      if (retriesLeft > 0)
+      {
+        Run(retriesLeft - 1);
+        return;
+      }
+      _database.SynchronizationRunning = false;
+      Finish(false, _app.GetResourceString(UiStringKey.source_file_keeps_changing));
+    }
+
+    private void AskToRestoreRemoteFile(CachingFileStorage cachingFileStorage, IOConnectionInfo ioc, int retriesLeft)
+    {
+      _app.AskYesNoCancel(UiStringKey.source_file_missing_title, UiStringKey.source_file_missing_message,
+          UiStringKey.source_file_missing_restore,
+          UiStringKey.no,
+          (sender, args) => RunInWorkerThread(() =>
+          {
+            StatusLogger.UpdateSubMessage(_app.GetResourceString(UiStringKey.RestoringRemoteFile));
+            try
+            {
+              cachingFileStorage.UpdateRemoteFile(ioc,
+                  _app.GetBooleanPreference(PreferenceKey.UseFileTransactions), IConditionalReplace.NoFile);
+            }
+            catch (SourceFileChangedException)
+            {
+              //the file is back
+              Retry(retriesLeft);
+              return;
+            }
+            _database.LastSyncTime = DateTime.Now;
+            Finish(true, _app.GetResourceString(UiStringKey.SynchronizedDatabaseSuccessfully));
+          }),
+          (sender, args) =>
+          {
+            _database.SynchronizationRunning = false;
+            Finish(false, _app.GetResourceString(UiStringKey.source_file_missing_not_restored));
+          },
+          null);
+    }
+
+    private void RunInWorkerThread(Action action)
+    {
+      new Java.Lang.Thread(() =>
+      {
+        try
+        {
+          action();
+        }
+        catch (Exception e)
+        {
+          _database.SynchronizationRunning = false;
+          Kp2aLog.LogUnexpectedError(e);
+          Finish(false, ExceptionUtil.GetErrorMessage(e));
+        }
+      }).Start();
     }
 
   }

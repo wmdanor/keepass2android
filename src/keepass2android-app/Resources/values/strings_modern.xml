@@ -360,4 +360,9 @@
     <string name="save_login_updated">Password updated.</string>
     <string name="save_login_update_failed">The password could not be saved.</string>
     <string name="modern_updates_signing_key_label">Personal signing key: %1$s</string>
+    <string name="source_file_missing_title">Database not found</string>
+    <string name="source_file_missing_message">The database is no longer at its place on the server. Do you want to upload the copy from this device? Select No if it was moved or deleted on purpose.</string>
+    <string name="source_file_missing_restore">Yes, upload</string>
+    <string name="source_file_missing_not_restored">Not synchronized: the database is not on the server.</string>
+    <string name="source_file_keeps_changing">Another device keeps changing the database. Your changes are saved on this device. Synchronize again to upload them.</string>
 </resources>
