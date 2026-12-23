@@ -27,6 +27,7 @@ using Android.Preferences;
 using Android.Runtime;
 using Android.Service.Autofill;
 using Android.Util;
+using Android.Views;
 using Android.Views.Autofill;
 using Android.Views.InputMethods;
 using Android.Widget;
@@ -246,8 +247,13 @@ namespace keepass2android.services.AutofillBase
           {
             if (!CompatBrowsers.Contains(parser.PackageId))
             {
-              responseBuilder.SetSaveInfo(new SaveInfo.Builder(parser.AutofillFields.SaveType,
-                  parser.AutofillFields.GetAutofillIds()).Build());
+              var saveType = parser.AutofillFields.SaveType;
+              var saveInfoBuilder = new SaveInfo.Builder(saveType, parser.AutofillFields.GetAutofillIds());
+              // If this screen asks only for the username, save it together with the password from the next screen
+              if (Build.VERSION.SdkInt >= BuildVersionCodes.Q && !saveType.HasFlag(SaveDataType.Password)
+                  && (saveType.HasFlag(SaveDataType.Username) || saveType.HasFlag(SaveDataType.EmailAddress)))
+                saveInfoBuilder.SetFlags(Android.Service.Autofill.SaveFlags.DelaySave);
+              responseBuilder.SetSaveInfo(saveInfoBuilder.Build());
             }
 
           }
@@ -457,11 +463,11 @@ namespace keepass2android.services.AutofillBase
         return;
       }
 
-      var parser = new StructureParser(this, structure);
-      var query = parser.ParseForSave();
       try
       {
-        HandleSaveRequest(parser, query);
+        var parser = new StructureParser(this, structure);
+        var query = parser.ParseForSave();
+        HandleSaveRequest(parser, query, GetUserNameFromEarlierScreens(request, query));
         callback.OnSuccess();
       }
       catch (Exception e)
@@ -471,7 +477,36 @@ namespace keepass2android.services.AutofillBase
 
     }
 
-    protected abstract void HandleSaveRequest(StructureParser parser, StructureParser.AutofillTargetId query);
+    /// <summary>
+    /// Returns the username if it was asked for on a screen before the last one of the same sign-in, or null.
+    /// </summary>
+    private string GetUserNameFromEarlierScreens(SaveRequest request, StructureParser.AutofillTargetId query)
+    {
+      foreach (var context in request.FillContexts.Reverse().Skip(1))
+      {
+        if (context.Structure == null)
+          continue;
+        try
+        {
+          var parser = new StructureParser(this, context.Structure);
+          if (!parser.ParseForSave().IsSameSignIn(query))
+            continue;
+          foreach (string hint in new[] { View.AutofillHintUsername, View.AutofillHintEmailAddress })
+          {
+            if (parser.ClientFormData.HintMap.TryGetValue(hint, out var field) && !string.IsNullOrEmpty(field.ValueToString()))
+              return field.ValueToString();
+          }
+        }
+        catch (Java.Lang.SecurityException)
+        {
+          Kp2aLog.Log("Ignoring earlier screen with several web domains");
+        }
+      }
+      return null;
+    }
+
+    /// <param name="earlierUserName">Username from an earlier screen of the same sign-in, or null.</param>
+    protected abstract void HandleSaveRequest(StructureParser parser, StructureParser.AutofillTargetId query, string earlierUserName);
 
 
     public override void OnConnected()

@@ -76,7 +76,7 @@ namespace keepass2android.services
                       e => ChooseForAutofillActivity.GetFilledAutofillFieldCollectionFromEntry(e, this));
     }
 
-    protected override void HandleSaveRequest(StructureParser parser, StructureParser.AutofillTargetId query)
+    protected override void HandleSaveRequest(StructureParser parser, StructureParser.AutofillTargetId query, string earlierUserName)
     {
       var intent = new Intent(this, typeof(SelectCurrentDbActivity));
       intent.SetFlags(ActivityFlags.NewTask | ActivityFlags.ClearTop | ActivityFlags.SingleTop);
@@ -86,9 +86,13 @@ namespace keepass2android.services
       foreach (var p in parser.ClientFormData.HintMap)
       {
         CommonUtil.logd(p.Key + " = " + p.Value.ValueToString());
-        outputFields.TryAdd(ChooseForAutofillActivity.GetKp2aKeyFromHint(p.Key), p.Value.ValueToString());
+        string value = p.Value.ValueToString();
+        if (!string.IsNullOrEmpty(value))
+          outputFields.TryAdd(ChooseForAutofillActivity.GetKp2aKeyFromHint(p.Key), value);
 
       }
+      if (!string.IsNullOrEmpty(earlierUserName))
+        outputFields.TryAdd(PwDefs.UserNameField, earlierUserName);
       if (!string.IsNullOrEmpty(query?.WebDomain))
       {
         outputFields.TryAdd(PwDefs.UrlField, query.WebDomain);
@@ -99,16 +103,11 @@ namespace keepass2android.services
         outputFields.TryAdd("AndroidApp1", query.PackageNameWithPseudoSchema);
       }
 
-      JSONObject jsonOutput = new JSONObject(outputFields);
-      var jsonOutputStr = jsonOutput.ToString();
-      intent.PutExtra(Strings.ExtraEntryOutputData, jsonOutputStr);
-
-      JSONArray jsonProtectedFields = new JSONArray(
-          (System.Collections.ICollection)new string[] { });
-      intent.PutExtra(Strings.ExtraProtectedFieldsList, jsonProtectedFields.ToString());
-
-      intent.PutExtra(AppTask.AppTaskKey, nameof(CreateEntryThenCloseTask));
-      intent.PutExtra(CreateEntryThenCloseTask.ShowUserNotificationsKey, "false");
+      new SaveLoginTask
+      {
+        AllFields = new JSONObject(outputFields).ToString(),
+        DomainIsUnverified = query?.IncompatiblePackageAndDomain == true
+      }.ToIntent(intent);
 
       StartActivity(intent);
 

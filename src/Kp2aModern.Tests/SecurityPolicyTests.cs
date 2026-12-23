@@ -240,5 +240,17 @@ namespace Kp2aModern.Tests
       Assert.Equal(encrypted, CleartextTransportPolicy.IsEncrypted(url));
       Assert.Equal(warns, CleartextTransportPolicy.ShouldWarnForUrl(url));
     }
+
+    [Theory]
+    [InlineData(false, false, true, false)] // locked by hand in the app: it closes
+    [InlineData(false, false, false, true)] // locked from the notification or by another part while it is not shown
+    [InlineData(false, true, true, true)]
+    [InlineData(false, true, false, true)]
+    [InlineData(true, false, true, true)]
+    [InlineData(true, false, false, true)]
+    public void AppClosesOnlyIfTheUserLockedItWhileLookingAtIt(bool byTimeout, bool byScreenOff, bool visible, bool returnsToUnlock)
+    {
+      Assert.Equal(returnsToUnlock, LockExitPolicy.ReturnsToUnlock(byTimeout, byScreenOff, visible));
+    }
   }
 }

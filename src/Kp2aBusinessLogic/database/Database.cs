@@ -209,6 +209,14 @@ namespace keepass2android
       return SearchHelper.SearchForUrl(this, url);
     }
 
+    /// <summary>
+    /// Returns the entries which may already contain a login for the given website or app. Not for suggesting logins.
+    /// </summary>
+    public List<PwEntry> FindEntriesOfSameSite(string url)
+    {
+      return SearchHelper.FindEntriesOfSameSite(this, url);
+    }
+
     public PwGroup SearchForUuid(String uuid)
     {
       PwGroup group = SearchHelper.SearchForUuid(this, uuid);

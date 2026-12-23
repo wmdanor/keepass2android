@@ -135,6 +135,19 @@ namespace Kp2aAutofillParserTest
         Assert.Equal(expectedHints.OrderBy(x => x), actualHints.OrderBy(x => x));
       }
     }
+
+    [Theory]
+    [InlineData("com.app", null, "com.app", null, true)]
+    [InlineData("com.app", "example.com", "com.app", "example.com", true)]
+    [InlineData("com.app", null, "com.app", "example.com", true)] // username in the app, password in a web view
+    [InlineData("com.app", "other.com", "com.app", "example.com", false)]
+    [InlineData("com.other", null, "com.app", null, false)]
+    public void UsernameIsOnlyTakenFromTheSameSignIn(string package1, string? domain1, string package2, string? domain2, bool expected)
+    {
+      var first = new StructureParserBase<TestInputField>.AutofillTargetId { PackageName = package1, WebDomain = domain1 };
+      var second = new StructureParserBase<TestInputField>.AutofillTargetId { PackageName = package2, WebDomain = domain2 };
+      Assert.Equal(expected, first.IsSameSignIn(second));
+    }
   }
 
   public class TestDalSourceTrustAll : IKp2aDigitalAssetLinksDataSource

@@ -814,6 +814,15 @@ namespace Kp2aAutofillParser
           return WebDomain ?? PackageNameWithPseudoSchema;
         }
       }
+
+      /// <summary>
+      /// True if both screens can be steps of the same sign-in: they are shown by the same app, and not for different websites.
+      /// </summary>
+      public bool IsSameSignIn(AutofillTargetId other)
+      {
+        return PackageName == other.PackageName
+               && (string.IsNullOrEmpty(WebDomain) || string.IsNullOrEmpty(other.WebDomain) || WebDomain == other.WebDomain);
+      }
     }
 
     public AutofillTargetId ParseForFill(AutofillView<FieldT> autofillView)
