@@ -87,7 +87,7 @@ jobs:
         if: steps.target.outputs.kind != ''
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.sha }}
+          # No ref: the default is modern-ui, and a bare commit SHA would leave out the tags the release notes need.
           fetch-depth: 50
           fetch-tags: true
           persist-credentials: false
