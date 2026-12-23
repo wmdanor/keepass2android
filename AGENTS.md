@@ -1,6 +1,6 @@
 # Agent Development Guide
 
-This is the Android app of **KeePassWM** ([`wmdanor/keepasswm-android`](https://github.com/wmdanor/keepasswm-android)), an unofficial fork of Keepass2Android. It was called KP2A Modern, in the repository `wmdanor/keepass2android`. Its companions are [`wmdanor/keepasswm-desktop`](https://github.com/wmdanor/keepasswm-desktop) and [`wmdanor/keepasswm-firefox`](https://github.com/wmdanor/keepasswm-firefox).
+This is the Android app of **KeePassWM** ([`wmdanor/keepasswm-android`](https://github.com/wmdanor/keepasswm-android)), an unofficial fork of Keepass2Android. It was called KP2A Modern, in the repository `wmdanor/keepass2android`. Its companions are [`wmdanor/keepasswm-desktop`](https://github.com/wmdanor/keepasswm-desktop) and [`wmdanor/keepasswm-extension`](https://github.com/wmdanor/keepasswm-extension).
 
 - Use **KeePassWM** in text the user sees, and for the package IDs (`io.github.wmdanor.keepasswm`, `io.github.wmdanor.keepasswm_nonet`), APK files and release tags. `src/keepass2android-app/modern/Branding.targets` puts the name into inherited texts during the build, so do not edit the upstream translations for it.
 - Keep the original names in the source code, project files, `KP2A_*` and `KeePassXC.*` database fields and the signing key folder `~/.config/kp2a-modern`. Changing them breaks compatibility and makes upstream merges harder.

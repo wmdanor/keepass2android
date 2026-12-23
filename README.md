@@ -41,7 +41,7 @@ KeePassWM was called KP2A Modern until version `1.17-modern.<N>`. Android treats
 | :--- | :--- |
 | **KeePassWM for Android** (this repository) | Opens your database on the phone, with autofill. |
 | [KeePassWM for Linux](https://github.com/wmdanor/keepasswm-desktop) | Manages the same database on the computer. A fork of KeePassXC. |
-| [KeePassWM for Firefox](https://github.com/wmdanor/keepasswm-firefox) | Fills logins in Firefox on the computer. It gets them from the desktop app. |
+| [KeePassWM for Firefox](https://github.com/wmdanor/keepasswm-extension) | Fills logins in Firefox on the computer. It gets them from the desktop app. |
 
 The phone and the computer share the database file, not an account. Put the file somewhere both can reach, such as your own server or a synced folder. Templates, favorites, custom field order, one-time codes and passkeys work in both apps.
 
