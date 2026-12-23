@@ -216,7 +216,7 @@ namespace keepass2android.services.Kp2aCredentialProvider
                     ?? (callingPackage != null ? $"{KeePass.AndroidAppScheme}{callingPackage}" : null);
           if (url != null)
           {
-            outputFields.TryAdd(PwDefs.UrlField, url);
+            outputFields.TryAdd(url.StartsWith(KeePass.AndroidAppScheme) ? "AndroidApp1" : PwDefs.UrlField, url);
           }
 
           outputFields.TryAdd(PwDefs.UserNameField, request.Id);

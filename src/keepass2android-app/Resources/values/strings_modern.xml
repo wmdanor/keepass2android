@@ -110,7 +110,14 @@
     <string name="modern_modified_label">Modified</string>
     <string name="modern_accessed_label">Accessed</string>
     <string name="modern_uuid_label">Entry UUID</string>
-    <string name="modern_additional_urls">Additional URLs</string>
+    <string name="modern_websites_and_apps">Websites &amp; Apps</string>
+    <string name="modern_link_website">Website</string>
+    <string name="modern_link_app">Android app</string>
+    <string name="modern_link_app_verified">Android app · verified for passkeys</string>
+    <string name="modern_link_hint">https://example.com or androidapp://com.example.app</string>
+    <string name="modern_link_remove">Remove website or app</string>
+    <string name="modern_link_invalid">\"%1$s\" is not a valid website address.</string>
+    <string name="modern_links_explanation">This login is also suggested on these websites and in these apps.</string>
     <string name="modern_open_full_view">Open Full View</string>
     <string name="modern_reveal_all">Reveal All Secrets</string>
     <string name="modern_hide_all">Hide All Secrets</string>
@@ -162,7 +169,7 @@
     <string name="modern_scan_qr_code">Scan QR Code</string>
     <string name="modern_totp_input_hint">Base32 secret or otpauth://totp/ URI</string>
     <string name="modern_add_custom_field">+ Add Custom Field</string>
-    <string name="modern_add_additional_url">+ Add Additional URL</string>
+    <string name="modern_add_link">+ Add Website or App</string>
     <string name="modern_attach_file">+ Attach File</string>
     <string name="modern_expires_label">Item expires</string>
     <string name="modern_save_label">Save</string>

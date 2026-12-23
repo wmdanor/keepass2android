@@ -254,12 +254,6 @@ namespace Kp2aModern.Tests
       };
       Assert.False(ModernTemplateSchema.TryValidateTemplateEdit(invalidEdit, out _, out var err));
       Assert.Contains(ModernTemplateSchema.Kp2aTemplateIdKey, err!);
-
-      Assert.Equal("URL 1", ModernTemplateSchema.FormatAdditionalUrlLabel("KP2A_URL_1"));
-      Assert.Equal("URL 12", ModernTemplateSchema.FormatAdditionalUrlLabel("KP2A_URL_12"));
-      Assert.Equal("Work", ModernTemplateSchema.FormatAdditionalUrlLabel("KP2A_URL_Work"));
-      Assert.Equal("URL", ModernTemplateSchema.FormatAdditionalUrlLabel("KP2A_URL_"));
-      Assert.Equal("URL", ModernTemplateSchema.FormatAdditionalUrlLabel(""));
     }
 
     [Fact]

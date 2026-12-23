@@ -135,4 +135,30 @@ Android Modern UI supports bootstrapping SFTP vault synchronization directly fro
 - **Zero-Disk-Persistence Invariant**: Private keys and passphrases never leave the encrypted `.kdbx` (never written to `user_keys/`, cache, or `SharedPreferences`). SFTP `key=vault:auto` or `key=vault:<ENTRY_UUID>` selectors resolve ephemeral `byte[]` identities from the unlocked `Database` into an isolated JSch session in memory and zero all key buffers immediately after handshake.
 - **Unlock-First Local Cache**: Opening a `key=vault:*` SFTP database always decrypts the local cached `.kdbx` first (preserving master password, key file, and hardware key credentials) and defers `SynchronizeCachedDatabase` until immediately after unlock. Locking the vault revokes access to vault SSH identities immediately.
 
+---
 
+## 8. Websites and Apps Linked to an Entry
+
+Both apps show the links of an entry in one **Websites & Apps** section, never as custom fields, and match them in the same way.
+
+**Entry fields.** All of them are read. Fields of links which didn't change are never renamed.
+
+| Field | Content | Written by |
+| :--- | :--- | :--- |
+| `URL` | Main website, sometimes `androidapp://<package>` | all |
+| `KP2A_URL` | Website | KeePassXC, for the first additional URL |
+| `KP2A_URL_<number>`, `KP2A_URL_<name>` | Website | Keepass2Android, KeePassXC |
+| `AndroidApp<number>` | `androidapp://<package>` | Keepass2Android |
+| `AndroidApp`, `AndroidApp_<number>` | Package name | KeePassDX, and passkeys in this fork |
+| `AndroidApp Signature`, `AndroidApp Signature_<number>` | Certificate fingerprints of that app | KeePassDX, and passkeys in this fork |
+
+**Writing**
+- A new website is saved as `KP2A_URL_<number>`, starting at 1, and a new app as `AndroidApp<number>` with `androidapp://<package>`.
+- When the links of an entry are edited, `KP2A_URL` gets a number, because older Keepass2Android versions show it as a custom field.
+- Only a verified app gets an `AndroidApp Signature`. It allows the app to use the entry's passkey, so it is removed together with the app and never kept for another one.
+
+**Matching**
+- Only these fields count, never titles, notes or other fields.
+- Hosts are read with the built-in URL parser (`System.Uri`, `QUrl`) and compared as a whole. A link is valid for its own host and for subdomains of it, but not for the parent domain. An address which the parser rejects never matches.
+- Package names are case-sensitive identifiers and compared as a whole.
+- KeePassXC also supports additional URLs with `*` or in quotes for an exact match. Android shows and keeps them, but a `*` in the host or a quoted URL never matches there. Paths are ignored on Android, because it only knows the domain.
