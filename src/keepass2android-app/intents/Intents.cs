@@ -41,6 +41,11 @@ namespace keepass2android
     public const String DatabaseLocked = "keepass2android." + AppNames.PackagePart + ".database_locked";
 
     /// <summary>
+    /// Extra of <see cref="DatabaseLocked"/>: true if the app should ask to unlock when it is next shown, false if it should close.
+    /// </summary>
+    public const String ExtraReturnToUnlock = "ReturnToUnlock";
+
+    /// <summary>
     /// Signals that the loaded data was updated, e.g. by reloading during sync. All UI elements should be refreshed.
     /// </summary>
     public const String DataUpdated = "keepass2android." + AppNames.PackagePart + ".data_updated";

@@ -19,6 +19,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Net;
 
 namespace keepass2android
 {
@@ -60,6 +61,29 @@ namespace keepass2android
 
       int dot = name.IndexOf('.');
       return _rules.Contains(name) || (dot > 0 && _rules.Contains("*" + name.Substring(dot)));
+    }
+
+    /// <summary>
+    /// Returns the part of a host which belongs to one owner, like proton.me for mail.proton.me. Returns null if there is
+    /// none: for public suffixes, intranet names and IP addresses.
+    /// </summary>
+    /// <param name="host">A lower-case ASCII host, as returned by <see cref="EntryLinkMatcher.GetHost"/>.</param>
+    public string? GetRegistrableDomain(string host)
+    {
+      if (IPAddress.TryParse(host, out _) || IsPublicSuffix(host))
+        return null;
+
+      for (string domain = host; ;)
+      {
+        int dot = domain.IndexOf('.');
+        if (dot < 0)
+          return null;
+        string parent = domain.Substring(dot + 1);
+        // Top-level domains which are not in the list are public suffixes too
+        if (parent.IndexOf('.') < 0 || IsPublicSuffix(parent))
+          return domain;
+        domain = parent;
+      }
     }
   }
 }

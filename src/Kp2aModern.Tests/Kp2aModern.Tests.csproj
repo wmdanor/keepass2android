@@ -44,6 +44,8 @@
     <Compile Include="..\keepass2android-app\modern\Core\EntryLinkFields.cs" Link="Core\EntryLinkFields.cs" />
     <Compile Include="..\keepass2android-app\modern\Core\EntryUrlPolicy.cs" Link="Core\EntryUrlPolicy.cs" />
     <Compile Include="..\keepass2android-app\modern\Core\TaskRemovalDetector.cs" Link="Core\TaskRemovalDetector.cs" />
+    <Compile Include="..\keepass2android-app\modern\Core\LockExitPolicy.cs" Link="Core\LockExitPolicy.cs" />
+    <Compile Include="..\keepass2android-app\modern\Core\SaveLoginPlan.cs" Link="Core\SaveLoginPlan.cs" />
     <Compile Include="..\keepass2android-app\modern\Core\MasterPasswordCheck.cs" Link="Core\MasterPasswordCheck.cs" />
     <Compile Include="..\keepass2android-app\modern\Core\MasterKeyChangePlan.cs" Link="Core\MasterKeyChangePlan.cs" />
     <Compile Include="..\keepass2android-app\modern\Core\CleartextTransportPolicy.cs" Link="Core\CleartextTransportPolicy.cs" />

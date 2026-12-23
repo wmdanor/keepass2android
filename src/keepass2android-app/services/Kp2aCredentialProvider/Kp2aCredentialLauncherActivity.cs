@@ -231,7 +231,7 @@ namespace keepass2android.services.Kp2aCredentialProvider
           );
           forwardIntent.PutExtra(Strings.ExtraProtectedFieldsList, jsonProtectedFields.ToString());
 
-          forwardIntent.PutExtra(AppTask.AppTaskKey, nameof(CreateEntryThenCloseTask));
+          forwardIntent.PutExtra(AppTask.AppTaskKey, nameof(SaveLoginTask));
           forwardIntent.PutExtra(CreateEntryThenCloseTask.ShowUserNotificationsKey, "false");
           StartChildActivityForResult(forwardIntent, CreateEntryRequestCode);
         }

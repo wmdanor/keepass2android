@@ -486,6 +486,23 @@ namespace keepass2android
       return uri?.Scheme == "otpauth";
     }
 
+    protected override void OnNewIntent(Intent intent)
+    {
+      base.OnNewIntent(intent);
+
+      // Android's save offer was accepted while the app was already open
+      if (AppTask.CreateFromIntent(intent) is not SaveLoginTask saveLoginTask)
+        return;
+
+      if (IsFinishing)
+      {
+        // Happens if the password screen was closed to deliver this intent, see OnActivityResult
+        StartActivity(new Intent(intent).SetFlags(ActivityFlags.NewTask));
+        return;
+      }
+      AppTask = saveLoginTask;
+    }
+
     protected override void OnStart()
     {
       base.OnStart();

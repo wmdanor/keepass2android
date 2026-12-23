@@ -80,6 +80,34 @@ namespace keepass2android
       return best;
     }
 
+    /// <summary>
+    /// Tells whether the entry belongs to the same app or to any subdomain of the same website, as mail.proton.me and
+    /// account.proton.me do. Use this only to recognize a login which is already saved. Which logins are suggested is
+    /// decided by <see cref="GetMatchScore"/>, which is stricter.
+    /// </summary>
+    public static bool IsSameSiteOrApp(string? query, IEnumerable<KeyValuePair<string, string>> fields, PublicSuffixList publicSuffixes)
+    {
+      var links = new List<KeyValuePair<string, string>>(fields);
+      if (GetMatchScore(query, links, publicSuffixes) > 0)
+        return true;
+
+      string trimmedQuery = (query ?? string.Empty).Trim();
+      string? queryHost = GetPackageName(trimmedQuery) == null ? GetHost(trimmedQuery) : null;
+      string? queryDomain = queryHost == null ? null : publicSuffixes.GetRegistrableDomain(queryHost);
+      if (queryDomain == null)
+        return false;
+
+      foreach (var field in links)
+      {
+        if (!IsLinkField(field.Key) || IsAppField(field.Key) || GetPackageName((field.Value ?? string.Empty).Trim()) != null)
+          continue;
+        string? host = GetHost(field.Value);
+        if (host != null && publicSuffixes.GetRegistrableDomain(host) == queryDomain)
+          return true;
+      }
+      return false;
+    }
+
     private static int GetHostScore(string queryHost, string? entryHost, PublicSuffixList publicSuffixes)
     {
       if (entryHost == null)
