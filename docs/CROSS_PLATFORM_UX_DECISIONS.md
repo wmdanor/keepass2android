@@ -157,6 +157,10 @@ Both apps show the links of an entry in one **Websites & Apps** section, never a
 - When the links of an entry are edited, `KP2A_URL` gets a number, because older Keepass2Android versions show it as a custom field.
 - Only a verified app gets an `AndroidApp Signature`. It allows the app to use the entry's passkey, so it is removed together with the app and never kept for another one.
 
+**Showing apps on Android**
+- An app is picked from the list of apps with a launcher icon. The manifest declares that query, so the app doesn't need `QUERY_ALL_PACKAGES`. An app from another device can be added by its full package name.
+- An app is shown with its icon and name, and always with its package name, because any app can use the name of another one. An app which isn't installed only has its package name.
+
 **Matching**
 - Only these fields count, never titles, notes or other fields.
 - Hosts are read with the built-in URL parser (`System.Uri`, `QUrl`) and compared as a whole. A link is valid for its own host and for subdomains of it, but not for the parent domain. An address which the parser rejects never matches.
