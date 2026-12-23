@@ -1,4 +1,8 @@
 using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Net.Http;
+using System.Threading.Tasks;
 using keepass2android.modern.Core;
 using Xunit;
 
@@ -13,6 +17,9 @@ namespace Kp2aModern.Tests
     [Theory]
     [InlineData("https://api.github.com/repos/wmdanor/keepass2android/releases?per_page=25", true)]
     [InlineData("https://api.github.com/repos/wmdanor/keepass2android/releases", true)]
+    [InlineData("https://api.github.com/repos/wmdanor/keepasswm-android/releases?per_page=25", true)]
+    [InlineData("https://api.github.com/repos/wmdanor/keepasswm-desktop/releases", false)]
+    [InlineData("https://api.github.com/repositories/1/releases", false)]
     [InlineData("http://api.github.com/repos/wmdanor/keepass2android/releases", false)]
     [InlineData("https://api.github.com/repos/other/keepass2android/releases", false)]
     [InlineData("https://api.github.com.evil.example/repos/wmdanor/keepass2android/releases", false)]
@@ -26,6 +33,8 @@ namespace Kp2aModern.Tests
 
     [Theory]
     [InlineData("https://github.com/wmdanor/keepass2android/releases/download/v1.17-wm.18/keepasswm-1.17-wm.18-arm64.apk", "v1.17-wm.18", "keepasswm-1.17-wm.18-arm64.apk", true)]
+    [InlineData("https://github.com/wmdanor/keepasswm-android/releases/download/v1.17-wm.18/keepasswm-1.17-wm.18-arm64.apk", "v1.17-wm.18", "keepasswm-1.17-wm.18-arm64.apk", true)]
+    [InlineData("https://github.com/attacker/keepasswm-android/releases/download/v1.17-wm.18/keepasswm-1.17-wm.18-arm64.apk", "v1.17-wm.18", "keepasswm-1.17-wm.18-arm64.apk", false)]
     [InlineData("http://github.com/wmdanor/keepass2android/releases/download/v1.17-wm.18/keepasswm-1.17-wm.18-arm64.apk", "v1.17-wm.18", "keepasswm-1.17-wm.18-arm64.apk", false)]
     [InlineData("https://github.com/attacker/keepass2android/releases/download/v1.17-wm.18/keepasswm-1.17-wm.18-arm64.apk", "v1.17-wm.18", "keepasswm-1.17-wm.18-arm64.apk", false)]
     [InlineData("https://github.com/wmdanor/keepass2android/releases/download/v1.17-wm.18/other.apk", "v1.17-wm.18", "keepasswm-1.17-wm.18-arm64.apk", false)]
@@ -42,6 +51,7 @@ namespace Kp2aModern.Tests
     [InlineData("https://objects.githubusercontent.com/github-production-release-asset-2e65be/1234", true)]
     [InlineData("https://github-releases.githubusercontent.com/1234/file.apk", true)]
     [InlineData("https://github.com/wmdanor/keepass2android/releases/download/pr-9/keepasswm-pr-9-arm64.apk", true)]
+    [InlineData("https://github.com/wmdanor/keepasswm-android/releases/download/pr-9/keepasswm-pr-9-arm64.apk", true)]
     [InlineData("https://github.com/evil/keepass2android/releases/download/pr-9/keepasswm-pr-9-arm64.apk", false)]
     [InlineData("https://raw.githubusercontent.com/wmdanor/keepass2android/modern-ui/a.apk", false)]
     [InlineData("http://release-assets.githubusercontent.com/github-production-release-asset/1234/abc", false)]
@@ -65,6 +75,73 @@ namespace Kp2aModern.Tests
     public void TrustedPublisherLogin_AllowsOnlyOwnerAndRepoActionsBot(string? login, bool expected)
     {
       Assert.Equal(expected, ModernReleaseUpdateHelper.IsTrustedPublisherLogin(login));
+    }
+
+    [Theory]
+    [InlineData("keepass2android", 2)]
+    [InlineData("keepasswm-android", 1)]
+    public async Task GetReleases_FindsTheRepositoryBeforeAndAfterItsRename(string currentName, int expectedRequests)
+    {
+      var requested = new List<Uri>();
+      using HttpResponseMessage resp = await ModernReleaseUpdateHelper.GetReleasesAsync(uri =>
+      {
+        Assert.True(ModernReleaseUpdateHelper.IsTrustedReleasesApiUri(uri));
+        requested.Add(uri);
+        bool found = uri.AbsolutePath == $"/repos/wmdanor/{currentName}/releases";
+        return Task.FromResult(new HttpResponseMessage(found ? HttpStatusCode.OK : HttpStatusCode.NotFound));
+      });
+
+      Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+      Assert.Equal(expectedRequests, requested.Count);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, 2)]
+    [InlineData(HttpStatusCode.TooManyRequests, 1)]
+    public async Task GetReleases_ReportsTheErrorWhenNoNameWorks(HttpStatusCode status, int expectedRequests)
+    {
+      int requests = 0;
+      using HttpResponseMessage resp = await ModernReleaseUpdateHelper.GetReleasesAsync(_ =>
+      {
+        requests++;
+        return Task.FromResult(new HttpResponseMessage(status));
+      });
+
+      Assert.Equal(status, resp.StatusCode);
+      Assert.Equal(expectedRequests, requests);
+    }
+
+    [Theory]
+    [InlineData("keepasswm-android", 1, 0)]
+    [InlineData("other-repository", 0, 1)]
+    public void ParseReleasesJson_AcceptsOnlyThisRepository(string repository, int accepted, int rejected)
+    {
+      string json = $$"""
+      [
+        {
+          "tag_name": "v1.17-wm.90",
+          "draft": false,
+          "prerelease": false,
+          "html_url": "https://github.com/wmdanor/{{repository}}/releases/tag/v1.17-wm.90",
+          "author": { "login": "github-actions[bot]" },
+          "body": "**Version:** `1.17-wm.90+298ba21` (Android build `25890`)",
+          "assets": [
+            {
+              "name": "keepasswm-1.17-wm.90-arm64.apk",
+              "size": 37724749,
+              "digest": "sha256:{{SampleShaA}}",
+              "browser_download_url": "https://github.com/wmdanor/{{repository}}/releases/download/v1.17-wm.90/keepasswm-1.17-wm.90-arm64.apk",
+              "uploader": { "login": "github-actions[bot]" }
+            }
+          ]
+        }
+      ]
+      """;
+
+      ModernReleaseCatalog catalog = ModernReleaseUpdateHelper.ParseReleasesJson(json);
+
+      Assert.Equal(accepted, catalog.StableReleases.Count);
+      Assert.Equal(rejected, catalog.RejectedCount);
     }
 
     [Fact]

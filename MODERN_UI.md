@@ -49,7 +49,7 @@ Once KeePassWM (`io.github.wmdanor.keepasswm`) is installed, you can update to t
 2. Switch between **Stable** (`v1.17-wm.<N>`) and **Previews (PR)** (`pr-<N>`) builds, then tap **Download & Install** / **Install Preview**.
 3. Optionally enable **Check for stable updates on launch** (throttled to at most once every 12 hours; checks stable releases only and never auto-installs).
 4. **Zero-third-party supply-chain verification:**
-   - Hardcoded solely to `github.com/wmdanor/keepass2android` over HTTPS using system CAs only (cleartext and user CAs blocked via `network_security_config.xml`), with strict redirect allowlisting to official GitHub release asset hosts.
+   - Hardcoded solely to this repository, under its current name `wmdanor/keepass2android` and its planned new name `wmdanor/keepasswm-android`, over HTTPS using system CAs only (cleartext and user CAs blocked via `network_security_config.xml`), with strict redirect allowlisting to official GitHub release asset hosts.
    - CI signing with `PERSONAL_KEYSTORE_BASE64` and release/PR-preview publishing are gated strictly to repository owner `wmdanor` (ephemeral CI keys are never published).
    - Before launching Android's package installer via a cache-scoped `FileProvider`, the app verifies the APK's SHA-256 digest against GitHub's release digest/checksums, confirms the package ID matches `io.github.wmdanor.keepasswm`, blocks downgrades, and verifies the APK's signing certificate SHA-256 **exactly matches** your installed personal signing key.
    - The strict offline edition (`io.github.wmdanor.keepasswm_nonet`) omits the updater, `INTERNET`, and `REQUEST_INSTALL_PACKAGES` entirely.

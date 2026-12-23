@@ -19,10 +19,13 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 
 namespace keepass2android.modern.Core
 {
@@ -77,22 +80,24 @@ namespace keepass2android.modern.Core
   /// <summary>
   /// Platform-independent supply-chain verifier and GitHub Releases parser for KeePassWM.
   /// Enforces a strict zero-third-party trust boundary: only HTTPS endpoints belonging to
-  /// GitHub and repository <c>wmdanor/keepass2android</c>, trusted publishers, verified SHA-256
+  /// GitHub and repository <c>wmdanor/keepasswm-android</c> (<c>keepass2android</c> before its rename),
+  /// trusted publishers, verified SHA-256
   /// digests, and exact signing-certificate equality with the installed personal APK.
   /// </summary>
   public static class ModernReleaseUpdateHelper
   {
     public const string TrustedRepositoryOwner = "wmdanor";
-    public const string TrustedRepositoryName = "keepass2android";
-    public const string TrustedRepositoryFullName = TrustedRepositoryOwner + "/" + TrustedRepositoryName;
+    /// <summary>The repository's name after and before its rename, in the order they are tried.</summary>
+    private static readonly string[] TrustedRepositories =
+    {
+      TrustedRepositoryOwner + "/keepasswm-android",
+      TrustedRepositoryOwner + "/keepass2android"
+    };
 
     public const string TrustedApiHost = "api.github.com";
     public const string TrustedWebHost = "github.com";
-    public const string TrustedReleasesApiPath = "/repos/" + TrustedRepositoryFullName + "/releases";
-    public const string TrustedReleasesApiUrl = "https://" + TrustedApiHost + TrustedReleasesApiPath + "?per_page=25";
-    public const string TrustedReleasesPageUrl = "https://" + TrustedWebHost + "/" + TrustedRepositoryFullName + "/releases";
-    public const string TrustedDownloadPathPrefix = "/" + TrustedRepositoryFullName + "/releases/download/";
-    public const string TrustedReleasePagePrefix = "https://" + TrustedWebHost + "/" + TrustedRepositoryFullName + "/releases/";
+    public static readonly IReadOnlyList<string> TrustedReleasesApiUrls =
+        TrustedRepositories.Select(repo => $"https://{TrustedApiHost}/repos/{repo}/releases?per_page=25").ToArray();
 
     public const long MaxApiResponseBytes = 2L * 1024 * 1024;
     public const long MaxApkBytes = 150L * 1024 * 1024;
@@ -155,7 +160,21 @@ namespace keepass2android.modern.Core
         return false;
       if (!string.Equals(uri.Host, TrustedApiHost, StringComparison.OrdinalIgnoreCase))
         return false;
-      return string.Equals(uri.AbsolutePath, TrustedReleasesApiPath, StringComparison.Ordinal);
+      return TrustedRepositories.Any(repo => uri.AbsolutePath == $"/repos/{repo}/releases");
+    }
+
+    /// <summary>Asks for the releases under each repository name until one of them exists.</summary>
+    public static async Task<HttpResponseMessage> GetReleasesAsync(Func<Uri, Task<HttpResponseMessage>> send)
+    {
+      foreach (string url in TrustedReleasesApiUrls.SkipLast(1))
+      {
+        HttpResponseMessage resp = await send(new Uri(url)).ConfigureAwait(false);
+        if (resp.StatusCode != HttpStatusCode.NotFound)
+          return resp;
+        resp.Dispose();
+      }
+
+      return await send(new Uri(TrustedReleasesApiUrls[^1])).ConfigureAwait(false);
     }
 
     public static bool IsTrustedInitialDownloadUri(Uri? uri, string expectedTag, string expectedAssetName)
@@ -177,13 +196,13 @@ namespace keepass2android.modern.Core
       if (!string.Equals(uri.Host, TrustedWebHost, StringComparison.OrdinalIgnoreCase))
         return false;
 
-      string expectedPath = TrustedDownloadPathPrefix + expectedTag + "/" + expectedAssetName;
       string actualPath = Uri.UnescapeDataString(uri.AbsolutePath);
       if (actualPath.Contains("..", StringComparison.Ordinal) || actualPath.Contains('\\'))
         return false;
 
-      return string.Equals(uri.AbsolutePath, expectedPath, StringComparison.Ordinal)
-          || string.Equals(actualPath, expectedPath, StringComparison.Ordinal);
+      return TrustedRepositories
+          .Select(repo => $"/{repo}/releases/download/{expectedTag}/{expectedAssetName}")
+          .Any(expectedPath => uri.AbsolutePath == expectedPath || actualPath == expectedPath);
     }
 
     public static bool IsTrustedDownloadRedirectUri(Uri? uri)
@@ -203,7 +222,8 @@ namespace keepass2android.modern.Core
         string decodedPath = Uri.UnescapeDataString(uri.AbsolutePath);
         if (decodedPath.Contains("..", StringComparison.Ordinal) || decodedPath.Contains('\\'))
           return false;
-        return uri.AbsolutePath.StartsWith(TrustedDownloadPathPrefix, StringComparison.Ordinal);
+        return TrustedRepositories.Any(repo =>
+            uri.AbsolutePath.StartsWith($"/{repo}/releases/download/", StringComparison.Ordinal));
       }
 
       return TrustedAssetCdnHosts.Contains(host);
@@ -296,7 +316,8 @@ namespace keepass2android.modern.Core
 
         string htmlUrl = TryGetString(rel, "html_url") ?? string.Empty;
         if (!string.IsNullOrEmpty(htmlUrl) &&
-            !htmlUrl.StartsWith(TrustedReleasePagePrefix, StringComparison.Ordinal))
+            !TrustedRepositories.Any(repo =>
+                htmlUrl.StartsWith($"https://{TrustedWebHost}/{repo}/releases/", StringComparison.Ordinal)))
         {
           rejected++;
           continue;
@@ -435,7 +456,9 @@ namespace keepass2android.modern.Core
           AssetDownloadUrl = parsedDownloadUri.AbsoluteUri,
           AssetSizeBytes = assetSize,
           ExpectedSha256Hex = expectedSha256,
-          ReleaseHtmlUrl = string.IsNullOrEmpty(htmlUrl) ? TrustedReleasesPageUrl : htmlUrl
+          ReleaseHtmlUrl = string.IsNullOrEmpty(htmlUrl)
+              ? $"https://{TrustedWebHost}/{TrustedRepositories[^1]}/releases" // GitHub redirects the old name
+              : htmlUrl
         };
 
         if (channel == ModernReleaseChannel.Stable)
