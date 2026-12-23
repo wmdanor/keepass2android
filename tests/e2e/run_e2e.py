@@ -1,0 +1,615 @@
+#!/usr/bin/env python3
+"""Black-box Android E2E test suite for KeePassWM Modern UI.
+
+Drives the real compiled KeePassWM APK on an Android emulator or device using
+only standard Android SDK `adb` + built-in `uiautomator` and Python's stdlib.
+All fixture data and credentials are 100% synthetic made-up values.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import sys
+import time
+import unittest
+from pathlib import Path
+from typing import Optional
+
+from adb_ui import (
+    AdbUiDevice,
+    UiNode,
+    detect_adb_serial,
+    find_fatal_crashes,
+    find_nodes,
+)
+
+# Synthetic made-up fixture credentials (matches tests/e2e/fixtures/e2e_test_vault.xml)
+FIXTURE_MASTER_PASSWORD = "e2e-test-master-pass"
+ALPHA_TITLE = "Alpha Login"
+ALPHA_USER = "alice@alpha.example.test"
+ALPHA_PASS = "Tr0ub4dor&Alpha99!Test"
+ALPHA_URL = "https://alpha.example.test/login"
+ALPHA_CUSTOM_KEY = "Recovery Hint"
+ALPHA_CUSTOM_VAL = "Synthetic blue oak 42"
+BETA_TITLE = "Beta Weak Login"
+GAMMA_TITLE = "Gamma Portal"
+WORK_FOLDER = "Work Apps"
+
+CREATED_TITLE = "Delta Created Entry"
+CREATED_USER = "dave@delta.example.test"
+CREATED_PASS = "DeltaE2ePass2026"
+CREATED_URL = "https://delta.example.test"
+EDITED_TITLE = "Delta Edited Entry"
+
+_TOTP_CODE_RE = re.compile(r"^\d{3}\s?\d{3}$")
+_TOTP_COUNTDOWN_RE = re.compile(r"^\d{1,2}s$")
+
+
+class E2EConfig:
+    serial: str = ""
+    package: str = "io.github.wmdanor.keepasswm"
+    apk_path: Optional[Path] = None
+    fixture_path: Path = Path(__file__).resolve().parent / "fixtures" / "e2e_test_vault.kdbx"
+    artifacts_dir: Path = Path("/tmp/keepasswm-e2e-artifacts")
+    skip_install: bool = False
+
+
+class KeePassWmAndroidE2ETests(unittest.TestCase):
+    """Ordered end-to-end user journey tests against the real built KeePassWM APK."""
+
+    device: AdbUiDevice
+    remote_vault_path: str
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.device = AdbUiDevice(
+            serial=E2EConfig.serial,
+            artifacts_dir=E2EConfig.artifacts_dir,
+        )
+        cls.device.prepare_for_tests()
+        cls.device.set_night_mode(False)
+
+        if not E2EConfig.skip_install:
+            if E2EConfig.apk_path is None or not E2EConfig.apk_path.is_file():
+                raise RuntimeError(f"APK file not found: {E2EConfig.apk_path}")
+            # -r reinstalls cleanly; -g grants runtime permissions (e.g. POST_NOTIFICATIONS on API 33+)
+            cls.device.adb("install", "-r", "-g", str(E2EConfig.apk_path), timeout=120.0)
+
+        cls.remote_vault_path = "/sdcard/Download/e2e_test_vault.kdbx"
+        cls.device.clear_logcat()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        try:
+            cls.device.set_night_mode(False)
+            logcat = cls.device.read_logcat()
+            (E2EConfig.artifacts_dir / "full_logcat.txt").write_text(
+                logcat[-262144:], encoding="utf-8"
+            )
+        except Exception:
+            pass
+
+    def _assert_no_fatal_crashes(self) -> None:
+        logcat = self.device.read_logcat()
+        crashes = find_fatal_crashes(logcat, E2EConfig.package)
+        self.assertEqual(
+            crashes,
+            [],
+            f"Detected fatal crash(es) in logcat for {E2EConfig.package}:\n" + "\n---\n".join(crashes),
+        )
+
+    def _push_fresh_fixture(self) -> None:
+        if not E2EConfig.fixture_path.is_file():
+            self.fail(f"Synthetic KDBX fixture missing: {E2EConfig.fixture_path}")
+        remote_dir = os.path.dirname(self.remote_vault_path)
+        self.device.shell("mkdir", "-p", remote_dir)
+        self.device.shell("rm", "-f", self.remote_vault_path, check=False)
+        self.device.adb("push", str(E2EConfig.fixture_path), self.remote_vault_path, timeout=30.0)
+        ls_out = self.device.shell("ls", "-l", self.remote_vault_path)
+        self.assertIn("e2e_test_vault.kdbx", ls_out)
+
+    def _open_fixture_via_system_file_picker(self) -> None:
+        """Opens e2e_test_vault.kdbx using the real Android SAF file picker flow."""
+        self.device.tap(
+            short_id="start_open_file",
+            timeout=15.0,
+            description="Open file... button on start screen",
+        )
+        self.device.tap(
+            text="System file picker",
+            timeout=15.0,
+            description="System file picker storage option",
+        )
+        time.sleep(1.0)
+        if find_nodes(self.device.dump_nodes(), text="Select the storage type"):
+            self.device.tap(
+                text="System file picker",
+                timeout=10.0,
+                description="Retry System file picker after activity settle",
+            )
+            time.sleep(1.0)
+        self.device.wait_until_gone(text="Select the storage type", timeout=10.0)
+
+        # Wait for Android DocumentsUI to appear
+        time.sleep(0.8)
+        nodes = self.device.dump_nodes()
+        file_nodes = find_nodes(nodes, text="e2e_test_vault.kdbx")
+        if not file_nodes:
+            # Navigate to Downloads via DocumentsUI drawer or root chips
+            roots_btn = find_nodes(nodes, content_desc="Show roots")
+            if roots_btn:
+                self.device.tap_node(roots_btn[0])
+                time.sleep(0.6)
+                nodes = self.device.dump_nodes()
+            dl_nodes = find_nodes(nodes, text="Downloads")
+            if dl_nodes:
+                self.device.tap_node(dl_nodes[0])
+                time.sleep(0.8)
+            else:
+                # Fallback: navigate into internal storage -> Download
+                storage_nodes = find_nodes(nodes, text_contains="sdk_gphone") or find_nodes(
+                    nodes, text_contains="Pixel"
+                )
+                if storage_nodes:
+                    self.device.tap_node(storage_nodes[0])
+                    time.sleep(0.6)
+                    self.device.tap(text="Download", timeout=8.0, description="Download folder")
+                    time.sleep(0.6)
+
+        self.device.tap(
+            text="e2e_test_vault.kdbx",
+            timeout=15.0,
+            description="e2e_test_vault.kdbx in Android system file picker",
+        )
+
+    def _unlock_on_password_screen(self, password: str, *, clear_first: bool = False) -> None:
+        pwd_edit = self.device.wait_for(
+            short_id="password_edit",
+            timeout=20.0,
+            description="PasswordActivity password_edit",
+        )
+        self.device.enter_text(pwd_edit, password, clear_first=clear_first)
+        self.device.tap(short_id="pass_ok", timeout=10.0, description="Unlock button (pass_ok)")
+
+    # ------------------------------------------------------------------
+    # Test 01: Clean cold launch -> start screen renders branded UI
+    # ------------------------------------------------------------------
+    def test_01_cold_launch_start_screen(self) -> None:
+        self.device.shell("pm", "clear", E2EConfig.package)
+        # Re-grant POST_NOTIFICATIONS after pm clear on Android 13+
+        self.device.shell(
+            "pm", "grant", E2EConfig.package, "android.permission.POST_NOTIFICATIONS", check=False
+        )
+        self.device.shell(
+            "monkey",
+            "-p",
+            E2EConfig.package,
+            "-c",
+            "android.intent.category.LAUNCHER",
+            "1",
+            timeout=30.0,
+        )
+
+        self.device.wait_for(
+            short_id="start_open_file",
+            timeout=25.0,
+            description="Start screen Open File button",
+        )
+        nodes = self.device.dump_nodes()
+        self.assertTrue(
+            find_nodes(nodes, short_id="start_create"),
+            "Expected start_create button on fresh launch screen",
+        )
+        self.assertTrue(
+            find_nodes(nodes, text_contains="KeePassWM"),
+            "Expected KeePassWM branding on start screen",
+        )
+        self.device.capture_screenshot("00_start_screen_light")
+        self._assert_no_fatal_crashes()
+
+    # ------------------------------------------------------------------
+    # Test 02: Open synthetic KDBX4 vault, reject bad password, then unlock
+    # ------------------------------------------------------------------
+    def test_02_open_and_unlock_fixture_vault(self) -> None:
+        self._push_fresh_fixture()
+        self._open_fixture_via_system_file_picker()
+
+        filename_node = self.device.wait_for(
+            short_id="filename",
+            timeout=20.0,
+            description="PasswordActivity filename display",
+        )
+        self.assertIn("e2e_test_vault.kdbx", filename_node.text)
+
+        # Negative check: wrong master password must keep the vault locked.
+        self._unlock_on_password_screen("wrong-password-000", clear_first=False)
+        time.sleep(1.5)
+        nodes_after_bad = self.device.dump_nodes()
+        self.assertFalse(
+            find_nodes(nodes_after_bad, short_id="modern_recycler_view"),
+            "Vault unexpectedly unlocked with a wrong master password",
+        )
+        # Dismiss any error dialog if one appeared, then confirm password_edit is still shown.
+        ok_btns = find_nodes(nodes_after_bad, text="OK", clickable=True)
+        if ok_btns:
+            self.device.tap_node(ok_btns[0])
+            time.sleep(0.3)
+
+        # Positive check: real synthetic master password unlocks ModernVaultActivity.
+        self._unlock_on_password_screen(FIXTURE_MASTER_PASSWORD, clear_first=True)
+
+        self.device.wait_for(
+            short_id="modern_recycler_view",
+            timeout=30.0,
+            description="ModernVaultActivity entry RecyclerView",
+        )
+        self.device.wait_for(
+            text=ALPHA_TITLE,
+            timeout=15.0,
+            description="Alpha Login entry in unlocked vault",
+        )
+        nodes = self.device.dump_nodes()
+        self.assertTrue(find_nodes(nodes, short_id="modern_bottom_nav"), "Bottom nav missing")
+        self.assertTrue(find_nodes(nodes, text=BETA_TITLE), f"{BETA_TITLE!r} not listed")
+        self.assertTrue(find_nodes(nodes, text=GAMMA_TITLE), f"{GAMMA_TITLE!r} not listed")
+
+        self.device.capture_screenshot("01_vault_items_light")
+        self._assert_no_fatal_crashes()
+
+    # ------------------------------------------------------------------
+    # Test 03: Quick Filter chips (Favorites / 2FA / All) & live search
+    # ------------------------------------------------------------------
+    def test_03_search_and_quick_filter_chips(self) -> None:
+        self.device.wait_for(short_id="modern_recycler_view", timeout=10.0)
+
+        # Filter by Favorites -> Alpha Login stays, Beta Weak Login disappears
+        self.device.tap(text="Favorites", timeout=10.0, description="Favorites chip")
+        self.device.wait_until_gone(text=BETA_TITLE, timeout=8.0)
+        self.device.wait_for(text=ALPHA_TITLE, timeout=8.0)
+
+        # Filter by 2FA -> Alpha Login stays (has TOTP), Beta Weak Login excluded
+        self.device.tap(text="2FA", timeout=10.0, description="2FA chip")
+        self.device.wait_until_gone(text=BETA_TITLE, timeout=8.0)
+        self.device.wait_for(text=ALPHA_TITLE, timeout=8.0)
+
+        # Back to All -> both Alpha Login and Beta Weak Login visible
+        self.device.tap(text="All", timeout=10.0, description="All chip")
+        self.device.wait_for(text=BETA_TITLE, timeout=8.0)
+        self.device.wait_for(text=ALPHA_TITLE, timeout=8.0)
+
+        # Search query filters list live
+        search_input = self.device.wait_for(short_id="modern_search_input", timeout=10.0)
+        self.device.enter_text(search_input, "Gamma", clear_first=False, hide_keyboard=True)
+        self.device.wait_until_gone(text=ALPHA_TITLE, timeout=8.0)
+        self.device.wait_for(text=GAMMA_TITLE, timeout=8.0)
+
+        # Clear search button restores full list
+        self.device.tap(short_id="btn_search_clear", timeout=10.0, description="Clear search button")
+        self.device.wait_for(text=ALPHA_TITLE, timeout=8.0)
+        self._assert_no_fatal_crashes()
+
+    # ------------------------------------------------------------------
+    # Test 04: Entry Detail — plain-text fields, masked password, live TOTP & copy
+    # ------------------------------------------------------------------
+    def test_04_entry_detail_totp_reveal_and_copy(self) -> None:
+        self.device.tap(text=ALPHA_TITLE, timeout=10.0, description="Open Alpha Login detail")
+        toolbar_title = self.device.wait_for(
+            short_id="detail_toolbar_title",
+            timeout=12.0,
+            description="ModernEntryActivity toolbar title",
+        )
+        self.assertEqual(toolbar_title.text, ALPHA_TITLE)
+
+        # Verify expected plain-text fields render and password is masked by default
+        nodes = self.device.dump_nodes()
+        self.assertTrue(
+            find_nodes(nodes, text=ALPHA_USER),
+            f"Expected username {ALPHA_USER!r} in entry detail",
+        )
+        self.assertFalse(
+            find_nodes(nodes, text_contains=ALPHA_PASS),
+            "Protected password must be masked by default in entry detail!",
+        )
+
+        # Verify live TOTP card is rendered with countdown (`<N>s`) and quick Copy 2FA action
+        self.assertTrue(
+            find_nodes(nodes, text="Copy 2FA"),
+            "Expected 'Copy 2FA' quick action button for TOTP entry",
+        )
+        countdown_nodes = find_nodes(
+            nodes, predicate=lambda n: bool(_TOTP_COUNTDOWN_RE.match(n.text.strip()))
+        )
+        self.assertTrue(countdown_nodes, "Expected live TOTP countdown badge (e.g. '24s')")
+
+        # Reveal TOTP code (first Reveal button belongs to the TOTP card above fields)
+        reveal_buttons = find_nodes(nodes, text="Reveal", clickable=True)
+        self.assertGreaterEqual(len(reveal_buttons), 1, "Expected Reveal button(s) on detail screen")
+        self.device.tap_node(reveal_buttons[0])
+        self.device.wait_for(
+            predicate=lambda n: bool(_TOTP_CODE_RE.match(n.text.strip())),
+            timeout=8.0,
+            description="Revealed 6-digit TOTP code",
+        )
+
+        # Tap 'Copy Username' quick action to exercise CopyToClipboardService without crash
+        self.device.tap(text="Copy Username", timeout=8.0, description="Copy Username quick action")
+        time.sleep(0.4)
+
+        # Scroll down to verify URL and custom field ('Recovery Hint' / 'Synthetic blue oak 42')
+        self.device.scroll_to_find(text=ALPHA_CUSTOM_VAL, max_swipes=3)
+        self.device.capture_screenshot("02_entry_detail_light")
+
+        # Return to vault list
+        self.device.tap(short_id="btn_detail_back", timeout=10.0, description="Entry detail Back")
+        self.device.wait_for(short_id="modern_recycler_view", timeout=12.0)
+        self._assert_no_fatal_crashes()
+
+    # ------------------------------------------------------------------
+    # Test 05: Create a new entry, save to KDBX, reopen, edit & save
+    # ------------------------------------------------------------------
+    def test_05_create_and_edit_entry_roundtrip(self) -> None:
+        self.device.tap(short_id="modern_fab_add", timeout=10.0, description="Add item FAB")
+        self.device.tap(
+            text="Login (Standard)",
+            timeout=10.0,
+            description="Login (Standard) template option",
+        )
+
+        title_edit = self.device.wait_for(
+            short_id="modern_edit_title",
+            timeout=12.0,
+            description="ModernEntryEditActivity title field",
+        )
+        self.device.enter_text(title_edit, CREATED_TITLE, clear_first=False, hide_keyboard=True)
+
+        # Fill primary login fields created inside modern_edit_fields_container
+        user_edit = self.device.wait_for(
+            predicate=lambda n: n.class_name == "android.widget.EditText"
+            and (n.text == "Username" or n.hint == "Username"),
+            timeout=8.0,
+            description="Entry edit Username EditText",
+        )
+        self.device.enter_text(user_edit, CREATED_USER, clear_first=False, hide_keyboard=True)
+
+        pass_edit = self.device.wait_for(
+            predicate=lambda n: n.class_name == "android.widget.EditText"
+            and (n.text == "Password" or n.hint == "Password"),
+            timeout=8.0,
+            description="Entry edit Password EditText",
+        )
+        self.device.enter_text(pass_edit, CREATED_PASS, clear_first=False, hide_keyboard=True)
+
+        url_edit = self.device.wait_for(
+            predicate=lambda n: n.class_name == "android.widget.EditText"
+            and (n.text == "URL" or n.hint == "URL"),
+            timeout=8.0,
+            description="Entry edit URL EditText",
+        )
+        self.device.enter_text(url_edit, CREATED_URL, clear_first=False, hide_keyboard=True)
+
+        # Save new entry
+        self.device.tap(short_id="btn_edit_save", timeout=10.0, description="Save new entry")
+
+        # Wait to return to ModernVaultActivity (or ModernEntryActivity -> back to vault)
+        self.device.wait_for(
+            text=CREATED_TITLE,
+            timeout=20.0,
+            description="Newly created entry visible after save",
+        )
+        nodes = self.device.dump_nodes()
+        if not find_nodes(nodes, short_id="detail_toolbar_title"):
+            self.device.tap(text=CREATED_TITLE, timeout=10.0, description="Open created entry")
+            self.device.wait_for(short_id="detail_toolbar_title", timeout=12.0)
+
+        # Verify persisted username on detail screen, then edit title
+        self.device.wait_for(text=CREATED_USER, timeout=10.0)
+        self.device.tap(short_id="btn_detail_edit", timeout=10.0, description="Edit created entry")
+
+        edit_title_node = self.device.wait_for(short_id="modern_edit_title", timeout=12.0)
+        self.device.enter_text(edit_title_node, EDITED_TITLE, clear_first=True, hide_keyboard=True)
+        self.device.tap(short_id="btn_edit_save", timeout=10.0, description="Save edited entry")
+
+        # Wait for save to settle and verify edited title appears in vault list
+        self.device.wait_for(text=EDITED_TITLE, timeout=20.0)
+        nodes = self.device.dump_nodes()
+        if find_nodes(nodes, short_id="btn_detail_back"):
+            self.device.tap(short_id="btn_detail_back", timeout=8.0)
+        self.device.wait_for(short_id="modern_recycler_view", timeout=12.0)
+        self.device.wait_for(text=EDITED_TITLE, timeout=12.0)
+        self._assert_no_fatal_crashes()
+
+    # ------------------------------------------------------------------
+    # Test 06: Browse tab drill-downs & Tools tab generator/health
+    # ------------------------------------------------------------------
+    def test_06_browse_and_tools_tabs(self) -> None:
+        # Switch to Browse tab
+        self.device.tap(short_id="nav_modern_browse", timeout=10.0, description="Browse tab")
+        time.sleep(0.6)
+        work_folder_node = self.device.scroll_to_find(text=WORK_FOLDER, max_swipes=4)
+
+        # Drill into 'Work Apps' folder -> Gamma Portal is listed, breadcrumb shown
+        self.device.tap_node(work_folder_node)
+        filter_label = self.device.wait_for(
+            short_id="modern_filter_label",
+            timeout=10.0,
+            description="Browse folder breadcrumb label",
+        )
+        self.assertIn(WORK_FOLDER, filter_label.text)
+        self.device.wait_for(text=GAMMA_TITLE, timeout=10.0)
+
+        # Re-tap Browse tab to reset back to Browse root
+        self.device.tap(short_id="nav_modern_browse", timeout=10.0, description="Re-tap Browse tab")
+        self.device.wait_until_gone(short_id="modern_filter_bar", timeout=8.0)
+
+        # Switch to Tools tab -> verify password generator, passphrase mode, and health card
+        self.device.tap(short_id="nav_modern_tools", timeout=10.0, description="Tools tab")
+        preview_random = self.device.wait_for(
+            short_id="modern_gen_preview",
+            timeout=10.0,
+            description="Tools password generator preview",
+        )
+        self.assertTrue(preview_random.text.strip(), "Generator preview should not be empty")
+        strength = self.device.wait_for(short_id="modern_gen_strength", timeout=8.0)
+        self.assertTrue(strength.text.strip(), "Generator strength pill should not be empty")
+
+        # Switch generator to Passphrase mode
+        self.device.tap(
+            short_id="btn_gen_mode_passphrase",
+            timeout=8.0,
+            description="Passphrase mode button",
+        )
+        time.sleep(0.4)
+        preview_passphrase = self.device.wait_for(short_id="modern_gen_preview", timeout=8.0)
+        self.assertNotEqual(
+            preview_passphrase.text,
+            preview_random.text,
+            "Switching to Passphrase mode should regenerate the preview",
+        )
+
+        self.device.capture_screenshot("03_tools_light")
+
+        # Return to Items tab
+        self.device.tap(short_id="nav_modern_items", timeout=10.0, description="Items tab")
+        self.device.wait_for(text=ALPHA_TITLE, timeout=12.0)
+        self._assert_no_fatal_crashes()
+
+    # ------------------------------------------------------------------
+    # Test 07: Dark mode theme switch smoke & screenshot capture
+    # ------------------------------------------------------------------
+    def test_07_dark_mode_theme_smoke(self) -> None:
+        self.device.set_night_mode(True)
+        time.sleep(1.5)
+        self.device.wait_for(
+            short_id="modern_recycler_view",
+            timeout=15.0,
+            description="ModernVaultActivity after Dark mode switch",
+        )
+        self.device.wait_for(text=ALPHA_TITLE, timeout=12.0)
+        self.device.capture_screenshot("04_vault_items_dark")
+
+        # Restore Light mode and verify app stays stable
+        self.device.set_night_mode(False)
+        time.sleep(1.5)
+        self.device.wait_for(
+            short_id="modern_recycler_view",
+            timeout=15.0,
+            description="ModernVaultActivity after restoring Light mode",
+        )
+        self._assert_no_fatal_crashes()
+
+    # ------------------------------------------------------------------
+    # Test 08: Lock vault clears access to entries
+    # ------------------------------------------------------------------
+    def test_08_lock_vault_clears_access(self) -> None:
+        self.device.tap(short_id="btn_lock_vault", timeout=10.0, description="Lock Vault button")
+        self.device.wait_until_gone(short_id="modern_recycler_view", timeout=15.0)
+
+        nodes = self.device.dump_nodes()
+        self.assertFalse(
+            find_nodes(nodes, text=ALPHA_TITLE),
+            "Vault entries must not remain visible after locking",
+        )
+        self.assertFalse(
+            find_nodes(nodes, text=EDITED_TITLE),
+            "Edited vault entries must not remain visible after locking",
+        )
+
+        # On emulators without a screen lock, QuickUnlock intentionally blocks password-based
+        # QuickUnlock and shows QuickUnlock_buttonCloseDb. Tapping it closes the database
+        # (App.Kp2a.Lock(false)) and exits the activity; relaunching must then require unlock.
+        close_db_btns = find_nodes(nodes, short_id="QuickUnlock_buttonCloseDb")
+        if close_db_btns:
+            self.device.capture_screenshot("05_quick_unlock_blocked")
+            self.device.tap_node(close_db_btns[0])
+            self.device.wait_until_gone(short_id="QuickUnlock_buttonCloseDb", timeout=12.0)
+            self.device.shell(
+                "monkey",
+                "-p",
+                E2EConfig.package,
+                "-c",
+                "android.intent.category.LAUNCHER",
+                "1",
+                timeout=30.0,
+            )
+            self.device.wait_for(
+                predicate=lambda n: n.short_id in ("password_edit", "start_open_file"),
+                timeout=20.0,
+                description="Locked screen (PasswordActivity or FileSelect) on relaunch after closing DB",
+            )
+            relaunch_nodes = self.device.dump_nodes()
+            self.assertFalse(
+                find_nodes(relaunch_nodes, short_id="modern_recycler_view"),
+                "Vault must remain locked after closing database and relaunching app",
+            )
+            self.assertFalse(
+                find_nodes(relaunch_nodes, text=ALPHA_TITLE),
+                "Vault entries must not be visible after relaunching locked app",
+            )
+        else:
+            # Either PasswordActivity or QuickUnlock form is shown
+            self.assertTrue(
+                find_nodes(nodes, short_id="password_edit")
+                or find_nodes(nodes, short_id="QuickUnlock_password")
+                or find_nodes(nodes, short_id="start_open_file"),
+                f"Expected a locked screen after locking vault; visible:\n{self.device.summarize_screen(nodes)}",
+            )
+
+        self.device.capture_screenshot("06_locked_screen")
+        self._assert_no_fatal_crashes()
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description="Run KeePassWM Android black-box E2E tests.")
+    parser.add_argument("--apk", type=Path, default=None, help="Path to built APK to install.")
+    parser.add_argument(
+        "--package",
+        default="io.github.wmdanor.keepasswm",
+        help="Target Android package ID (default: io.github.wmdanor.keepasswm).",
+    )
+    parser.add_argument(
+        "--fixture",
+        type=Path,
+        default=E2EConfig.fixture_path,
+        help="Path to synthetic .kdbx fixture.",
+    )
+    parser.add_argument(
+        "--serial",
+        default="",
+        help="ADB device serial (default: ANDROID_SERIAL or sole connected device).",
+    )
+    parser.add_argument(
+        "--artifacts-dir",
+        type=Path,
+        default=E2EConfig.artifacts_dir,
+        help="Directory for captured screenshots, XML dumps, and logcat.",
+    )
+    parser.add_argument(
+        "--skip-install",
+        action="store_true",
+        help="Skip `adb install` and run against an already-installed APK.",
+    )
+    args, unittest_args = parser.parse_known_args(argv)
+
+    E2EConfig.serial = args.serial or detect_adb_serial()
+    E2EConfig.package = args.package
+    E2EConfig.apk_path = args.apk
+    E2EConfig.fixture_path = args.fixture
+    E2EConfig.artifacts_dir = args.artifacts_dir
+    E2EConfig.skip_install = args.skip_install
+
+    print(
+        f"Running KeePassWM Android E2E suite on {E2EConfig.serial} "
+        f"(package={E2EConfig.package}, artifacts={E2EConfig.artifacts_dir})"
+    )
+
+    loader = unittest.TestLoader()
+    suite = loader.loadTestsFromTestCase(KeePassWmAndroidE2ETests)
+    runner = unittest.TextTestRunner(verbosity=2, failfast=True)
+    result = runner.run(suite)
+    return 0 if result.wasSuccessful() else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

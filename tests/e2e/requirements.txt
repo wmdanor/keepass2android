@@ -1,0 +1,7 @@
+# Pinned runtime dependency for tests/e2e/adb_ui.py.
+# Justification (AGENTS.md "Use Built-In and Proven Code First"):
+# Built-in `adb shell uiautomator dump` hardcodes `waitForIdle(1000, 10000)` in AOSP
+# and cannot dump screens with live 1-second TOTP countdown timers (ModernEntryActivity).
+# uiautomator2 (MIT license, openatx/uiautomator2) drives Android's UiAutomation API
+# via a lightweight `u2.jar` (`app_process`) with configurable idle timeout.
+uiautomator2==3.15.2
