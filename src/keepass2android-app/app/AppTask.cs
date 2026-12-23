@@ -1046,6 +1046,61 @@ namespace keepass2android
 
 
   /// <summary>
+  /// User accepted Android's offer to save a login. Before a new entry is created, <see cref="keepass2android.modern.SaveLoginActivity"/>
+  /// checks whether there is one already.
+  /// </summary>
+  public class SaveLoginTask : CreateEntryThenCloseTask
+  {
+    private const string DomainIsUnverifiedKey = "SaveLogin_DomainIsUnverified";
+
+    /// <summary>
+    /// True if the login was entered for a website in an app which is not known to belong to it. Then the app may lie about
+    /// the website, so the passwords of existing entries must not be replaced.
+    /// </summary>
+    public bool DomainIsUnverified { get; set; }
+
+    public override void Setup(Bundle b)
+    {
+      base.Setup(b);
+      DomainIsUnverified = b.GetBoolean(DomainIsUnverifiedKey, false);
+    }
+
+    public override IEnumerable<IExtra> Extras
+    {
+      get
+      {
+        foreach (var extra in base.Extras)
+          yield return extra;
+        yield return new BoolExtra { Key = DomainIsUnverifiedKey, Value = DomainIsUnverified };
+      }
+    }
+
+    /// <summary>Returns a field of the login, or an empty string.</summary>
+    public string GetField(string key)
+    {
+      return AllFields == null ? string.Empty : new Org.Json.JSONObject(AllFields).OptString(key, string.Empty) ?? string.Empty;
+    }
+
+    public override void LaunchFirstGroupActivity(Activity act)
+    {
+      keepass2android.modern.SaveLoginActivity.Launch(act, this);
+    }
+
+    public CreateEntryThenCloseTask ToCreateEntryTask()
+    {
+      return new CreateEntryThenCloseTask
+      {
+        Url = Url,
+        AllFields = AllFields,
+        ProtectedFieldsList = ProtectedFieldsList,
+        CustomData = CustomData,
+        Tags = Tags,
+        ShowUserNotifications = ShowUserNotifications
+      };
+    }
+  }
+
+  /// <summary>
   /// Navigate to a folder and open a Task (appear in SearchResult)
   /// </summary>
   public abstract class NavigateAndLaunchTask : AppTask

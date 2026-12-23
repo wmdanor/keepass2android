@@ -105,7 +105,9 @@ namespace keepass2android
 
       if (TimeoutHelper.CheckDbChanged(this, _ioc))
       {
-        TimeoutHelper.Lock(this, lockedByTimeout: TimedOutOnResume || App.Kp2a.QuickLocked);
+        // The user has just returned to this screen, so go back to the unlock or file selection screen and don't close the app.
+        // Locking by hand while the app is visible is handled in OnLockDatabase.
+        TimeoutHelper.Lock(this, lockedByTimeout: true);
         return;
       }
 
