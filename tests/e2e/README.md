@@ -11,7 +11,7 @@ Automated black-box UI end-to-end tests that install and drive the real built **
 
 ## Covered Flows
 1. **Cold launch start screen:** `pm clear` + launcher start verifies KeePassWM branding and `Open File` / `Create New Database` buttons render cleanly without crashing.
-2. **Open & unlock vault:** Pushes a fresh copy of `e2e_test_vault.kdbx` into app-owned external storage, opens it via `ACTION_VIEW`, verifies a wrong password keeps the vault locked, and unlocks with the synthetic master password into `ModernVaultActivity`.
+2. **Open & unlock vault:** Pushes a fresh copy of `e2e_test_vault.kdbx` to `/sdcard/Download/`, opens it via **Open file... → System file picker** (Android SAF), verifies a wrong password keeps the vault locked, and unlocks with the synthetic master password into `ModernVaultActivity`.
 3. **Quick filter chips & search:** Exercises `Favorites`, `2FA`, and `All` chips, live search filtering (`Gamma`), and search clear.
 4. **Entry detail, TOTP, masking & copy:** Verifies plain-text fields (`UserName`, custom field `Recovery Hint`), asserts the password is masked by default, reveals the live 6-digit TOTP code + countdown, and invokes `Copy Username` (`CopyToClipboardService`).
 5. **Create & edit entry round-trip:** Creates a new `Login (Standard)` entry via the FAB, saves to the `.kdbx` vault, reopens it, edits its title, saves again, and verifies persistence in the vault list.

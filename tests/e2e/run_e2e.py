@@ -77,9 +77,7 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
             # -r reinstalls cleanly; -g grants runtime permissions (e.g. POST_NOTIFICATIONS on API 33+)
             cls.device.adb("install", "-r", "-g", str(E2EConfig.apk_path), timeout=120.0)
 
-        cls.remote_vault_path = (
-            f"/storage/emulated/0/Android/data/{E2EConfig.package}/files/e2e_test_vault.kdbx"
-        )
+        cls.remote_vault_path = "/sdcard/Download/e2e_test_vault.kdbx"
         cls.device.clear_logcat()
 
     @classmethod
@@ -112,24 +110,50 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         ls_out = self.device.shell("ls", "-l", self.remote_vault_path)
         self.assertIn("e2e_test_vault.kdbx", ls_out)
 
-    def _launch_vault_open_intent(self) -> None:
-        self.device.shell("am", "force-stop", E2EConfig.package)
-        time.sleep(0.5)
-        out = self.device.shell(
-            "am",
-            "start",
-            "-W",
-            "-a",
-            "android.intent.action.VIEW",
-            "-d",
-            f"file://{self.remote_vault_path}",
-            "-t",
-            "application/octet-stream",
-            "-p",
-            E2EConfig.package,
-            timeout=30.0,
+    def _open_fixture_via_system_file_picker(self) -> None:
+        """Opens e2e_test_vault.kdbx using the real Android SAF file picker flow."""
+        self.device.tap(
+            short_id="start_open_file",
+            timeout=15.0,
+            description="Open file... button on start screen",
         )
-        self.assertNotIn("Error:", out, f"am start failed:\n{out}")
+        self.device.tap(
+            text="System file picker",
+            timeout=15.0,
+            description="System file picker storage option",
+        )
+
+        # Wait for Android DocumentsUI to appear
+        time.sleep(1.5)
+        nodes = self.device.dump_nodes()
+        file_nodes = find_nodes(nodes, text="e2e_test_vault.kdbx")
+        if not file_nodes:
+            # Navigate to Downloads via DocumentsUI drawer or root chips
+            roots_btn = find_nodes(nodes, content_desc="Show roots")
+            if roots_btn:
+                self.device.tap_node(roots_btn[0])
+                time.sleep(0.6)
+                nodes = self.device.dump_nodes()
+            dl_nodes = find_nodes(nodes, text="Downloads")
+            if dl_nodes:
+                self.device.tap_node(dl_nodes[0])
+                time.sleep(0.8)
+            else:
+                # Fallback: navigate into internal storage -> Download
+                storage_nodes = find_nodes(nodes, text_contains="sdk_gphone") or find_nodes(
+                    nodes, text_contains="Pixel"
+                )
+                if storage_nodes:
+                    self.device.tap_node(storage_nodes[0])
+                    time.sleep(0.6)
+                    self.device.tap(text="Download", timeout=8.0, description="Download folder")
+                    time.sleep(0.6)
+
+        self.device.tap(
+            text="e2e_test_vault.kdbx",
+            timeout=15.0,
+            description="e2e_test_vault.kdbx in Android system file picker",
+        )
 
     def _unlock_on_password_screen(self, password: str, *, clear_first: bool = False) -> None:
         pwd_edit = self.device.wait_for(
@@ -181,7 +205,7 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
     # ------------------------------------------------------------------
     def test_02_open_and_unlock_fixture_vault(self) -> None:
         self._push_fresh_fixture()
-        self._launch_vault_open_intent()
+        self._open_fixture_via_system_file_picker()
 
         filename_node = self.device.wait_for(
             short_id="filename",
