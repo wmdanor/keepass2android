@@ -19,7 +19,7 @@ usage() {
 Usage: scripts/dev/keystore.sh <command> [args]
 
 Commands:
-  ensure                 Create ~/.config/kp2a-modern/personal.keystore if missing and print SHA-256 fingerprint
+  ensure                 Create a new ~/.config/kp2a-modern/personal.keystore if missing and print SHA-256 fingerprint
   status                 Print existing keystore path and SHA-256 signing certificate fingerprint
   sync-github [repo]     Store the signing key in the repository's "release" environment, which only modern-ui
                          can use, and delete copies stored as repository secrets, which any branch can read
@@ -40,6 +40,22 @@ print_fingerprint() {
         -alias "$KEY_ALIAS" \
         -storepass:env KEYSTORE_PASS 2>/dev/null \
         | grep -E '^\s*(Owner:|SHA256:)' || true
+    if is_release_key; then
+        echo "This is the key which signs the KeePassWM releases."
+    else
+        echo "Warning: this is not the key which signs the KeePassWM releases. APKs signed with it cannot update an" >&2
+        echo "installed release, and releases cannot update them. Restore the release key from its backup to change that." >&2
+    fi
+}
+
+is_release_key() {
+    local fingerprint
+    fingerprint="$(KEYSTORE_PASS="$KEYSTORE_PASS" keytool -list -v \
+        -keystore "$KEYSTORE_PATH" \
+        -alias "$KEY_ALIAS" \
+        -storepass:env KEYSTORE_PASS 2>/dev/null \
+        | sed -n 's/^[[:space:]]*SHA256: //p' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+    [[ "$fingerprint" == "$(<"$REPO_ROOT/scripts/dev/signing-cert.sha256")" ]]
 }
 
 load_existing() {
@@ -72,6 +88,12 @@ ensure_keystore() {
         exit 1
     fi
 
+    if [[ ! -f "$KEYSTORE_PATH" && -f "$ENV_FILE" ]]; then
+        echo "Error: $ENV_FILE exists without $KEYSTORE_PATH; refusing to overwrite the password of a missing key." >&2
+        exit 1
+    fi
+
+    echo "No signing key found in $CFG_DIR. Creating a NEW one." >&2
     if command -v python3 >/dev/null 2>&1; then
         KEYSTORE_PASS="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
     elif command -v openssl >/dev/null 2>&1; then
@@ -120,13 +142,7 @@ detect_github_repo() {
 
 # Installed apps only accept updates signed with the same key, so never upload another one.
 require_release_key() {
-    local fingerprint
-    fingerprint="$(KEYSTORE_PASS="$KEYSTORE_PASS" keytool -list -v \
-        -keystore "$KEYSTORE_PATH" \
-        -alias "$KEY_ALIAS" \
-        -storepass:env KEYSTORE_PASS 2>/dev/null \
-        | sed -n 's/^[[:space:]]*SHA256: //p' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-    if [[ "$fingerprint" != "$(<"$REPO_ROOT/scripts/dev/signing-cert.sha256")" ]]; then
+    if ! is_release_key; then
         echo "Error: $KEYSTORE_PATH is not the key which signs the KeePassWM releases. Nothing was changed on GitHub." >&2
         exit 1
     fi
