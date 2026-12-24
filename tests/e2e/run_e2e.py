@@ -487,7 +487,15 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         self.device.capture_screenshot("02_long_message_dialog")
         self.device.tap(short_id="button1", timeout=6.0, description="Close whole message")
         self.device.wait_until_gone(short_id="message", timeout=6.0)
-        self.device.tap(content_desc=REMOVE_LINK, timeout=8.0, description="Remove the invalid link")
+        # The keyboard comes back with the link field and moves the button
+        time.sleep(1.5)
+        if self.device.is_ime_shown():
+            self.device.press_back()
+            time.sleep(0.5)
+        self._close_message()
+        button = self.device.tap(content_desc=REMOVE_LINK, timeout=8.0, description="Remove the invalid link")
+        nodes = self.device.dump_nodes()
+        self.assertFalse(find_nodes(nodes, content_desc=REMOVE_LINK), f"Link not removed by {button.bounds}")
 
     def _close_message(self) -> bool:
         buttons = find_nodes(self.device.dump_nodes(), short_id="snackbar_action")
