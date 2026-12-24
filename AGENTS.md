@@ -26,13 +26,19 @@ origin/main                   # Upstream Keepass2Android history (unchanged)
    - `Unit Tests & Regression Suite` (`.github/workflows/modern-ui-ci.yml`: `./scripts/dev/test.sh`)
    - `Build & Publish Personal arm64 APKs` (`.github/workflows/modern-ui.yml`: full arm64 `Net` + `NoNet` Android build, without the signing key. `.github/workflows/modern-ui-sign.yml` then signs the APKs and publishes the PR preview, or a versioned GitHub Release on `push` to `modern-ui`)
    - `security-audit/transparent-review` (`.github/workflows/security-audit-gate.yml` -> `scripts/dev/check-pr-security-audit.py`)
-3. **Transparent GitHub Security Audit requirement on every PR:**
-   - Before merging any PR into `modern-ui`, an authorized maintainer/auditor (`OWNER`, `MEMBER`, or `COLLABORATOR`) must post a public PR comment or PR review using the transparent format in [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md):
+3. **Cross-Agent Peer Review & Dual Transparent Security Audit requirement on every PR** (full protocol in [`docs/CROSS_AGENT_WORKFLOW.md`](docs/CROSS_AGENT_WORKFLOW.md)):
+   - Before a PR is ready for maintainer sign-off, it must have **both**:
+     1. An independent **blind peer code review** and **blind `## Security Audit`** (`Audit-Role: peer`) posted by a **non-author** agent provider.
+     2. An **author `## Security Audit`** (`Audit-Role: author`) produced by an **isolated sub-agent**, sealed unpublished via `python3 scripts/dev/check-pr-security-audit.py --seal` (stored in `wmdanor/keepasswm-agent-relay` under `sealed/<self>/`), pre-committed via `author_audit_commitment: sha256:<hex>`, and revealed verbatim **only after** the peer posts.
+   - Each audit comment (posted by an authorized `OWNER`, `MEMBER`, or `COLLABORATOR`, even when providers share the same GitHub account) must include the format in [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md):
      - Marker: `<!-- security-audit-report -->` (or `## Security Audit`)
      - Exact SHA: `Audited-Commit: <current PR head SHA>`
+     - Provider & Role: `Audited-By: <antigravity|claude|codex|human>` and `Audit-Role: <peer|author>` (two distinct providers required)
      - Verdict: `Audit-Status: PASS`
      - All 5 required audit sections: **Scope & Threat Surface**, **Secrets, Memory & Clipboard**, **Input Validation & UI Safety**, **Regression Verification**, and **Findings**
-   - **No stale approvals:** Pushing new commits to the PR changes `HEAD` and automatically invalidates prior audit comments until a new audit referencing the new SHA is posted.
+   - **Turn passing & review resolution:** Use `action-required:<claude|antigravity|human>` labels + hidden `<!-- agent-handoff:v1 ... -->` PR comments to pass turns. Every peer review comment and audit finding must be either addressed in code or replied to.
+   - **No stale approvals:** Pushing new commits to the PR changes `HEAD` and automatically invalidates prior audit comments until fresh dual audits referencing the new SHA are posted.
+   - **Maintainer owns final sign-off & merge:** Agents **never** merge PRs or cut releases. Once dual audits pass, all comments are addressed/replied, and CI is green, hand the PR to the maintainer (`action-required:human`) for preview APK testing and final merge.
 4. **Regression tests are mandatory:** Every new feature, security fix, or bug fix targeting `modern-ui` must include matching regression tests in [`src/Kp2aModern.Tests/`](src/Kp2aModern.Tests/) or [`src/Kp2aAutofillParser.Tests/`](src/Kp2aAutofillParser.Tests/) whenever core logic is touched, plus a verified Android APK build when app/UI code is modified.
 5. **Upstream hygiene:** Keep edits to existing upstream files minimal and isolated, never modify Classic manifests (`AndroidManifest_net.xml`, `AndroidManifest_nonet.xml`) with Modern placeholders, and never rewrite shared upstream history on `main`.
 
@@ -129,4 +135,4 @@ Choose in this order:
 - [ ] `./scripts/dev/security-hygiene.sh --base origin/modern-ui` and `python3 scripts/dev/check-pr-security-audit.py --self-test` pass cleanly.
 - [ ] `./scripts/dev/test.sh` passes (`Kp2aAutofillParser.Tests` + `Kp2aModern.Tests`) with matching regression tests for any core/logic changes.
 - [ ] Signed arm64 APK builds cleanly (`./scripts/dev/install.sh --net --build-only`) when Android app code or resources are modified.
-- [ ] All GitHub CI checks and a transparent PR Security Audit comment referencing the PR's current `HEAD` commit SHA (`security-audit/transparent-review`) are green.
+- [ ] All GitHub CI checks, independent peer code review (all comments addressed or replied to), and dual-provider PR Security Audits (`author` + `peer`, both `PASS` on current `HEAD`, `security-audit/transparent-review`) are green, with the PR handed to the maintainer (`action-required:human`) for preview APK testing and merge.
