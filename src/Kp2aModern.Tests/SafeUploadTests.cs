@@ -537,6 +537,37 @@ namespace Kp2aModern.Tests
     }
 
     [Fact]
+    public void EditSavedDuringAnUploadIsUploadedLater()
+    {
+      EditOffline("first");
+      _server.BeforeReplace = () =>
+      {
+        _server.BeforeReplace = () => { };
+        EditOffline("second");
+      };
+      Assert.True(Sync().Success);
+      Assert.Equal(new[] { "first", "shared" }, OnServer);
+      Assert.True(_app.Storage().HasLocalChanges(_app.Database.Ioc));
+
+      Assert.True(Sync().Success);
+      Assert.Equal(new[] { "first", "second", "shared" }, OnServer);
+      Assert.False(_app.Storage().HasLocalChanges(_app.Database.Ioc));
+    }
+
+    [Fact]
+    public void BrokenDownloadLeavesACompleteCache()
+    {
+      _server.Content = Text("from desktop", "shared");
+      _server.BreaksWhileReading = true;
+      using (var reader = new StreamReader(_app.Storage().OpenFileForRead(_app.Database.Ioc)))
+        Assert.Equal("shared", reader.ReadToEnd());
+
+      _server.BreaksWhileReading = false;
+      using (var reader = new StreamReader(_app.Storage().OpenFileForRead(_app.Database.Ioc)))
+        Assert.Equal("from desktop\nshared", reader.ReadToEnd());
+    }
+
+    [Fact]
     public void InterruptedSaveLeavesACompleteCache()
     {
       string cache = Directory.GetFiles(_folder, "*.cache", SearchOption.AllDirectories).Single();
@@ -690,6 +721,7 @@ namespace Kp2aModern.Tests
     {
       public byte[]? Content { get; set; }
       public Action BeforeReplace { get; set; } = () => { };
+      public bool BreaksWhileReading { get; set; }
 
       public static Server Create() => (Server)(object)Create<IServerStorage, Server>();
 
@@ -698,7 +730,8 @@ namespace Kp2aModern.Tests
         switch (method!.Name)
         {
           case nameof(IFileStorage.OpenFileForRead):
-            return new MemoryStream(Content ?? throw new FileNotFoundException());
+            byte[] data = Content ?? throw new FileNotFoundException();
+            return BreaksWhileReading ? new BrokenStream(data[..3]) : new MemoryStream(data);
           case nameof(IFileStorage.GetFileExtension):
             return "kdbx";
           case nameof(IFileStorage.GetDisplayName):
@@ -715,6 +748,15 @@ namespace Kp2aModern.Tests
           default:
             throw new NotSupportedException(method.Name);
         }
+      }
+    }
+
+    private sealed class BrokenStream(byte[] start) : MemoryStream(start)
+    {
+      public override int Read(byte[] buffer, int offset, int count)
+      {
+        int read = base.Read(buffer, offset, count);
+        return read > 0 ? read : throw new IOException("The connection broke");
       }
     }
 

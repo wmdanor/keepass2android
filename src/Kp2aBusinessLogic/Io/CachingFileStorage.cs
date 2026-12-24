@@ -453,22 +453,15 @@ namespace keepass2android.Io
     {
       //note: we might use the file version to check if it's already in the cache and if copying is required. 
       //However, this is safer.
-      string fileHash;
 
-      //open stream:
+      //read everything first, so that a broken connection does not damage the cache
+      MemoryStream data = new MemoryStream();
       using (Stream remoteFile = _cachedStorage.OpenFileForRead(ioc))
       {
-
-        using (HashingStreamEx cachedFile = new HashingStreamEx(File.Create(cachedFilePath), true, new SHA256Managed()))
-        {
-          MemUtil.CopyStream(remoteFile, cachedFile);
-          cachedFile.Close();
-          fileHash = MemUtil.ByteArrayToHexString(cachedFile.Hash);
-        }
+        MemUtil.CopyStream(remoteFile, data);
       }
 
-      //save hash in cache files:
-      File.WriteAllText(VersionFilePath(ioc), fileHash);
+      string fileHash = ReplaceCache(ioc, data.ToArray());
       File.WriteAllText(BaseVersionFilePath(ioc), fileHash);
       File.Delete(OwnVersionFilePath(ioc));
       return fileHash;
@@ -551,9 +544,8 @@ namespace keepass2android.Io
         remoteStream.Close();
         remoteTrans.CommitWrite();
       }
-      //success. Update base-version of cache:
+      //success. Update base-version of cache. The local version may be a newer one which was saved in the meantime.
       File.WriteAllText(BaseVersionFilePath(ioc), hash);
-      File.WriteAllText(VersionFilePath(ioc), hash);
     }
 
     /// <param name="expectedRemoteHash">see above</param>

@@ -78,7 +78,7 @@ namespace keepass2android.addons.OtpKeyProv
         UpdateRemoteFile(File.OpenRead(cachedFilePath),
                          ioc,
                          App.Kp2a.GetBooleanPreference(PreferenceKey.UseFileTransactions),
-                         GetBaseVersionHash(ioc)
+                         GetLocalVersionHash(ioc)
             );
 
         _cacheSupervisor.ResolvedCacheConflictByUsingRemote(ioc);
