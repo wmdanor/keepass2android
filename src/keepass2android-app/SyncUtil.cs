@@ -115,6 +115,8 @@ namespace keepass2android
       {
         keepass2android.modern.ModernSyncStatusTracker.ReportSyncFinished(database, success, message);
 
+        keepass2android.modern.OtherPasswordDialog.ShowIfNeeded(context, database, forceSynchronization);
+
         App.Kp2a.UiThreadHandler.Post(() =>
               {
                 if (!String.IsNullOrEmpty(message) && !keepass2android.modern.UiInterfacePreference.IsModern(App.Context))

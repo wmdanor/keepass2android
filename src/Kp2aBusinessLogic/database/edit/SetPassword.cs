@@ -49,8 +49,10 @@ namespace keepass2android
       DateTime previousMasterKeyChanged = pm.MasterKeyChanged;
       CompositeKey previousKey = pm.MasterKey;
 
-      pm.MasterKeyChanged = DateTime.Now;
+      pm.MasterKeyChanged = MasterKeyUtil.GetTimeOfChange(DateTime.UtcNow, previousMasterKeyChanged);
       pm.MasterKey = _newKey;
+      //another device may still upload a version with the previous key
+      _db.OtherVersion.RememberMasterKey(previousKey);
 
       // Save Database
       _operationFinishedHandler = new AfterSave(_app, previousKey, previousMasterKeyChanged, pm, operationFinishedHandler);

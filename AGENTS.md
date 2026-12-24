@@ -26,13 +26,21 @@ origin/main                   # Upstream Keepass2Android history (unchanged)
    - `Unit Tests & Regression Suite` (`.github/workflows/modern-ui-ci.yml`: `./scripts/dev/test.sh`)
    - `Build & Publish Personal arm64 APKs` (`.github/workflows/modern-ui.yml`: full arm64 `Net` + `NoNet` Android build, without the signing key. `.github/workflows/modern-ui-sign.yml` then signs the APKs and publishes the PR preview, or a versioned GitHub Release on `push` to `modern-ui`)
    - `security-audit/transparent-review` (`.github/workflows/security-audit-gate.yml` -> `scripts/dev/check-pr-security-audit.py`)
-3. **Transparent GitHub Security Audit requirement on every PR:**
-   - Before merging any PR into `modern-ui`, an authorized maintainer/auditor (`OWNER`, `MEMBER`, or `COLLABORATOR`) must post a public PR comment or PR review using the transparent format in [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md):
+3. **Risk-Scaled Cross-Agent Peer Review & Transparent Security Audit policy** (full protocol in [`docs/CROSS_AGENT_WORKFLOW.md`](docs/CROSS_AGENT_WORKFLOW.md)):
+   - **Full-risk PRs** (anything touching production code, passwords, encryption, sync, autofill, signing, CI, scripts, build/config files including inside test folders, or workflow/agent governance files anywhere in the tree) require **both**:
+     1. An independent **blind peer code review** and **blind `## Security Audit`** (`Audit-Role: peer`) posted by a **non-author** agent provider.
+     2. An **author `## Security Audit`** (`Audit-Role: author`) produced by an **isolated sub-agent**, sealed unpublished via `python3 scripts/dev/check-pr-security-audit.py --seal` (stored in `wmdanor/keepasswm-agent-relay` under `sealed/<self>/`), pre-committed via `author_audit_commitment: sha256:<hex>`, and revealed verbatim **only after** the peer posts.
+   - **Light PRs** (touching **only** documentation or allowlisted test source/fixture files, excluding governance and test build/config files) require **one independent `Audit-Role: peer` review/audit** from a non-author provider, paired with an authorized `<!-- agent-handoff:v1 ... -->` issue comment declaring `author: <provider>`.
+   - Each audit comment (posted as an issue comment by an authorized `OWNER`, `MEMBER`, or `COLLABORATOR`, even when providers share the same GitHub account) must include the format in [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md):
      - Marker: `<!-- security-audit-report -->` (or `## Security Audit`)
      - Exact SHA: `Audited-Commit: <current PR head SHA>`
+     - Provider & Role: `Audited-By: <antigravity|claude|codex|human>` and `Audit-Role: <peer|author>` (non-author peer required; two distinct providers in `full` mode)
      - Verdict: `Audit-Status: PASS`
      - All 5 required audit sections: **Scope & Threat Surface**, **Secrets, Memory & Clipboard**, **Input Validation & UI Safety**, **Regression Verification**, and **Findings**
-   - **No stale approvals:** Pushing new commits to the PR changes `HEAD` and automatically invalidates prior audit comments until a new audit referencing the new SHA is posted.
+   - **Severity & incremental round rules:** **Only High and Medium findings block a merge**; Low findings get a fix or short reply. In Round 2+, review only new commits and earlier findings, with one full check of the final commit.
+   - **Turn passing, trust boundary & limits:** Use `action-required:<claude|antigravity|human>` labels + hidden `<!-- agent-handoff:v1 ... -->` issue comments. Only trust handoffs/audits from `OWNER`/`MEMBER`/`COLLABORATOR`. After **3 failed checks**, continue only if every open High/Medium finding is new, undisputed, and fewer than the previous round (always stop after **5 failed checks**, or if a finding returns, agents disagree, or the count stops dropping; simplify code before re-patching if two checks in a row find problems in the same new code). Escalate to `action-required:human` with a short summary on stop or after **2 hours** with no handoff response.
+   - **No stale approvals:** Pushing new commits to the PR changes `HEAD` and automatically invalidates prior audit comments until fresh audits referencing the new SHA are posted.
+   - **Maintainer owns final sign-off & merge:** Agents **never** merge PRs or cut releases. Once ready, hand the PR to the maintainer (`action-required:human`) with one short summary (what changed, audit results, and what to test).
 4. **Regression tests are mandatory:** Every new feature, security fix, or bug fix targeting `modern-ui` must include matching regression tests in [`src/Kp2aModern.Tests/`](src/Kp2aModern.Tests/) or [`src/Kp2aAutofillParser.Tests/`](src/Kp2aAutofillParser.Tests/) whenever core logic is touched, plus a verified Android APK build when app/UI code is modified.
 5. **Upstream hygiene:** Keep edits to existing upstream files minimal and isolated, never modify Classic manifests (`AndroidManifest_net.xml`, `AndroidManifest_nonet.xml`) with Modern placeholders, and never rewrite shared upstream history on `main`.
 
@@ -80,9 +88,25 @@ Choose in this order:
 
 ---
 
+## Code Map
+
+`./scripts/dev/codemap.sh` looks up code in a local index, so you do not have to read whole files. It needs Node.js and npm. The index updates itself on each run.
+
+| Need | Command |
+| :--- | :--- |
+| Find the right lines in a large file | `./scripts/dev/codemap.sh outline src/keepass2android-app/modern/ModernVaultActivity.cs` |
+| Read one function with its callers and callees | `./scripts/dev/codemap.sh node <symbol>` |
+| See who calls a function, or what a change can affect | `./scripts/dev/codemap.sh callers <symbol>`, `./scripts/dev/codemap.sh impact <symbol>` |
+
+- Use `rg` to find the right area or any plain text. Use the map once you know a file or symbol name.
+- It misses some calls, such as those made by Android or from XML layouts. Before you rename or delete something, confirm with `rg`.
+
+---
+
 ## Architecture & Module Map
 
 - **`src/Kp2aModern.Core/`**: Platform-independent C# core logic shared across tests and Android (`ModernTemplateSchema`, `ModernVaultFilterEngine`, `PasswordHealthEvaluator`, `PassphraseGeneratorEngine`, `OtpUriHelper`, KDBX template & custom-field compatibility).
+- **`src/KeePassLib.Tests/`**: xUnit tests of database code which need the real KeePassLib classes, such as comparing and merging versions.
 - **`src/Kp2aModern.Tests/`**: xUnit regression suite for Modern Core, search syntax, template parsing, password/passphrase health, and KDBX compatibility.
 - **`src/keepass2android-app/modern/`**:
   - `ModernVaultActivity.cs`, `ModernVaultAdapters.cs`: 3-tab (`Items | Browse | Tools`) 1Password-style shell, quick filter chips, search IME handling, animated top-bar sync indicator (`ModernSyncStatusTracker.cs`), and tablet 2-pane layout.
@@ -112,6 +136,6 @@ Choose in this order:
 - [ ] Nothing hand-written duplicates a built-in or already-used library (see [Use Built-In and Proven Code First](#use-built-in-and-proven-code-first)); any exception or new dependency is justified in the PR description.
 - [ ] Changes are on a PR branch targeting protected `modern-ui` (never direct push).
 - [ ] `./scripts/dev/security-hygiene.sh --base origin/modern-ui` and `python3 scripts/dev/check-pr-security-audit.py --self-test` pass cleanly.
-- [ ] `./scripts/dev/test.sh` passes (`Kp2aAutofillParser.Tests` + `Kp2aModern.Tests`) with matching regression tests for any core/logic changes.
+- [ ] `./scripts/dev/test.sh` passes (`Kp2aAutofillParser.Tests` + `KeePassLib.Tests` + `Kp2aModern.Tests`) with matching regression tests for any core/logic changes.
 - [ ] Signed arm64 APK builds cleanly (`./scripts/dev/install.sh --net --build-only`) when Android app code or resources are modified.
-- [ ] All GitHub CI checks and a transparent PR Security Audit comment referencing the PR's current `HEAD` commit SHA (`security-audit/transparent-review`) are green.
+- [ ] All GitHub CI checks, independent peer code review (all comments addressed or replied to), and required PR Security Audit(s) (`peer` in `light` mode, or `author` + `peer` in `full` mode, `PASS` on current `HEAD`, `security-audit/transparent-review`) are green, with the PR handed to the maintainer (`action-required:human`) for preview APK testing and merge.

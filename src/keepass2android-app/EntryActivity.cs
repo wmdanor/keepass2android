@@ -1403,7 +1403,8 @@ namespace keepass2android
       {
         try
         {
-          var fileStorage = _app.GetFileStorage(_targetIoc);
+          //not to the cache, which would only keep the file for a later synchronization
+          var fileStorage = _app.GetFileStorage(_targetIoc, false);
           if (fileStorage is IOfflineSwitchable)
           {
             ((IOfflineSwitchable)fileStorage).IsOffline = false;

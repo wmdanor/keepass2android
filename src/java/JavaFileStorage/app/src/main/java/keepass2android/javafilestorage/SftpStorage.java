@@ -35,6 +35,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.Vector;
 
 import com.jcraft.jsch.Channel;
@@ -52,6 +53,7 @@ import com.jcraft.jsch.UserInfo;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.util.Log;
 
@@ -115,6 +117,8 @@ public class SftpStorage extends JavaFileStorageBase {
 
 	private static final String TAG = "KP2AJFS";
 	private static final String THREAD_TAG = TAG + "[thread]";
+	private static final Object UPLOAD_LOCK = new Object();
+	private static final int SERVER_ALIVE_INTERVAL_MS = 30_000;
 	private JSch jsch;
 	private volatile VaultSshIdentityProvider _vaultSshIdentityProvider;
 
@@ -234,40 +238,39 @@ public class SftpStorage extends JavaFileStorageBase {
 	@Override
 	public void uploadFile(String path, byte[] data, boolean writeTransactional)
 			throws Exception {
+		// Writing directly to the file could leave an incomplete one, so do not offer it, whatever the settings say
+		replaceFile(path, data, null);
+	}
 
+	/**
+	 * Replaces the file in one step, if the file on the server is still the expected one.
+	 *
+	 * @param expectedSha256 hex SHA-256 of the file on the server, empty if there must not be a file,
+	 *                       or null to replace whatever is there
+	 * @return false if another device changed the file. It is not replaced then.
+	 */
+	@SuppressWarnings("unused") // Exposed by JavaFileStorageBindings
+	public boolean replaceFile(String path, byte[] data, String expectedSha256) throws Exception {
 		ConnectionInfo cInfo = splitStringToConnectionInfo(path);
 		ChannelSftp c = init(cInfo);
 		try {
-			InputStream in = new ByteArrayInputStream(data);
-			String targetPath = cInfo.localPath;
-			if (writeTransactional)
-			{
-				//upload to temporary location:
-				String tmpPath = targetPath + ".tmp";
-				c.put(in, tmpPath);
-				//remove previous file:
-				try
-				{
-					c.rm(targetPath);
-				}
-				catch (SftpException e)
-				{
-					//ignore. Can happen if file didn't exist before
-				}
-				//rename tmp to target path:
-				c.rename(tmpPath, targetPath);
+			// One at a time, because all uploads of this device use the same temporary name
+			synchronized (UPLOAD_LOCK) {
+				return SftpReplace.replace(c, cInfo.localPath, data, getUploadId(), expectedSha256);
 			}
-			else
-			{
-				c.put(in, targetPath);
-			}
-
+		} finally {
 			tryDisconnect(c);
-		} catch (Exception e) {
-			tryDisconnect(c);
-			throw e;
 		}
+	}
 
+	private String getUploadId() {
+		SharedPreferences prefs = _appContext.getSharedPreferences("sftp_storage", Context.MODE_PRIVATE);
+		String id = prefs.getString("upload_id", null);
+		if (id == null) {
+			id = UUID.randomUUID().toString().substring(0, 13);
+			prefs.edit().putString("upload_id", id).commit();
+		}
+		return id;
 	}
 
 	@Override
@@ -659,6 +662,8 @@ public class SftpStorage extends JavaFileStorageBase {
 		} else {
 			session.connect();
 		}
+		// End a session whose server stopped answering, so that it does not block the next uploads
+		session.setServerAliveInterval(SERVER_ALIVE_INTERVAL_MS);
 	}
 
 	private void sessionConfigure(Session session, ConnectionInfo cInfo) {

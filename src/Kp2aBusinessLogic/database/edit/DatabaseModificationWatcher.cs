@@ -35,14 +35,19 @@ public class BackgroundDatabaseModificationLocker(IKp2aApp app) : IDatabaseModif
   {
     while (true)
     {
-      if (app.DatabasesBackgroundModificationLock.TryEnterWriteLock(TimeSpan.FromSeconds(0.1)))
-      {
-        break;
-      }
+      bool isLocked = app.DatabasesBackgroundModificationLock.TryEnterWriteLock(TimeSpan.FromSeconds(0.1));
 
+      //also check this with the lock: an interrupted operation must not modify anything
       if (Java.Lang.Thread.Interrupted())
       {
+        if (isLocked)
+          app.DatabasesBackgroundModificationLock.ExitWriteLock();
         throw new InterruptedException();
+      }
+
+      if (isLocked)
+      {
+        break;
       }
     }
   }

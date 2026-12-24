@@ -141,7 +141,7 @@ namespace keepass2android.Utils
       ShowSnackbarNow(queuedMessages.First());
       queuedMessages.RemoveAt(0);
 
-      if (!queuedMessages.Any())
+      if (queuedMessages.Any())
       {
         new Handler().PostDelayed(() => { ShowNextSnackbar(); }, (long)chainingTime.TotalMilliseconds);
       }
@@ -149,10 +149,13 @@ namespace keepass2android.Utils
 
     private void ShowSnackbarNow(Message message)
     {
-      snackbar = Snackbar
-          .Make(AnchorView, message.Text,
-              Snackbar.LengthLong);
-      snackbar.SetTextMaxLines(10);
+      if (Looper.MainLooper is { } mainLooper && !mainLooper.Equals(Looper.MyLooper()))
+      {
+        new Handler(mainLooper).Post(() => ShowSnackbarNow(message));
+        return;
+      }
+
+      snackbar = keepass2android.modern.ModernMessageBar.Make(AnchorView, message);
       if ((int)Build.VERSION.SdkInt >= 23)
       {
         //resolve from the anchor view's context (the activity), so the dynamic color overlay applies
@@ -161,16 +164,19 @@ namespace keepass2android.Utils
         {
           snackbar.SetBackgroundTint(ActivityDesign.GetThemeColor(context, Resource.Attribute.colorErrorContainer));
           snackbar.SetTextColor(ActivityDesign.GetThemeColor(context, Resource.Attribute.colorOnErrorContainer));
+          snackbar.SetActionTextColor(ActivityDesign.GetThemeColor(context, Resource.Attribute.colorOnErrorContainer));
         }
         else if (message.Severity == MessageSeverity.Warning)
         {
           snackbar.SetBackgroundTint(ActivityDesign.GetThemeColor(context, Resource.Attribute.colorSurfaceInverse));
           snackbar.SetTextColor(ActivityDesign.GetThemeColor(context, Resource.Attribute.colorOnSurfaceInverse));
+          snackbar.SetActionTextColor(ActivityDesign.GetThemeColor(context, Resource.Attribute.colorOnSurfaceInverse));
         }
         else
         {
           snackbar.SetBackgroundTint(ActivityDesign.GetThemeColor(context, Resource.Attribute.colorSecondaryContainer));
           snackbar.SetTextColor(ActivityDesign.GetThemeColor(context, Resource.Attribute.colorOnSecondaryContainer));
+          snackbar.SetActionTextColor(ActivityDesign.GetThemeColor(context, Resource.Attribute.colorOnSecondaryContainer));
         }
       }
 

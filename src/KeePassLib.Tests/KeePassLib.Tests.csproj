@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>annotations</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\KeePassLib2Android\**\*.cs" Exclude="..\KeePassLib2Android\bin\**;..\KeePassLib2Android\obj\**;..\KeePassLib2Android\Kp2aLog.cs;..\KeePassLib2Android\Utility\GfxUtil.cs" LinkBase="KeePassLib" />
+    <Compile Include="..\Kp2aBusinessLogic\database\DatabaseComparison.cs" Link="DatabaseComparison.cs" />
+    <Compile Include="..\Kp2aBusinessLogic\database\MasterKeyUtil.cs" Link="MasterKeyUtil.cs" />
+  </ItemGroup>
+
+</Project>

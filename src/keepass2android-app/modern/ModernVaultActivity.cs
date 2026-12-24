@@ -1020,6 +1020,8 @@ namespace keepass2android.modern
         return;
       }
 
+      OtherPasswordDialog.ShowIfNeeded(this, App.Kp2a.CurrentDb, false);
+
       if (App.Kp2a.CurrentDb == null || !App.Kp2a.DatabaseIsUnlocked)
       {
         Finish();

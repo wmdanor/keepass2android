@@ -5,6 +5,8 @@ namespace Android.Content
 {
   public class Context
   {
+    public Java.IO.File CacheDir { get; init; } = null!;
+    public Java.IO.File FilesDir { get; init; } = null!;
   }
 }
 
@@ -13,6 +15,10 @@ namespace keepass2android
   internal static class Kp2aLog
   {
     public static void Log(string message)
+    {
+    }
+
+    public static void LogUnexpectedError(Exception e)
     {
     }
   }

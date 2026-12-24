@@ -50,8 +50,12 @@ namespace keepass2android.addons.OtpKeyProv
       _cacheSupervisor = cacheSupervisor;
     }
 
+    //these files are never synchronized later, so always use the source file
+    protected override bool KeepOwnVersionUntilSynchronized => false;
+
     protected override Stream OpenFileForReadWithConflict(IOConnectionInfo ioc, string cachedFilePath)
     {
+      string localVersion = GetLocalVersionHash(ioc);
       OtpInfo remoteOtpInfo, localOtpInfo;
       //load both files
       XmlSerializer xs = new XmlSerializer(typeof(OtpInfo));
@@ -75,7 +79,7 @@ namespace keepass2android.addons.OtpKeyProv
         UpdateRemoteFile(File.OpenRead(cachedFilePath),
                          ioc,
                          App.Kp2a.GetBooleanPreference(PreferenceKey.UseFileTransactions),
-                         GetBaseVersionHash(ioc)
+                         GetLocalVersionHash(ioc)
             );
 
         _cacheSupervisor.ResolvedCacheConflictByUsingRemote(ioc);
@@ -83,7 +87,7 @@ namespace keepass2android.addons.OtpKeyProv
       else
       {
         //overwrite the local file:
-        UpdateCacheFromRemote(ioc, cachedFilePath);
+        UpdateCacheFromRemote(ioc, localVersion);
         _cacheSupervisor.ResolvedCacheConflictByUsingLocal(ioc);
       }
 

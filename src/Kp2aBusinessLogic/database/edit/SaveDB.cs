@@ -24,6 +24,7 @@ using Android.OS;
 using Android.Preferences;
 using Java.Lang;
 using KeePassLib;
+using KeePassLib.Keys;
 using KeePassLib.Serialization;
 using KeePassLib.Utility;
 using keepass2android.Io;
@@ -53,6 +54,17 @@ namespace keepass2android
     /// stream for reading the data from the original file. If this is set to a non-null value, we know we need to sync
     /// </summary>
     private readonly Stream _streamForOrigFile;
+
+    /// <summary>
+    /// Hash of the original file which is merged or which the user decided to overwrite
+    /// </summary>
+    private string _origFileHash;
+
+    /// <summary>
+    /// True if the changes were only saved to the cache because another device changed the original file
+    /// in the meantime. Another synchronization is required then.
+    /// </summary>
+    public bool OrigFileChangedDuringSave { get; private set; }
 
     private Java.Lang.Thread _workerThread;
 
@@ -157,8 +169,11 @@ namespace keepass2android
           if (hasHashChanged)
           {
             Kp2aLog.Log("Conflict. " + hasStreamForOrigFile + " " + hasChangeFast + " " + hasHashChanged);
+            if (_streamForOrigFile is MemoryStream origFile)
+              _origFileHash = CalculateHash(origFile);
 
-            bool alwaysMerge = (PreferenceManager.GetDefaultSharedPreferences(Application.Context)
+            //A synchronization always merges. It may run in the background, and overwriting would lose the other changes.
+            bool alwaysMerge = hasStreamForOrigFile || (PreferenceManager.GetDefaultSharedPreferences(Application.Context)
                 .GetBoolean("AlwaysMergeOnConflict", false));
 
             if (alwaysMerge)
@@ -191,7 +206,14 @@ namespace keepass2android
                   //cancel 
                   (sender, args) =>
                   {
-                    RunInWorkerThread(() => Finish(false));
+                    //also called if the app is locked completely before the user answers
+                    bool isLocked = !_app.OpenDatabases.Any(db => db.Ioc.IsSameFileAs(ioc));
+                    RunInWorkerThread(() =>
+                    {
+                      if (isLocked)
+                        KeepChangesAfterLock(fileStorage, ioc);
+                      Finish(false);
+                    });
                   }
                   );
             }
@@ -229,19 +251,18 @@ namespace keepass2android
 
     private void FinishWithSuccess()
     {
-      if (requiresSubsequentSync)
+      //a synchronization which called us repeats itself
+      if (requiresSubsequentSync || (OrigFileChangedDuringSave && _streamForOrigFile == null))
       {
         var syncTask = new SynchronizeCachedDatabase(_app, _db, new ActionOnOperationFinished(_app,
             (success, message, context) =>
             {
-              if (!System.String.IsNullOrEmpty(message))
-                _app.ShowMessage(context, message, success ? MessageSeverity.Info : MessageSeverity.Error);
-
+              _app.OnSyncAfterSaveFinished(context, _db, success, message);
             }), new BackgroundDatabaseModificationLocker(_app)
         );
         OperationRunner.Instance.Run(_app, syncTask);
       }
-      else
+      else if (!OrigFileChangedDuringSave)
       {
         _db.LastSyncTime = DateTime.Now;
 
@@ -269,6 +290,15 @@ namespace keepass2android
       try
       {
         MergeIn(fileStorage, ioc);
+      }
+      catch (InvalidCompositeKeyException) when (_streamForOrigFile == null && fileStorage is CachingFileStorage)
+      {
+        //Another device changed the master key. Save to the cache only, the synchronization afterwards asks for the key.
+        var cachingFileStorage = (CachingFileStorage)fileStorage;
+        cachingFileStorage.IsOffline = true;
+        cachingFileStorage.WarnWhenSaveToRemoteFails = false;
+        _origFileHash = null;
+        requiresSubsequentSync = true;
       }
       finally
       {
@@ -325,17 +355,15 @@ namespace keepass2android
     {
       StatusLogger.UpdateSubMessage(_app.GetResourceString(UiStringKey.SynchronizingDatabase));
 
-      PwDatabase pwImp = new PwDatabase();
-      PwDatabase pwDatabase = _db.KpDatabase;
-      pwImp.New(new IOConnectionInfo(), pwDatabase.MasterKey, _app.GetFileStorage(ioc).GetFilenameWithoutPathAndExt(ioc));
-      pwImp.MemoryProtection = pwDatabase.MemoryProtection.CloneDeep();
-      pwImp.MasterKey = pwDatabase.MasterKey;
-      var stream = GetStreamForBaseFile(fileStorage, ioc);
+      var stream = new MemoryStream();
+      using (var origFile = GetStreamForBaseFile(fileStorage, ioc))
+      {
+        origFile.CopyTo(stream);
+      }
+      stream.Position = 0;
+      _origFileHash = CalculateHash(stream);
 
-      _db.DatabaseFormat.PopulateDatabaseFromStream(pwImp, stream, null);
-
-
-      pwDatabase.MergeIn(pwImp, PwMergeMethod.Synchronize, null);
+      _db.MergeOtherVersion(stream);
 
     }
 
@@ -355,11 +383,36 @@ namespace keepass2android
       return fileStorage.OpenFileForRead(ioc);
     }
 
+    /// <summary>
+    /// The changes are only in memory, and the database is closed already.
+    /// </summary>
+    private void KeepChangesAfterLock(IFileStorage fileStorage, IOConnectionInfo ioc)
+    {
+      if (fileStorage is CachingFileStorage cachingFileStorage)
+      {
+        //the synchronization after the next unlock merges them
+        cachingFileStorage.KeepUnmergedCopy(ioc, stream => _db.DatabaseFormat.Save(_db.KpDatabase, stream));
+        return;
+      }
+      //without a cache, merging is the only answer that loses nothing
+      MergeIn(fileStorage, ioc);
+      PerformSaveWithoutCheck(fileStorage, ioc);
+    }
+
     private void PerformSaveWithoutCheck(IFileStorage fileStorage, IOConnectionInfo ioc)
     {
       StatusLogger.UpdateSubMessage("");
+      CachingFileStorage cachingFileStorage = fileStorage as CachingFileStorage;
+      if (_origFileHash != null)
+        cachingFileStorage?.SetKnownRemoteVersion(_origFileHash);
       _db.SaveData(fileStorage);
+      OrigFileChangedDuringSave = cachingFileStorage?.SourceFileChangedBeforeWrite == true;
       _db.LastFileVersion = fileStorage.GetCurrentFileVersionFast(ioc);
+    }
+
+    private static string CalculateHash(MemoryStream stream)
+    {
+      return MemUtil.ByteArrayToHexString(SHA256.HashData(stream.ToArray()));
     }
 
     public byte[] HashOriginalFile(IOConnectionInfo iocFile)
@@ -375,6 +428,7 @@ namespace keepass2android
         {
           string hash;
           cachingFileStorage.GetRemoteDataAndHash(iocFile, out hash);
+          _origFileHash = hash;
           return MemUtil.HexStringToByteArray(hash);
         }
         else
