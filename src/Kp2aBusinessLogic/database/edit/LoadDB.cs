@@ -124,6 +124,8 @@ namespace keepass2android
               s.CopyTo(databaseStream);
               databaseStream.Seek(0, SeekOrigin.Begin);
             }
+            if (fileStorage is CachingFileStorage { CacheDiffersFromRemoteAfterLastRead: true })
+              RequiresSubsequentSync = true;
           }
 
           if (!StatusLogger.ContinueWork())
@@ -133,9 +135,16 @@ namespace keepass2android
 
           //ok, try to load the database. Let's start with Kdbx format and retry later if that is the wrong guess:
           _format = new KdbxDatabaseFormat(KdbxDatabaseFormat.GetFormatToUse(fileStorage.GetFileExtension(_ioc)));
-          TryLoad(databaseStream);
-
-
+          try
+          {
+            TryLoad(databaseStream);
+          }
+          catch (InvalidCompositeKeyException) when (RequiresSubsequentSync)
+          {
+            //the cached version may have an old master key because the key was changed on another device
+            if (!TryLoadSourceFile(databaseStream.ToArray()))
+              throw;
+          }
 
           success = true;
         }
@@ -193,7 +202,36 @@ namespace keepass2android
     /// </summary>
     public Exception Exception { get; set; }
 
-    Database TryLoad(MemoryStream databaseStream)
+    /// <summary>
+    /// Loads the source file instead of the cached version, which could not be opened with the entered key.
+    /// </summary>
+    /// <returns>false if the source file cannot be read or does not differ</returns>
+    private bool TryLoadSourceFile(byte[] cachedData)
+    {
+      //a new object, because the one which read the cache may be switched to offline
+      if (!(_app.GetFileStorage(_ioc) is CachingFileStorage storage) || !storage.IsCached(_ioc))
+        return false;
+
+      byte[] sourceData;
+      try
+      {
+        sourceData = storage.GetRemoteDataAndHash(_ioc, out _).ToArray();
+      }
+      catch (Exception e)
+      {
+        Kp2aLog.Log("Could not read the source file: " + e.Message);
+        return false;
+      }
+      if (sourceData.AsSpan().SequenceEqual(cachedData))
+        return false;
+
+      Kp2aLog.Log("Trying the entered key with the source file");
+      _format = new KdbxDatabaseFormat(KdbxDatabaseFormat.GetFormatToUse(storage.GetFileExtension(_ioc)));
+      TryLoad(new MemoryStream(sourceData), () => storage.ReplaceCacheAndKeepOwnVersion(_ioc, sourceData));
+      return true;
+    }
+
+    Database TryLoad(MemoryStream databaseStream, Action beforeFinish = null)
     {
       Kp2aLog.Log("LoadDb: Copying database in memory");
       //create a copy of the stream so we can try again if we get an exception which indicates we should change parameters
@@ -215,6 +253,19 @@ namespace keepass2android
         Database newDb =
             _app.LoadDatabase(_ioc, workingCopy, _compositeKey, StatusLogger, _format, _makeCurrent, _modificationWatcher);
         Kp2aLog.Log("LoadDB OK");
+        try
+        {
+          beforeFinish?.Invoke();
+        }
+        catch (Exception)
+        {
+          _app.CloseDatabase(newDb);
+          throw;
+        }
+
+        //nothing else would merge them until the next synchronization
+        if ((_app.GetFileStorage(_ioc) as CachingFileStorage)?.GetUnmergedCopies(_ioc).Length > 0)
+          RequiresSubsequentSync = true;
 
         Finish(true, _format.SuccessMessage);
         return newDb;
@@ -222,7 +273,7 @@ namespace keepass2android
       catch (OldFormatException)
       {
         _format = new KdbDatabaseFormat(_app);
-        return TryLoad(databaseStream);
+        return TryLoad(databaseStream, beforeFinish);
       }
       catch (InvalidCompositeKeyException)
       {
@@ -234,7 +285,7 @@ namespace keepass2android
           //retry without password:
           _compositeKey.RemoveUserKey(passwordKey);
           //retry:
-          return TryLoad(databaseStream);
+          return TryLoad(databaseStream, beforeFinish);
         }
         else throw;
       }

@@ -10,6 +10,9 @@ cd "$REPO_ROOT"
 echo "=== Running Kp2aAutofillParser.Tests ==="
 dotnet test src/Kp2aAutofillParser.Tests/Kp2aAutofillParser.Tests.csproj
 
+echo "=== Running KeePassLib.Tests ==="
+dotnet test src/KeePassLib.Tests/KeePassLib.Tests.csproj
+
 if [[ -f "src/Kp2aModern.Tests/Kp2aModern.Tests.csproj" ]]; then
     echo "=== Running Kp2aModern.Tests ==="
     dotnet test src/Kp2aModern.Tests/Kp2aModern.Tests.csproj

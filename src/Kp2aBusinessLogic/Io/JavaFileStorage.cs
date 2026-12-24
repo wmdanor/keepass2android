@@ -111,7 +111,7 @@ namespace keepass2android.Io
     }
 
 
-    private Exception LogAndConvertJavaException(Exception e)
+    protected Exception LogAndConvertJavaException(Exception e)
     {
       Kp2aLog.Log(e.Message);
 

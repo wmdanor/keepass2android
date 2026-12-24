@@ -171,6 +171,7 @@ namespace keepass2android
     {
       _lastUserVerificationElapsedMs = null;
       keepass2android.modern.Core.PasswordHealthEvaluator.ClearCache();
+      keepass2android.modern.OtherPasswordDialog.Dismiss();
       if (OpenDatabases.Any())
       {
         if (QuickUnlockEnabled && allowQuickUnlock &&
@@ -206,6 +207,15 @@ namespace keepass2android
           LastViewedElementFullIdForRestore = null;
           QuickLocked = false;
 
+          if (_currentlyPendingYesNoCancelQuestion is { } question)
+          {
+            _currentlyPendingYesNoCancelQuestion = null;
+            UiThreadHandler.Post(() =>
+            {
+              OnUserInputDialogClose();
+              question.Cancel();
+            });
+          }
 
         }
       }
@@ -726,9 +736,24 @@ namespace keepass2android
       public EventHandler DismissHandler { get; set; }
       public string MessageSuffix { get; set; }
 
+      /// <summary>Closes the question without an answer, so that nothing keeps the database after locking</summary>
+      public void Cancel()
+      {
+        try
+        {
+          _dialog?.Dismiss();
+        }
+        catch (Exception e)
+        {
+          Kp2aLog.LogUnexpectedError(e);
+        }
+        CancelHandler?.Invoke(this, null);
+      }
+
       public bool TryShow(IKp2aApp app, Action onUserInputDialogClose, Action onUserInputDialogShow)
       {
-        if (app.ActiveContext is Activity activity)
+        //while the app is locked, it waits until the activity behind the lock screen is active again
+        if (app.ActiveContext is Activity activity && !App.Kp2a.QuickLocked)
         {
           if (_dialog is { IsShowing: true })
           {
@@ -861,7 +886,7 @@ namespace keepass2android
 
       UiThreadHandler.Post(() =>
       {
-        _currentlyPendingYesNoCancelQuestion.TryShow(this, OnUserInputDialogClose, OnUserInputDialogShow);
+        _currentlyPendingYesNoCancelQuestion?.TryShow(this, OnUserInputDialogClose, OnUserInputDialogShow);
       });
 
     }
@@ -1638,6 +1663,17 @@ namespace keepass2android
         return;
       }
       MessagePresenter.ShowMessage(new Message { Text = text, Severity = severity });
+    }
+
+    public void OnSyncAfterSaveFinished(Context ctx, Database db, bool success, string message)
+    {
+      keepass2android.modern.OtherPasswordDialog.ShowIfNeeded(ctx, db, false);
+      if (keepass2android.modern.UiInterfacePreference.IsModern(LocaleManager.LocalizedAppContext))
+      {
+        keepass2android.modern.ModernSyncStatusTracker.ReportSyncFinished(db, success, message);
+        return;
+      }
+      ShowMessage(ctx, message, success ? MessageSeverity.Info : MessageSeverity.Error);
     }
 
     public IMessagePresenter MessagePresenter

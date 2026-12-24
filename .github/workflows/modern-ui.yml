@@ -89,6 +89,10 @@ jobs:
       - name: Run Modern Core & KDBX compatibility unit tests
         run: ./scripts/dev/test.sh
 
+      - name: Run SFTP upload tests
+        working-directory: src/java/JavaFileStorageTest-AS
+        run: ./gradlew :JavaFileStorage:testDebugUnitTest
+
       - name: Compute release version metadata
         id: meta
         run: |

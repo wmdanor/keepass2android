@@ -42,7 +42,7 @@ namespace keepass2android
     }
 
 
-    protected void Finish(bool result, String message, bool importantMessage = false, Exception exception = null)
+    protected virtual void Finish(bool result, String message, bool importantMessage = false, Exception exception = null)
     {
       if (operationFinishedHandler != null)
       {

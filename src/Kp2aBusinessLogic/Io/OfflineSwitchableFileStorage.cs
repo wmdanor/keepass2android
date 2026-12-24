@@ -39,7 +39,7 @@ namespace keepass2android.Io
   /// Encapsulates another IFileStorage. Allows to switch to offline mode by throwing
   /// an exception when trying to read or write a file.
   /// </summary>
-  public class OfflineSwitchableFileStorage : IFileStorage, IOfflineSwitchable, IPermissionRequestingFileStorage
+  public class OfflineSwitchableFileStorage : IFileStorage, IOfflineSwitchable, IPermissionRequestingFileStorage, IConditionalReplace
   {
     private readonly IFileStorage _baseStorage;
     public bool IsOffline { get; set; }
@@ -95,6 +95,17 @@ namespace keepass2android.Io
     {
       AssertOnline();
       return _baseStorage.OpenWriteTransaction(ioc, useFileTransaction);
+    }
+
+    public bool SupportsConditionalReplace
+    {
+      get { return _baseStorage is IConditionalReplace { SupportsConditionalReplace: true }; }
+    }
+
+    public bool ReplaceIfUnchanged(IOConnectionInfo ioc, byte[] data, string expectedHash)
+    {
+      AssertOnline();
+      return ((IConditionalReplace)_baseStorage).ReplaceIfUnchanged(ioc, data, expectedHash);
     }
 
     public string GetFilenameWithoutPathAndExt(IOConnectionInfo ioc)

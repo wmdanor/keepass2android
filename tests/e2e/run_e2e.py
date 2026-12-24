@@ -15,7 +15,7 @@ import sys
 import time
 import unittest
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from adb_ui import (
     AdbUiDevice,
@@ -27,6 +27,7 @@ from adb_ui import (
 
 # Synthetic made-up fixture credentials (matches tests/e2e/fixtures/e2e_test_vault.xml)
 FIXTURE_MASTER_PASSWORD = "e2e-test-master-pass"
+CHANGED_MASTER_PASSWORD = "e2e-changed-master-pass"
 ALPHA_TITLE = "Alpha Login"
 ALPHA_USER = "alice@alpha.example.test"
 ALPHA_PASS = "Tr0ub4dor&Alpha99!Test"
@@ -42,6 +43,12 @@ CREATED_USER = "dave@delta.example.test"
 CREATED_PASS = "DeltaE2ePass2026"
 CREATED_URL = "https://delta.example.test"
 EDITED_TITLE = "Delta Edited Entry"
+KEPT_TITLE = "Delta Kept Entry"
+LAST_TITLE = "Delta Last Entry"
+LINK_HINT = "https://example.com or androidapp://com.example.app"
+REMOVE_LINK = "Remove website or app"
+# More than fits into three lines of a message
+INVALID_LONG_URL = "https://exa mple.test/" + "long" * 50
 
 _TOTP_CODE_RE = re.compile(r"^\d{3}\s?\d{3}$")
 _TOTP_COUNTDOWN_RE = re.compile(r"^\d{1,2}s$")
@@ -182,6 +189,40 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         )
         self.device.enter_text(pwd_edit, password, clear_first=clear_first)
         self.device.tap(short_id="pass_ok", timeout=10.0, description="Unlock button (pass_ok)")
+
+    def _replace_vault_like_another_device(self, version: Path) -> str:
+        """Written in place, so that the app can still access the file. Returns the path of a copy."""
+        other = "/data/local/tmp/e2e_other_version.kdbx"
+        self.device.adb("push", str(version), other, timeout=30.0)
+        self.device.shell(f"cat {other} > {self.remote_vault_path}")
+        return other
+
+    def _wait_for_upload(self, other: str) -> None:
+        for _ in range(20):
+            if self.device.shell(f"cmp -s {other} {self.remote_vault_path} || echo changed").strip():
+                break
+            time.sleep(1.0)
+        else:
+            self.fail("The merged database was not written to the file")
+
+    def _reopen_closed_vault(self, password: str, unexpected: str) -> None:
+        self.device.shell(
+            "monkey", "-p", E2EConfig.package, "-c", "android.intent.category.LAUNCHER", "1", timeout=30.0
+        )
+        self.device.wait_for(
+            predicate=lambda n: n.short_id in ("password_edit", "start_open_file"),
+            timeout=20.0,
+            description="Locked screen after closing the database",
+        )
+        nodes = self.device.dump_nodes()
+        self.assertFalse(find_nodes(nodes, text=unexpected))
+        if not find_nodes(nodes, short_id="password_edit"):
+            recent = find_nodes(nodes, text_contains="e2e_test_vault.kdbx")
+            if recent:
+                self.device.tap_node(recent[0])
+            else:
+                self._open_fixture_via_system_file_picker()
+        self._unlock_on_password_screen(password, clear_first=True)
 
     # ------------------------------------------------------------------
     # Test 01: Clean cold launch -> start screen renders branded UI
@@ -394,6 +435,7 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
             timeout=12.0,
             description="ModernEntryEditActivity title field",
         )
+        self._check_message_can_be_closed_and_swiped_away()
         self.device.enter_text(title_edit, CREATED_TITLE, clear_first=False, hide_keyboard=True)
 
         # Fill primary login fields created inside modern_edit_fields_container
@@ -420,6 +462,8 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
             description="Entry edit URL EditText",
         )
         self.device.enter_text(url_edit, CREATED_URL, clear_first=False, hide_keyboard=True)
+
+        self._check_long_message_is_short_and_readable()
 
         # Save new entry
         self.device.tap(short_id="btn_edit_save", timeout=10.0, description="Save new entry")
@@ -451,6 +495,101 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         self.device.wait_for(short_id="modern_recycler_view", timeout=12.0)
         self.device.wait_for(text=EDITED_TITLE, timeout=12.0)
         self._assert_no_fatal_crashes()
+
+    def _check_long_message_is_short_and_readable(self) -> None:
+        self.device.scroll_to_find(short_id="btn_add_link")
+        time.sleep(0.5)
+        self.device.tap(short_id="btn_add_link", timeout=8.0, description="Add link")
+        link_edit = self.device.wait_for(
+            predicate=lambda n: n.class_name == "android.widget.EditText" and n.hint == LINK_HINT,
+            timeout=8.0,
+            description="Empty link field",
+        )
+        self.device.enter_text(link_edit, INVALID_LONG_URL, hide_keyboard=True)
+
+        self.device.tap(short_id="btn_edit_save", timeout=10.0, settle_s=0, description="Save with invalid link")
+        message = self.device.wait_for(
+            short_id="snackbar_text", timeout=6.0, poll_interval=0.1, description="Invalid address message"
+        )
+        self.device.tap_node(message)
+        _, screen_height = self.device.screen_size()
+        self.assertLess(message.bounds[3] - message.bounds[1], screen_height * 0.15, "Message covers too much")
+
+        whole_message = self.device.wait_for(
+            predicate=lambda n: n.short_id == "message" and n.text.startswith('"https://exa mple.test/long'),
+            timeout=6.0,
+            description="Dialog with the whole message",
+        )
+        self.assertIn("not a valid website address", whole_message.text)
+        self.device.capture_screenshot("02_long_message_dialog")
+        self.device.tap(short_id="button1", timeout=6.0, description="Close whole message")
+        self.device.wait_until_gone(short_id="message", timeout=6.0)
+        # The keyboard comes back with the link field and moves the button
+        time.sleep(1.5)
+        if self.device.is_ime_shown():
+            self.device.press_back()
+            time.sleep(0.5)
+        self._close_message()
+        button = self.device.tap(content_desc=REMOVE_LINK, timeout=8.0, description="Remove the invalid link")
+        nodes = self.device.dump_nodes()
+        self.assertFalse(find_nodes(nodes, content_desc=REMOVE_LINK), f"Link not removed by {button.bounds}")
+
+    def _close_message(self) -> bool:
+        buttons = find_nodes(self.device.dump_nodes(), short_id="snackbar_action")
+        if buttons:
+            self.device.tap_node(buttons[0])
+        return bool(buttons)
+
+    def _check_message_can_be_closed_and_swiped_away(self) -> None:
+        """Runs on the editor without a title, where each tap on Save shows a message."""
+
+        def show_message() -> UiNode:
+            self.device.wait_until_gone(short_id="snackbar_text", timeout=10.0)
+            self.device.tap(short_id="btn_edit_save", timeout=8.0, settle_s=0, description="Save without title")
+            return self.device.wait_for(short_id="snackbar_text", timeout=6.0, poll_interval=0.1)
+
+        def is_dismissed_by(action: Callable[[UiNode], None]) -> bool:
+            action(show_message())
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                if not find_nodes(self.device.dump_nodes(), short_id="snackbar_text"):
+                    return True
+                time.sleep(0.1)
+            return False
+
+        def swipe(to_left: bool) -> Callable[[UiNode], None]:
+            def action(message: UiNode) -> None:
+                # Across the message, slowly enough for an emulator which draws only a few frames per second
+                left, _, right, _ = message.bounds
+                _, y = message.center
+                start, end = (right - 10, 1) if to_left else (left + 10, width - 1)
+                time.sleep(0.5)
+                self.device.shell("input", "swipe", str(start), str(y), str(end), str(y), "500")
+                for node in find_nodes(self.device.dump_nodes(), short_id="snackbar_text"):
+                    print(f"  message was at {message.bounds}, after the swipe at {node.bounds}", flush=True)
+
+            return action
+
+        def close(_: UiNode) -> None:
+            self.assertTrue(self._close_message(), "Message has no close button")
+
+        width, _ = self.device.screen_size()
+        # Reading the screen takes seconds here, so keep messages open long enough to see what closes them
+        setting = ("secure", "accessibility_interactive_ui_timeout_ms")
+        self.device.shell("settings", "put", *setting, "60000")
+        try:
+            show_message()
+            time.sleep(5)
+            message = find_nodes(self.device.dump_nodes(), short_id="snackbar_text")
+            self.assertTrue(message, "Message did not stay open")
+            close(message[0])
+
+            for name, action in (("swiped right", swipe(False)), ("swiped left", swipe(True)), ("closed", close)):
+                with self.subTest(name):
+                    self.assertTrue(is_dismissed_by(action), f"Message cannot be {name}")
+                self._close_message()
+        finally:
+            self.device.shell("settings", "delete", *setting)
 
     # ------------------------------------------------------------------
     # Test 06: Browse tab drill-downs & Tools tab generator/health
@@ -501,6 +640,20 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         )
 
         self.device.capture_screenshot("03_tools_light")
+
+        # A message stays above the navigation bar
+        nav = self.device.wait_for(short_id="modern_bottom_nav", timeout=8.0)
+        self.device.tap(short_id="btn_gen_copy", timeout=8.0, description="Copy generated password")
+        message = self.device.wait_for(short_id="snackbar_text", timeout=6.0, poll_interval=0.1)
+        self.assertLessEqual(message.bounds[3], nav.bounds[1], "Message covers the navigation bar")
+        self.device.capture_screenshot("03_message")
+        self.device.wait_until_gone(short_id="snackbar_text", timeout=10.0)
+
+        # Android's own preview of the copied text covers the Items tab for some seconds
+        deadline = time.monotonic() + 20
+        while "ClipboardOverlay" in self.device.shell("dumpsys", "window", "windows", check=False):
+            self.assertLess(time.monotonic(), deadline, "Android still shows the copied text")
+            time.sleep(0.5)
 
         # Return to Items tab
         self.device.tap(short_id="nav_modern_items", timeout=10.0, description="Items tab")
@@ -653,6 +806,78 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         )
         self.device.tap(short_id="btn_detail_back", timeout=10.0, description="Back from persisted entry")
         self.device.wait_for(short_id="modern_recycler_view", timeout=12.0)
+        self._assert_no_fatal_crashes()
+
+    # ------------------------------------------------------------------
+    # Test 10: An edit is not lost if the app is locked while it asks whether to merge
+    # ------------------------------------------------------------------
+    def test_10_lock_during_merge_question_keeps_edit(self) -> None:
+        question = "Merge changes?"
+        self.device.tap(text=EDITED_TITLE, timeout=10.0, description="Open entry")
+        self.device.tap(short_id="btn_detail_edit", timeout=12.0, description="Edit entry")
+        title = self.device.wait_for(short_id="modern_edit_title", timeout=12.0)
+        self.device.enter_text(title, KEPT_TITLE, clear_first=True, hide_keyboard=True)
+
+        other = self._replace_vault_like_another_device(E2EConfig.fixture_path)
+        self.device.tap(short_id="btn_edit_save", timeout=10.0, description="Save entry")
+        self.device.wait_for(text=question, timeout=20.0)
+        self.device.capture_screenshot("07_merge_question")
+
+        # Quick lock: the question must not be on the lock screen. The emulator has no screen lock, so the
+        # app only offers to close the database, which locks it completely.
+        self.device.shell("su", "0", "am", "broadcast", "-a", "keepass2android.keepasswm.lock_database_by_timeout")
+        close_button = self.device.wait_for(short_id="QuickUnlock_buttonCloseDb", timeout=15.0)
+        time.sleep(1.0)
+        self.assertFalse(find_nodes(self.device.dump_nodes(), text=question))
+        self.device.capture_screenshot("08_quick_lock_during_question")
+        self.device.tap_node(close_button)
+        self.device.wait_until_gone(short_id="QuickUnlock_buttonCloseDb", timeout=12.0)
+
+        self._reopen_closed_vault(FIXTURE_MASTER_PASSWORD, question)
+
+        # The synchronization after unlocking merges the edit and uploads it
+        self.device.wait_for(text=KEPT_TITLE, timeout=40.0, description="Edit kept while locking")
+        self.device.wait_for(text=ALPHA_TITLE, timeout=10.0)
+        self._wait_for_upload(other)
+        self.device.capture_screenshot("09_edit_kept")
+        self._assert_no_fatal_crashes()
+
+    # ------------------------------------------------------------------
+    # Test 11: Another device changed the master password, and the edit is merged while saving
+    # ------------------------------------------------------------------
+    def test_11_save_after_password_change_on_another_device(self) -> None:
+        dialog_title = "Different master password"
+        self.device.tap(text=KEPT_TITLE, timeout=10.0, description="Open entry")
+        self.device.tap(short_id="btn_detail_edit", timeout=12.0, description="Edit entry")
+        title = self.device.wait_for(short_id="modern_edit_title", timeout=12.0)
+        self.device.enter_text(title, LAST_TITLE, clear_first=True, hide_keyboard=True)
+
+        other = self._replace_vault_like_another_device(
+            E2EConfig.fixture_path.with_name("e2e_changed_password.kdbx")
+        )
+        self.device.tap(short_id="btn_edit_save", timeout=10.0, description="Save entry")
+        self.device.tap(text="Yes, merge", timeout=20.0, description="Merge")
+
+        # The edit is saved on the phone, and the synchronization afterwards asks for the new password
+        self.device.wait_for(text=dialog_title, timeout=30.0)
+        self.device.capture_screenshot("10_other_master_password")
+        field = self.device.wait_for(
+            predicate=lambda n: n.class_name == "android.widget.EditText" and "Password" in (n.hint, n.text),
+            timeout=10.0,
+            description="Password field of the dialog",
+        )
+        self.device.enter_text(field, CHANGED_MASTER_PASSWORD)
+        self.device.tap(text="OK", timeout=10.0, description="OK")
+        self._wait_for_upload(other)
+        self.assertFalse(find_nodes(self.device.dump_nodes(), text=dialog_title))
+
+        # The new password opens the database now, and nothing is missing
+        self.device.shell("su", "0", "am", "broadcast", "-a", "keepass2android.keepasswm.lock_database_by_timeout")
+        self.device.tap(short_id="QuickUnlock_buttonCloseDb", timeout=15.0, description="Close database")
+        self.device.wait_until_gone(short_id="QuickUnlock_buttonCloseDb", timeout=12.0)
+        self._reopen_closed_vault(CHANGED_MASTER_PASSWORD, dialog_title)
+        self.device.wait_for(text=LAST_TITLE, timeout=40.0, description="Edit after the password change")
+        self.device.wait_for(text=ALPHA_TITLE, timeout=10.0)
         self._assert_no_fatal_crashes()
 
 

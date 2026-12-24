@@ -25,6 +25,7 @@ using keepass2android.Io;
 using KeePass.Util;
 using Group.Pals.Android.Lib.UI.Filechooser.Utils;
 using KeePassLib;
+using KeePassLib.Keys;
 
 namespace keepass2android
 {
@@ -34,6 +35,10 @@ namespace keepass2android
     private IDatabaseModificationWatcher _modificationWatcher;
     private readonly Database _database;
 
+    //how often we start again if another device changes the source file while we are synchronizing
+    private const int MaxRetries = 3;
+    //a device which can't replace the file in one step makes it disappear for a moment
+    private static readonly TimeSpan MissingFileRetryDelay = TimeSpan.FromSeconds(3);
 
     public SynchronizeCachedDatabase(IKp2aApp app, Database database, OnOperationFinishedHandler operationFinishedHandler, IDatabaseModificationWatcher modificationWatcher)
         : base(app, operationFinishedHandler)
@@ -44,6 +49,75 @@ namespace keepass2android
     }
 
     public override void Run()
+    {
+      Run(MaxRetries);
+    }
+
+    protected override void Finish(bool result, string message, bool importantMessage = false, Exception exception = null)
+    {
+      ForgetThatKeyWasEntered();
+      base.Finish(result, message, importantMessage, exception);
+    }
+
+    /// <summary>
+    /// Another operation interrupted this one. It ends without calling Finish() then.
+    /// </summary>
+    private void OnInterrupted()
+    {
+      _database.SynchronizationRunning = false;
+      ForgetThatKeyWasEntered();
+    }
+
+    /// <summary>
+    /// What the user entered was for the versions which this synchronization has seen
+    /// </summary>
+    private void ForgetThatKeyWasEntered()
+    {
+      OtherVersionState state = _database.OtherVersion;
+      //if it ended before it could try the key, the next question must not say that the password was wrong
+      if (state.IsMasterKeyEntered && state.Unreadable == UnreadableVersion.None)
+        state.Answered = null;
+      state.RememberMasterKey(state.MasterKey);
+    }
+
+    /// <summary>
+    /// Passes everything on, and notices if the operation that waits for the lock is interrupted
+    /// </summary>
+    /// <param name="afterLocking">Runs while the lock is held. If it fails, the lock is released again and nothing
+    /// is modified.</param>
+    private class ModificationWatcher(IDatabaseModificationWatcher inner, Action onInterrupted, Action afterLocking = null)
+        : IDatabaseModificationWatcher
+    {
+      public void BeforeModifyDatabases()
+      {
+        try
+        {
+          inner?.BeforeModifyDatabases();
+        }
+        catch (Java.Lang.InterruptedException)
+        {
+          onInterrupted();
+          throw;
+        }
+
+        try
+        {
+          afterLocking?.Invoke();
+        }
+        catch
+        {
+          inner?.AfterModifyDatabases();
+          throw;
+        }
+      }
+
+      public void AfterModifyDatabases()
+      {
+        inner?.AfterModifyDatabases();
+      }
+    }
+
+    private void Run(int retriesLeft)
     {
       try
       {
@@ -58,6 +132,10 @@ namespace keepass2android
         StatusLogger.UpdateMessage(UiStringKey.SynchronizingCachedDatabase);
         CachingFileStorage cachingFileStorage = (CachingFileStorage)fileStorage;
 
+        _database.OtherVersion.Unreadable = UnreadableVersion.None;
+        foreach (string unmergedCopy in cachingFileStorage.GetUnmergedCopies(ioc))
+          MergeUnmergedCopy(unmergedCopy, ioc);
+
         //download file from remote location and calculate hash:
         StatusLogger.UpdateSubMessage(_app.GetResourceString(UiStringKey.DownloadingRemoteFile));
         string hash;
@@ -65,16 +143,13 @@ namespace keepass2android
         MemoryStream remoteData;
         try
         {
-          remoteData = cachingFileStorage.GetRemoteDataAndHash(ioc, out hash);
+          remoteData = GetRemoteDataAndHash(cachingFileStorage, ioc, out hash);
           Kp2aLog.Log("Checking for file change. Current hash = " + hash);
         }
         catch (FileNotFoundException)
         {
-          StatusLogger.UpdateSubMessage(_app.GetResourceString(UiStringKey.RestoringRemoteFile));
-          cachingFileStorage.UpdateRemoteFile(ioc,
-              _app.GetBooleanPreference(PreferenceKey.UseFileTransactions));
-          Finish(true, _app.GetResourceString(UiStringKey.SynchronizedDatabaseSuccessfully));
           Kp2aLog.Log("Checking for file change: file not found");
+          AskToRestoreRemoteFile(cachingFileStorage, ioc, retriesLeft);
           return;
         }
 
@@ -84,42 +159,90 @@ namespace keepass2android
         if (baseVersionHash != hash)
         {
           //remote file is modified
-          if (cachingFileStorage.HasLocalChanges(ioc))
+          bool needsMerge;
+          try
+          {
+            needsMerge = _database.NeedsMergeWith(new MemoryStream(remoteData.ToArray()), cachingFileStorage.HasOwnVersion(ioc));
+          }
+          catch (InvalidCompositeKeyException)
+          {
+            //the app asks for the password afterwards and synchronizes again
+            _database.OtherVersion.Unreadable = UnreadableVersion.SourceFile;
+            _database.SynchronizationRunning = false;
+            Finish(false, _app.GetResourceString(UiStringKey.master_password_changed_not_synchronized));
+            return;
+          }
+
+          ForgetAnswerIfAllIsReadable();
+          if (cachingFileStorage.HasLocalChanges(ioc) || needsMerge)
           {
             //conflict! need to merge
-            var _saveDb = new SaveDb(_app, new ActionOnOperationFinished(_app,
+            //This includes that another device replaced our last upload without having seen it.
+            bool origFileChanged = false;
+            SaveDb _saveDb = null;
+            _saveDb = new SaveDb(_app, new ActionOnOperationFinished(_app,
                 (success, result, activity) =>
                 {
                   if (!success)
                   {
+                    _database.SynchronizationRunning = false;
                     Finish(false, result);
+                  }
+                  else if (_saveDb.OrigFileChangedDuringSave)
+                  {
+                    origFileChanged = true;
                   }
                   else
                   {
                     Finish(true, _app.GetResourceString(UiStringKey.SynchronizedDatabaseSuccessfully));
                   }
-                }), _database, false, remoteData, _modificationWatcher);
+                }), _database, false, remoteData, new ModificationWatcher(_modificationWatcher, OnInterrupted));
             _saveDb.SetStatusLogger(StatusLogger);
             _saveDb.DoNotSetStatusLoggerMessage = true; //Keep "sync db" as main message
             _saveDb.SyncInBackground = false;
+            //a synchronization merges without a question, so this returns when it has finished
             _saveDb.Run();
 
             _database.UpdateGlobals();
 
             _app.MarkAllGroupsAsDirty();
+
+            //in this thread, so that it can still be interrupted
+            if (origFileChanged)
+              Retry(retriesLeft);
           }
           else
           {
             //only the remote file was modified -> reload database.
+            byte[] remoteBytes = remoteData.ToArray();
+            bool savedInTheMeantime = false;
+            bool closedInTheMeantime = false;
+            //Replace the cache and the open database together, but only if nothing was saved since we compared them
+            var watcher = new ModificationWatcher(_modificationWatcher, OnInterrupted, () =>
+            {
+              //loading would open it again without a password
+              closedInTheMeantime = !_app.OpenDatabases.Any(db => db.Ioc.IsSameFileAs(ioc));
+              if (closedInTheMeantime)
+                throw new InvalidOperationException("The database was closed while it was loaded again.");
+              savedInTheMeantime = !cachingFileStorage.SeedLocalCacheIfUnchanged(ioc, remoteBytes, baseVersionHash);
+              if (savedInTheMeantime)
+                throw new InvalidOperationException("The database was saved while it was loaded again.");
+            });
             var onFinished = new ActionOnOperationFinished(_app, (success, result, activity) =>
             {
+              if (savedInTheMeantime)
+                return;
               if (!success)
               {
                 _database.SynchronizationRunning = false;
-                Finish(false, result);
+                Finish(false, closedInTheMeantime ? "" : result);
               }
               else
               {
+                Database reloaded = _app.OpenDatabases.FirstOrDefault(db => db.Ioc.IsSameFileAs(ioc));
+                if (reloaded != null)
+                  reloaded.OtherVersion = _database.OtherVersion;
+
                 new Handler(Looper.MainLooper).Post(() =>
                             {
                               _database.UpdateGlobals();
@@ -134,23 +257,36 @@ namespace keepass2android
             //remoteData comes from the source file, so no further sync is required afterwards
             var _loadDb = new LoadDb(_app, ioc,
                 Task.FromResult(new PreloadedDatabaseData { Data = remoteData, RequiresSubsequentSync = false }),
-                _database.KpDatabase.MasterKey, null, onFinished, true, false, _modificationWatcher);
+                _database.KpDatabase.MasterKey, null, onFinished, true, false, watcher);
             _loadDb.SetStatusLogger(StatusLogger);
             _loadDb.DoNotSetStatusLoggerMessage = true; //Keep "sync db" as main message
             _loadDb.Run();
+
+            //the open database is still the one with the new change, so merge it
+            if (savedInTheMeantime)
+              Retry(retriesLeft);
 
           }
         }
         else
         {
           //remote file is unmodified
+          ForgetAnswerIfAllIsReadable();
 
           if (cachingFileStorage.HasLocalChanges(ioc))
           {
             //but we have local changes -> upload:
             StatusLogger.UpdateSubMessage(_app.GetResourceString(UiStringKey.UploadingFile));
-            cachingFileStorage.UpdateRemoteFile(ioc,
-                _app.GetBooleanPreference(PreferenceKey.UseFileTransactions));
+            try
+            {
+              cachingFileStorage.UpdateRemoteFile(ioc,
+                  _app.GetBooleanPreference(PreferenceKey.UseFileTransactions), hash);
+            }
+            catch (SourceFileChangedException)
+            {
+              Retry(retriesLeft);
+              return;
+            }
             StatusLogger.UpdateSubMessage("");
             _database.LastSyncTime = DateTime.Now;
             Finish(true, _app.GetResourceString(UiStringKey.SynchronizedDatabaseSuccessfully));
@@ -165,13 +301,13 @@ namespace keepass2android
       }
       catch (Java.Lang.InterruptedException e)
       {
-        _database.SynchronizationRunning = false;
+        OnInterrupted();
         Kp2aLog.LogUnexpectedError(e);
         //no Finish()
       }
       catch (Java.IO.InterruptedIOException e)
       {
-        _database.SynchronizationRunning = false;
+        OnInterrupted();
         Kp2aLog.LogUnexpectedError(e);
         //no Finish()
       }
@@ -182,6 +318,137 @@ namespace keepass2android
         Finish(false, ExceptionUtil.GetErrorMessage(e));
       }
 
+    }
+
+    /// <summary>
+    /// Adds the changes of this device which were set aside when the database was opened with a master password that
+    /// was changed on another device, or when the app was locked before they were saved. If that needs the old
+    /// password, everything else is still synchronized.
+    /// </summary>
+    private void MergeUnmergedCopy(string path, IOConnectionInfo ioc)
+    {
+      _modificationWatcher?.BeforeModifyDatabases();
+      try
+      {
+        _database.MergeOtherVersion(new MemoryStream(File.ReadAllBytes(path)), true);
+      }
+      catch (Exception e)
+      {
+        Kp2aLog.Log("Could not open the unmerged copy: " + e.Message);
+        _database.OtherVersion.Unreadable = UnreadableVersion.UnmergedCopy;
+        return;
+      }
+      finally
+      {
+        _modificationWatcher?.AfterModifyDatabases();
+      }
+
+      //only to the cache, like a change which was made offline. The synchronization uploads or merges it.
+      var offlineStorage = (CachingFileStorage)_app.GetFileStorage(ioc);
+      offlineStorage.IsOffline = true;
+      offlineStorage.WarnWhenSaveToRemoteFails = false;
+      _database.SaveData(offlineStorage);
+      File.Delete(path);
+      //an entered password was right, even if another copy needs a different one
+      _database.OtherVersion.Answered = null;
+      new Handler(Looper.MainLooper).Post(() =>
+      {
+        _database.UpdateGlobals();
+        _app.MarkAllGroupsAsDirty();
+      });
+    }
+
+    /// <summary>
+    /// The next version with another master key is a new question
+    /// </summary>
+    private void ForgetAnswerIfAllIsReadable()
+    {
+      if (_database.OtherVersion.Unreadable == UnreadableVersion.None)
+        _database.OtherVersion.Answered = null;
+    }
+
+    private static MemoryStream GetRemoteDataAndHash(CachingFileStorage cachingFileStorage, IOConnectionInfo ioc, out string hash)
+    {
+      try
+      {
+        return cachingFileStorage.GetRemoteDataAndHash(ioc, out hash);
+      }
+      catch (FileNotFoundException)
+      {
+        Kp2aLog.Log("Source file not found, checking again.");
+        Java.Lang.Thread.Sleep((long)MissingFileRetryDelay.TotalMilliseconds);
+        return cachingFileStorage.GetRemoteDataAndHash(ioc, out hash);
+      }
+    }
+
+    /// <summary>
+    /// Starts again after the source file or the cache was changed. Nothing was uploaded then.
+    /// </summary>
+    private void Retry(int retriesLeft)
+    {
+      Kp2aLog.Log("Source file or cache changed during synchronization. Retries left: " + retriesLeft);
+      if (retriesLeft > 0)
+      {
+        Run(retriesLeft - 1);
+        return;
+      }
+      _database.SynchronizationRunning = false;
+      Finish(false, _app.GetResourceString(UiStringKey.source_file_keeps_changing));
+    }
+
+    private void AskToRestoreRemoteFile(CachingFileStorage cachingFileStorage, IOConnectionInfo ioc, int retriesLeft)
+    {
+      if (!_app.OpenDatabases.Any(db => db.Ioc.IsSameFileAs(ioc)))
+      {
+        //locked in the meantime
+        _database.SynchronizationRunning = false;
+        Finish(false, _app.GetResourceString(UiStringKey.source_file_missing_not_restored));
+        return;
+      }
+      _app.AskYesNoCancel(UiStringKey.source_file_missing_title, UiStringKey.source_file_missing_message,
+          UiStringKey.source_file_missing_restore,
+          UiStringKey.no,
+          (sender, args) => RunInWorkerThread(() =>
+          {
+            StatusLogger.UpdateSubMessage(_app.GetResourceString(UiStringKey.RestoringRemoteFile));
+            try
+            {
+              cachingFileStorage.UpdateRemoteFile(ioc,
+                  _app.GetBooleanPreference(PreferenceKey.UseFileTransactions), IConditionalReplace.NoFile);
+            }
+            catch (SourceFileChangedException)
+            {
+              //the file is back
+              Retry(retriesLeft);
+              return;
+            }
+            _database.LastSyncTime = DateTime.Now;
+            Finish(true, _app.GetResourceString(UiStringKey.SynchronizedDatabaseSuccessfully));
+          }),
+          null,
+          //also called if the app is locked before the user answers
+          (sender, args) =>
+          {
+            _database.SynchronizationRunning = false;
+            Finish(false, _app.GetResourceString(UiStringKey.source_file_missing_not_restored));
+          });
+    }
+
+    private void RunInWorkerThread(Action action)
+    {
+      new Java.Lang.Thread(() =>
+      {
+        try
+        {
+          action();
+        }
+        catch (Exception e)
+        {
+          _database.SynchronizationRunning = false;
+          Kp2aLog.LogUnexpectedError(e);
+          Finish(false, ExceptionUtil.GetErrorMessage(e));
+        }
+      }).Start();
     }
 
   }
