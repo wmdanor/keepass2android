@@ -653,10 +653,10 @@ namespace keepass2android.modern
         if (templateEntry != null)
         {
           _activeTemplateUuid = templateEntry.Uuid;
-          _activeTemplateSchema = ModernTemplateSchema.ParseTemplateSchema(ModernTemplateDbAdapter.ToAttributeDictionary(templateEntry));
+          _activeTemplateSchema = ModernTemplateSchema.ParseTemplateSchema(ModernTemplateDbAdapter.ToUnprotectedAttributeDictionary(templateEntry));
         }
         else if (ModernSshKeyHelper.IsSshKeyEntry(
-            ModernTemplateDbAdapter.ToAttributeDictionary(existing),
+            ModernTemplateDbAdapter.ToUnprotectedAttributeDictionary(existing),
             null,
             _binaries.Keys))
         {
@@ -748,7 +748,7 @@ namespace keepass2android.modern
       {
         KpEntryTemplatedEdit.InitializeEntry(tempEntry, tmplEntry);
         _activeTemplateUuid = tmplEntry.Uuid;
-        _activeTemplateSchema = ModernTemplateSchema.ParseTemplateSchema(ModernTemplateDbAdapter.ToAttributeDictionary(tmplEntry));
+        _activeTemplateSchema = ModernTemplateSchema.ParseTemplateSchema(ModernTemplateDbAdapter.ToUnprotectedAttributeDictionary(tmplEntry));
       }
       else
       {

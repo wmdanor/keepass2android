@@ -153,7 +153,7 @@ namespace keepass2android.modern
       var binaryKeys = _entry.Binaries.Select(b => b.Key).ToList();
       var templateEntry = ModernTemplateDbAdapter.FindTemplateEntry(_db, _entry);
       var templateSchema = templateEntry != null
-          ? ModernTemplateSchema.ParseTemplateSchema(ModernTemplateDbAdapter.ToAttributeDictionary(templateEntry))
+          ? ModernTemplateSchema.ParseTemplateSchema(ModernTemplateDbAdapter.ToUnprotectedAttributeDictionary(templateEntry))
           : null;
       string templateName = templateEntry?.Strings.ReadSafe(PwDefs.TitleField) ?? string.Empty;
 

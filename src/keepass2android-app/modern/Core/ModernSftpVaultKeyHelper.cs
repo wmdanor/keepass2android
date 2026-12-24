@@ -167,6 +167,97 @@ namespace keepass2android.modern.Core
       return result;
     }
 
+    /// <summary>
+    /// Validates user-supplied SFTP bootstrap target fields before building an sftp:// URI.
+    /// Rejects control characters, invalid authority delimiters in host, and query/fragment
+    /// delimiters ('?', '#') in remotePath to prevent SFTP option injection.
+    /// </summary>
+    public static bool TryValidateBootstrapTarget(
+        string? host,
+        string? username,
+        string? remotePath,
+        out string normalizedHost,
+        out string normalizedUsername,
+        out string normalizedRemotePath,
+        out string? error)
+    {
+      string rawHost = host ?? string.Empty;
+      string rawUsername = username ?? string.Empty;
+      string rawRemotePath = remotePath ?? string.Empty;
+      normalizedHost = rawHost.Trim();
+      normalizedUsername = rawUsername.Trim();
+      normalizedRemotePath = rawRemotePath.Trim();
+      error = null;
+
+      if (ContainsControlChar(rawHost))
+      {
+        error = "SFTP host contains invalid characters.";
+        return false;
+      }
+      if (string.IsNullOrEmpty(normalizedHost))
+      {
+        error = "SFTP host is required.";
+        return false;
+      }
+      if (ContainsControlOrWhitespace(normalizedHost) || normalizedHost.IndexOfAny(new[] { '/', '?', '#', '@' }) >= 0)
+      {
+        error = "SFTP host contains invalid characters.";
+        return false;
+      }
+
+      if (ContainsControlChar(rawUsername))
+      {
+        error = "SFTP username contains invalid control characters.";
+        return false;
+      }
+      if (string.IsNullOrEmpty(normalizedUsername))
+      {
+        error = "SFTP username is required.";
+        return false;
+      }
+
+      if (ContainsControlChar(rawRemotePath))
+      {
+        error = "Remote database path must not contain '?', '#', or control characters.";
+        return false;
+      }
+      if (string.IsNullOrEmpty(normalizedRemotePath))
+      {
+        error = "Remote database path is required (e.g. /path/to/vault.kdbx).";
+        return false;
+      }
+      if (normalizedRemotePath.IndexOfAny(new[] { '?', '#' }) >= 0)
+      {
+        error = "Remote database path must not contain '?', '#', or control characters.";
+        return false;
+      }
+
+      if (!normalizedRemotePath.StartsWith("/", StringComparison.Ordinal))
+        normalizedRemotePath = "/" + normalizedRemotePath;
+
+      return true;
+    }
+
+    private static bool ContainsControlChar(string value)
+    {
+      foreach (char c in value)
+      {
+        if (char.IsControl(c))
+          return true;
+      }
+      return false;
+    }
+
+    private static bool ContainsControlOrWhitespace(string value)
+    {
+      foreach (char c in value)
+      {
+        if (char.IsControl(c) || char.IsWhiteSpace(c))
+          return true;
+      }
+      return false;
+    }
+
     private static bool MatchesTarget(SshKeyCandidateInfo entry, string needle)
     {
       if (string.IsNullOrWhiteSpace(needle))

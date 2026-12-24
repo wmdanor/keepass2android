@@ -252,5 +252,34 @@ namespace Kp2aModern.Tests
     {
       Assert.Equal(returnsToUnlock, LockExitPolicy.ReturnsToUnlock(byTimeout, byScreenOff, visible));
     }
+
+    [Fact]
+    public void VaultSummary_WorksWithRedactedProtectedAttributes()
+    {
+      // Mirrors ModernTemplateDbAdapter.ToUnprotectedAttributeDictionary:
+      // protected keys retain IsProtected = true with an empty Value.
+      var attrs = new Dictionary<string, ModernStringValue>(StringComparer.Ordinal)
+      {
+        ["Card Number"] = new ModernStringValue { Value = "4111 2222 3333 4444", IsProtected = false },
+        ["CVV"] = new ModernStringValue { Value = string.Empty, IsProtected = true },
+        ["PIN"] = new ModernStringValue { Value = string.Empty, IsProtected = true },
+        ["Password"] = new ModernStringValue { Value = string.Empty, IsProtected = true }
+      };
+
+      var summary = new ModernVaultEntrySummary
+      {
+        Title = "Corporate Visa",
+        GroupName = "Cards",
+        Attributes = attrs
+      };
+
+      // Card-like subtitle detection still works via key presence of CVV/Card Number
+      Assert.Equal("•••• 4444", ModernVaultFilterEngine.BuildEntrySubtitle(summary));
+
+      // Template extraction preserves protected field metadata without needing secret values
+      var edit = ModernTemplateSchema.BuildTemplateEditFromEntry("Corporate Visa", 66, null, attrs, null, null);
+      Assert.Contains(edit.Fields, f => f.Key == "CVV" && f.IsProtected && string.IsNullOrEmpty(f.DefaultValue));
+      Assert.Contains(edit.Fields, f => f.Key == "PIN" && f.IsProtected && string.IsNullOrEmpty(f.DefaultValue));
+    }
   }
 }

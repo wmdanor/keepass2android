@@ -46,11 +46,51 @@ namespace Kp2aModern.Tests
     [InlineData("sftp://user@host.example.com/vault.kdbx?key=vault:auto&key=id_rsa", false)]
     [InlineData("sftp://user@host.example.com/vault.kdbx?phrase=%ZZ&key=vault:auto", true)]
     [InlineData("sftp://user@host.example.com/vault.kdbx?", false)]
+    [InlineData("sftp://user@host.example.com/a%3Fkey=vault:auto.kdbx", false)]
+    [InlineData("sftp://user@host.example.com/a%3Fkex=weak&phrase=x?key=vault%3Aauto", true)]
     [InlineData("", false)]
     [InlineData(null, false)]
     public void IsVaultKeyPath_DetectsRawAndEncodedVaultSelectorsOnly(string? path, bool expected)
     {
       Assert.Equal(expected, SftpVaultKeyPath.IsVaultKeyPath(path));
+    }
+
+    [Theory]
+    [InlineData("nas.local", "sync", "vaults/main.kdbx", "nas.local", "sync", "/vaults/main.kdbx")]
+    [InlineData(" 2001:db8::1 ", " alice ", " /backup/vault.kdbx ", "2001:db8::1", "alice", "/backup/vault.kdbx")]
+    public void TryValidateBootstrapTarget_AcceptsAndNormalizesValidInputs(
+        string host, string username, string remotePath,
+        string expectedHost, string expectedUser, string expectedPath)
+    {
+      Assert.True(ModernSftpVaultKeyHelper.TryValidateBootstrapTarget(
+          host, username, remotePath,
+          out string normHost, out string normUser, out string normPath, out string? error));
+      Assert.Null(error);
+      Assert.Equal(expectedHost, normHost);
+      Assert.Equal(expectedUser, normUser);
+      Assert.Equal(expectedPath, normPath);
+    }
+
+    [Theory]
+    [InlineData("nas.local", "sync", "/vault.kdbx?kex=diffie-hellman-group1-sha1&phrase=x")]
+    [InlineData("nas.local", "sync", "/vault#1.kdbx")]
+    [InlineData("nas.local", "sync", "/vault\n.kdbx")]
+    [InlineData("nas.local", "sync", "/vault\0.kdbx")]
+    [InlineData("nas.local/evil", "sync", "/vault.kdbx")]
+    [InlineData("nas.local?key=x", "sync", "/vault.kdbx")]
+    [InlineData("user@nas.local", "sync", "/vault.kdbx")]
+    [InlineData("nas local", "sync", "/vault.kdbx")]
+    [InlineData("nas.local", "sync\r\n", "/vault.kdbx")]
+    [InlineData("", "sync", "/vault.kdbx")]
+    [InlineData("nas.local", "", "/vault.kdbx")]
+    [InlineData("nas.local", "sync", "")]
+    public void TryValidateBootstrapTarget_RejectsInjectionAndControlCharacters(
+        string host, string username, string remotePath)
+    {
+      Assert.False(ModernSftpVaultKeyHelper.TryValidateBootstrapTarget(
+          host, username, remotePath,
+          out _, out _, out _, out string? error));
+      Assert.False(string.IsNullOrEmpty(error));
     }
 
     [Fact]
