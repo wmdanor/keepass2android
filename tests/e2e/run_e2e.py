@@ -489,6 +489,12 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         self.device.wait_until_gone(short_id="message", timeout=6.0)
         self.device.tap(content_desc=REMOVE_LINK, timeout=8.0, description="Remove the invalid link")
 
+    def _close_message(self) -> bool:
+        buttons = find_nodes(self.device.dump_nodes(), short_id="snackbar_action")
+        if buttons:
+            self.device.tap_node(buttons[0])
+        return bool(buttons)
+
     def _check_message_can_be_closed_and_swiped_away(self) -> None:
         """Runs on the editor without a title, where each tap on Save shows a message."""
 
@@ -506,18 +512,23 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
                 time.sleep(0.1)
             return False
 
-        def swipe_to(end_x: int) -> Callable[[UiNode], None]:
-            def swipe(message: UiNode) -> None:
-                x, y = message.center
-                self.device.shell("input", "swipe", str(x), str(y), str(end_x), str(y), "100")
+        def swipe(to_left: bool) -> Callable[[UiNode], None]:
+            def action(message: UiNode) -> None:
+                # Across the message, slowly enough for an emulator which draws only a few frames per second
+                left, _, right, _ = message.bounds
+                _, y = message.center
+                start, end = (right - 10, 1) if to_left else (left + 10, width - 1)
+                time.sleep(0.5)
+                self.device.shell("input", "swipe", str(start), str(y), str(end), str(y), "500")
+                for node in find_nodes(self.device.dump_nodes(), short_id="snackbar_text"):
+                    print(f"  message was at {message.bounds}, after the swipe at {node.bounds}", flush=True)
 
-            return swipe
+            return action
 
         def close(_: UiNode) -> None:
-            buttons = find_nodes(self.device.dump_nodes(), short_id="snackbar_action")
-            self.assertTrue(buttons, "Message has no close button")
-            self.device.tap_node(buttons[0])
+            self.assertTrue(self._close_message(), "Message has no close button")
 
+        width, _ = self.device.screen_size()
         # Reading the screen takes seconds here, so keep messages open long enough to see what closes them
         setting = ("secure", "accessibility_interactive_ui_timeout_ms")
         self.device.shell("settings", "put", *setting, "60000")
@@ -528,10 +539,10 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
             self.assertTrue(message, "Message did not stay open")
             close(message[0])
 
-            width, _ = self.device.screen_size()
-            self.assertTrue(is_dismissed_by(swipe_to(1)), "Message cannot be swiped away to the left")
-            self.assertTrue(is_dismissed_by(swipe_to(width - 1)), "Message cannot be swiped away to the right")
-            self.assertTrue(is_dismissed_by(close), "Message cannot be closed with its button")
+            for name, action in (("swiped right", swipe(False)), ("swiped left", swipe(True)), ("closed", close)):
+                with self.subTest(name):
+                    self.assertTrue(is_dismissed_by(action), f"Message cannot be {name}")
+                self._close_message()
         finally:
             self.device.shell("settings", "delete", *setting)
 
