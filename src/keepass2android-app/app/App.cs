@@ -1640,6 +1640,16 @@ namespace keepass2android
       MessagePresenter.ShowMessage(new Message { Text = text, Severity = severity });
     }
 
+    public void OnSyncAfterSaveFinished(Context ctx, Database db, bool success, string message)
+    {
+      if (keepass2android.modern.UiInterfacePreference.IsModern(LocaleManager.LocalizedAppContext))
+      {
+        keepass2android.modern.ModernSyncStatusTracker.ReportSyncFinished(db, success, message);
+        return;
+      }
+      ShowMessage(ctx, message, success ? MessageSeverity.Info : MessageSeverity.Error);
+    }
+
     public IMessagePresenter MessagePresenter
     {
       get => _messagePresenter ?? new ToastPresenter();

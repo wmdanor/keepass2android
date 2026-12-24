@@ -248,9 +248,7 @@ namespace keepass2android
         var syncTask = new SynchronizeCachedDatabase(_app, _db, new ActionOnOperationFinished(_app,
             (success, message, context) =>
             {
-              if (!System.String.IsNullOrEmpty(message))
-                _app.ShowMessage(context, message, success ? MessageSeverity.Info : MessageSeverity.Error);
-
+              _app.OnSyncAfterSaveFinished(context, _db, success, message);
             }), new BackgroundDatabaseModificationLocker(_app)
         );
         OperationRunner.Instance.Run(_app, syncTask);

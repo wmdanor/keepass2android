@@ -129,6 +129,11 @@ namespace keepass2android
     void ShowMessage(Context ctx, string text, MessageSeverity severity);
 
     /// <summary>
+    /// Shows the result of a synchronization which was started after saving
+    /// </summary>
+    void OnSyncAfterSaveFinished(Context ctx, Database db, bool success, string message);
+
+    /// <summary>
     /// Returns a Handler object which can run tasks on the UI thread
     /// </summary>
     Handler UiThreadHandler { get; }
