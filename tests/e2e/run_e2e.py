@@ -42,6 +42,8 @@ CREATED_USER = "dave@delta.example.test"
 CREATED_PASS = "DeltaE2ePass2026"
 CREATED_URL = "https://delta.example.test"
 EDITED_TITLE = "Delta Edited Entry"
+LINK_HINT = "https://example.com or androidapp://com.example.app"
+REMOVE_LINK = "Remove website or app"
 # More than fits into three lines of a message
 INVALID_LONG_URL = "https://exa mple.test/" + "long" * 50
 
@@ -396,6 +398,7 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
             timeout=12.0,
             description="ModernEntryEditActivity title field",
         )
+        self._check_message_can_be_closed_and_swiped_away()
         self.device.enter_text(title_edit, CREATED_TITLE, clear_first=False, hide_keyboard=True)
 
         # Fill primary login fields created inside modern_edit_fields_container
@@ -421,15 +424,9 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
             timeout=8.0,
             description="Entry edit URL EditText",
         )
-        self.device.enter_text(url_edit, INVALID_LONG_URL, clear_first=False, hide_keyboard=True)
-        self._check_long_message_is_short_and_readable()
+        self.device.enter_text(url_edit, CREATED_URL, clear_first=False, hide_keyboard=True)
 
-        url_edit = self.device.wait_for(
-            predicate=lambda n: n.class_name == "android.widget.EditText" and n.text == INVALID_LONG_URL,
-            timeout=8.0,
-            description="Entry edit URL EditText with the invalid address",
-        )
-        self.device.enter_text(url_edit, CREATED_URL, clear_first=True, hide_keyboard=True)
+        self._check_long_message_is_short_and_readable()
 
         # Save new entry
         self.device.tap(short_id="btn_edit_save", timeout=10.0, description="Save new entry")
@@ -463,7 +460,17 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         self._assert_no_fatal_crashes()
 
     def _check_long_message_is_short_and_readable(self) -> None:
-        self.device.tap(short_id="btn_edit_save", timeout=10.0, settle_s=0, description="Save with invalid URL")
+        self.device.scroll_to_find(short_id="btn_add_link")
+        time.sleep(0.5)
+        self.device.tap(short_id="btn_add_link", timeout=8.0, description="Add link")
+        link_edit = self.device.wait_for(
+            predicate=lambda n: n.class_name == "android.widget.EditText" and n.hint == LINK_HINT,
+            timeout=8.0,
+            description="Empty link field",
+        )
+        self.device.enter_text(link_edit, INVALID_LONG_URL, hide_keyboard=True)
+
+        self.device.tap(short_id="btn_edit_save", timeout=10.0, settle_s=0, description="Save with invalid link")
         message = self.device.wait_for(
             short_id="snackbar_text", timeout=6.0, poll_interval=0.1, description="Invalid address message"
         )
@@ -480,47 +487,41 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         self.device.capture_screenshot("02_long_message_dialog")
         self.device.tap(short_id="button1", timeout=6.0, description="Close whole message")
         self.device.wait_until_gone(short_id="message", timeout=6.0)
+        self.device.tap(content_desc=REMOVE_LINK, timeout=8.0, description="Remove the invalid link")
 
     def _check_message_can_be_closed_and_swiped_away(self) -> None:
-        nav = self.device.wait_for(short_id="modern_bottom_nav", timeout=8.0)
+        """Runs on the editor without a title, where each tap on Save shows a message."""
 
-        def show_message() -> tuple[UiNode, float]:
-            self.device.wait_until_gone(short_id="snackbar_text", timeout=10.0)
-            self.device.tap(short_id="btn_gen_copy", timeout=8.0, settle_s=0, description="Copy password")
-            shown_at = time.monotonic()
-            return self.device.wait_for(short_id="snackbar_text", timeout=6.0, poll_interval=0.1), shown_at
-
-        def dismiss(action: Callable[[UiNode], None]) -> bool:
+        def is_dismissed_by(action: Callable[[UiNode], None]) -> bool:
             # The message also disappears by itself after 2.75 seconds, so only a faster check counts
             for _ in range(4):
-                message, shown_at = show_message()
-                self.assertLessEqual(message.bounds[3], nav.bounds[1], "Message covers the navigation bar")
+                self.device.wait_until_gone(short_id="snackbar_text", timeout=10.0)
+                self.device.tap(short_id="btn_edit_save", timeout=8.0, settle_s=0, description="Save without title")
+                message = self.device.wait_for(short_id="snackbar_text", timeout=6.0, poll_interval=0.1)
+                seen_at = time.monotonic()
                 action(message)
                 time.sleep(0.4)
                 gone = not find_nodes(self.device.dump_nodes(), short_id="snackbar_text")
-                if time.monotonic() - shown_at < 2.6:
+                if time.monotonic() - seen_at < 2.2:
                     return gone
             self.fail("The device is too slow to check how a message is dismissed")
 
-        def swipe_left(message: UiNode) -> None:
-            x, y = message.center
-            self.device.shell("input", "swipe", str(x), str(y), "0", str(y), "100")
+        def swipe_to(end_x: int) -> Callable[[UiNode], None]:
+            def swipe(message: UiNode) -> None:
+                x, y = message.center
+                self.device.shell("input", "swipe", str(x), str(y), str(end_x), str(y), "100")
 
-        def swipe_right(message: UiNode) -> None:
-            x, y = message.center
-            width, _ = self.device.screen_size()
-            self.device.shell("input", "swipe", str(x), str(y), str(width - 1), str(y), "100")
+            return swipe
 
-        def close(message: UiNode) -> None:
+        def close(_: UiNode) -> None:
             buttons = find_nodes(self.device.dump_nodes(), short_id="snackbar_action")
-            if buttons:
-                self.device.tap_node(buttons[0])
+            self.assertTrue(buttons, "Message has no close button")
+            self.device.tap_node(buttons[0])
 
-        show_message()
-        self.device.capture_screenshot("03_message")
-        self.assertTrue(dismiss(swipe_left), "Message cannot be swiped away to the left")
-        self.assertTrue(dismiss(swipe_right), "Message cannot be swiped away to the right")
-        self.assertTrue(dismiss(close), "Message cannot be closed with its button")
+        width, _ = self.device.screen_size()
+        self.assertTrue(is_dismissed_by(swipe_to(1)), "Message cannot be swiped away to the left")
+        self.assertTrue(is_dismissed_by(swipe_to(width - 1)), "Message cannot be swiped away to the right")
+        self.assertTrue(is_dismissed_by(close), "Message cannot be closed with its button")
 
     # ------------------------------------------------------------------
     # Test 06: Browse tab drill-downs & Tools tab generator/health
@@ -571,7 +572,14 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         )
 
         self.device.capture_screenshot("03_tools_light")
-        self._check_message_can_be_closed_and_swiped_away()
+
+        # A message stays above the navigation bar
+        nav = self.device.wait_for(short_id="modern_bottom_nav", timeout=8.0)
+        self.device.tap(short_id="btn_gen_copy", timeout=8.0, description="Copy generated password")
+        message = self.device.wait_for(short_id="snackbar_text", timeout=6.0, poll_interval=0.1)
+        self.assertLessEqual(message.bounds[3], nav.bounds[1], "Message covers the navigation bar")
+        self.device.capture_screenshot("03_message")
+        self.device.wait_until_gone(short_id="snackbar_text", timeout=10.0)
 
         # Return to Items tab
         self.device.tap(short_id="nav_modern_items", timeout=10.0, description="Items tab")
