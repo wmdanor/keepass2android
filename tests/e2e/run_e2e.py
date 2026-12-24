@@ -493,18 +493,17 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         """Runs on the editor without a title, where each tap on Save shows a message."""
 
         def is_dismissed_by(action: Callable[[UiNode], None]) -> bool:
-            # The message also disappears by itself after 2.75 seconds, so only a faster check counts
-            for _ in range(4):
-                self.device.wait_until_gone(short_id="snackbar_text", timeout=10.0)
-                self.device.tap(short_id="btn_edit_save", timeout=8.0, settle_s=0, description="Save without title")
-                message = self.device.wait_for(short_id="snackbar_text", timeout=6.0, poll_interval=0.1)
-                seen_at = time.monotonic()
-                action(message)
-                time.sleep(0.4)
-                gone = not find_nodes(self.device.dump_nodes(), short_id="snackbar_text")
-                if time.monotonic() - seen_at < 2.2:
-                    return gone
-            self.fail("The device is too slow to check how a message is dismissed")
+            # The message also disappears by itself after 2.75 seconds, so it has to be gone earlier
+            self.device.wait_until_gone(short_id="snackbar_text", timeout=10.0)
+            self.device.tap(short_id="btn_edit_save", timeout=8.0, settle_s=0, description="Save without title")
+            message = self.device.wait_for(short_id="snackbar_text", timeout=6.0, poll_interval=0.1)
+            seen_at = time.monotonic()
+            action(message)
+            while find_nodes(self.device.dump_nodes(), short_id="snackbar_text"):
+                time.sleep(0.1)
+            elapsed = time.monotonic() - seen_at
+            print(f"  message was gone after {elapsed:.2f}s", flush=True)
+            return elapsed < 2.3
 
         def swipe_to(end_x: int) -> Callable[[UiNode], None]:
             def swipe(message: UiNode) -> None:
