@@ -263,6 +263,10 @@ namespace keepass2android
           throw;
         }
 
+        //nothing else would merge them until the next synchronization
+        if ((_app.GetFileStorage(_ioc) as CachingFileStorage)?.GetUnmergedCopies(_ioc).Length > 0)
+          RequiresSubsequentSync = true;
+
         Finish(true, _format.SuccessMessage);
         return newDb;
       }

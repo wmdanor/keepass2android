@@ -136,7 +136,7 @@ namespace keepass2android.modern
 
     private static string? GetUnmergedCopy(Database database)
     {
-      return (App.Kp2a.GetFileStorage(database.Ioc) as CachingFileStorage)?.GetUnmergedCopy(database.Ioc);
+      return (App.Kp2a.GetFileStorage(database.Ioc) as CachingFileStorage)?.GetUnmergedCopies(database.Ioc).FirstOrDefault();
     }
   }
 }

@@ -295,7 +295,7 @@ namespace Kp2aModern.Tests
       Assert.Equal(UnreadableVersion.UnmergedCopy, _app.Database.OtherVersion.Unreadable);
       EnterPasswordAndSync("");
       Assert.Equal(UnreadableVersion.None, _app.Database.OtherVersion.Unreadable);
-      Assert.Null(_app.Storage().GetUnmergedCopy(_app.Database.Ioc));
+      Assert.Empty(_app.Storage().GetUnmergedCopies(_app.Database.Ioc));
       Assert.Equal(new[] { "#5new", "from desktop", "from phone", "shared" }, OnServer);
 
       // From now on, only the new password works
@@ -330,7 +330,7 @@ namespace Kp2aModern.Tests
 
       Assert.True(EnterPasswordAndSync("").Success);
       Assert.Equal(new[] { "#5new", "from desktop", "from phone", "later", "more", "shared" }, OnServer);
-      Assert.Null(_app.Storage().GetUnmergedCopy(_app.Database.Ioc));
+      Assert.Empty(_app.Storage().GetUnmergedCopies(_app.Database.Ioc));
     }
 
     [Fact]
@@ -338,12 +338,79 @@ namespace Kp2aModern.Tests
     {
       SaveOnPhoneThenChangePasswordOnDesktop("shared");
       Assert.True(Unlock("new").Success);
-      string copy = _app.Storage().GetUnmergedCopy(_app.Database.Ioc)!;
+      string copy = _app.Storage().GetUnmergedCopies(_app.Database.Ioc).Single();
       File.WriteAllBytes(copy[..^1] + "1", Text("second copy"));
 
       Assert.True(EnterPasswordAndSync("").Success);
       Assert.Equal(new[] { "#5new", "from phone", "second copy", "shared" }, OnServer);
-      Assert.Null(_app.Storage().GetUnmergedCopy(_app.Database.Ioc));
+      Assert.Empty(_app.Storage().GetUnmergedCopies(_app.Database.Ioc));
+    }
+
+    [Fact]
+    public void OneCopyDoesNotBlockAnother()
+    {
+      SaveOnPhoneThenChangePasswordOnDesktop("shared");
+      Assert.True(Unlock("new").Success);
+      string copy = _app.Storage().GetUnmergedCopies(_app.Database.Ioc).Single();
+      foreach (int number in new[] { 1, 2 })
+        File.WriteAllBytes(copy[..^1] + number, Text("#1older", "copy " + number));
+
+      // The password opens some copies, so the question for the others is a new one
+      _app.Database.OtherVersion.Answered = UnreadableVersion.UnmergedCopy;
+      Assert.True(EnterPasswordAndSync("older").Success);
+      Assert.Equal(new[] { "#5new", "copy 1", "copy 2", "shared" }, OnServer);
+      Assert.Equal(new[] { copy }, _app.Storage().GetUnmergedCopies(_app.Database.Ioc));
+      Assert.Equal(UnreadableVersion.UnmergedCopy, _app.Database.OtherVersion.Unreadable);
+      Assert.Null(_app.Database.OtherVersion.Answered);
+
+      _app.Database.OtherVersion.Answered = UnreadableVersion.UnmergedCopy;
+      Assert.True(EnterPasswordAndSync("wrong").Success);
+      Assert.Equal(UnreadableVersion.UnmergedCopy, _app.Database.OtherVersion.Answered);
+    }
+
+    [Fact]
+    public void CopyWithTheOldPasswordDoesNotBringItBackOnATie()
+    {
+      _app.Database.Lines.Add("from phone");
+      _app.Database.SaveData(_app.Storage());
+      // Another app changed the password, but not the time of the change
+      _server.Content = Text("#0new", "shared");
+      Assert.True(Unlock("new").Success);
+
+      Assert.True(EnterPasswordAndSync("").Success);
+      Assert.Equal("new", _app.Database.MasterKey.Password);
+      Assert.Equal(new[] { "#0new", "from phone", "shared" }, OnServer);
+    }
+
+    [Fact]
+    public void AnswerIsForgottenAfterASuccessfulSync()
+    {
+      _server.Content = Text("#5new", "shared");
+      _app.Database.OtherVersion.Answered = UnreadableVersion.SourceFile;
+      Assert.False(EnterPasswordAndSync("wrong").Success);
+      Assert.Equal(UnreadableVersion.SourceFile, _app.Database.OtherVersion.Answered);
+      Assert.True(EnterPasswordAndSync("new").Success);
+      Assert.Null(_app.Database.OtherVersion.Answered);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EditKeptWhenLockingIsMergedAfterUnlocking(bool openedBeforeItIsWritten)
+    {
+      // What SaveDb does if the app is locked while it asks whether to merge
+      _server.Content = Text("from desktop", "shared");
+      void Keep() => _app.Storage().KeepUnmergedCopy(_app.Database.Ioc, stream => stream.Write(Text("edit", "shared")));
+
+      if (!openedBeforeItIsWritten)
+        Keep();
+      Assert.Equal(!openedBeforeItIsWritten, Unlock("").RequiresSync);
+      if (openedBeforeItIsWritten)
+        Keep();
+
+      Assert.True(Sync().Success);
+      Assert.Equal(new[] { "edit", "from desktop", "shared" }, OnServer);
+      Assert.Empty(_app.Storage().GetUnmergedCopies(_app.Database.Ioc));
     }
 
     [Fact]
@@ -351,7 +418,7 @@ namespace Kp2aModern.Tests
     {
       SaveOnPhoneThenChangePasswordOnDesktop("shared");
       Assert.True(Unlock("new").Success);
-      string copy = _app.Storage().GetUnmergedCopy(_app.Database.Ioc)!;
+      string copy = _app.Storage().GetUnmergedCopies(_app.Database.Ioc).Single();
       File.WriteAllBytes(copy, Text("#"));
       _server.Content = Text("#5new", "from desktop", "shared");
 
@@ -367,11 +434,11 @@ namespace Kp2aModern.Tests
       SaveOnPhoneThenChangePasswordOnDesktop("shared");
       string cache = Directory.GetFiles(_folder, "*.cache", SearchOption.AllDirectories).Single();
       File.WriteAllText(cache + ".copying", "from an interrupted attempt, longer than the database");
-      Assert.Null(_app.Storage().GetUnmergedCopy(_app.Database.Ioc));
+      Assert.Empty(_app.Storage().GetUnmergedCopies(_app.Database.Ioc));
 
       byte[] own = File.ReadAllBytes(cache);
       Assert.True(Unlock("new").Success);
-      Assert.Equal(own, File.ReadAllBytes(_app.Storage().GetUnmergedCopy(_app.Database.Ioc)!));
+      Assert.Equal(own, File.ReadAllBytes(_app.Storage().GetUnmergedCopies(_app.Database.Ioc).Single()));
       Assert.False(File.Exists(cache + ".copying"));
     }
 

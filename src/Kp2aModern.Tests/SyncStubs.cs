@@ -400,11 +400,12 @@ namespace keepass2android
       return other.MasterKey != MasterKey || (hasOwnVersion && !other.Lines.IsSupersetOf(Lines));
     }
 
-    public void MergeOtherVersion(Stream otherVersion)
+    public void MergeOtherVersion(Stream otherVersion, bool ownKeyWinsTie = false)
     {
       var other = OpenOtherVersion(otherVersion);
       Lines.UnionWith(other.Lines);
-      if (other.MasterKey == MasterKey || other.MasterKeyChanged < MasterKeyChanged)
+      if (other.MasterKey == MasterKey || other.MasterKeyChanged < MasterKeyChanged
+          || (other.MasterKeyChanged == MasterKeyChanged && ownKeyWinsTie))
         return;
       OtherVersion.MasterKey = MasterKey;
       MasterKey = other.MasterKey;

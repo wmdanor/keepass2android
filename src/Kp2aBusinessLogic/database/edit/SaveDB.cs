@@ -205,7 +205,14 @@ namespace keepass2android
                   //cancel 
                   (sender, args) =>
                   {
-                    RunInWorkerThread(() => Finish(false));
+                    //also called if the app is locked completely before the user answers
+                    bool isLocked = !_app.OpenDatabases.Any(db => db.Ioc.IsSameFileAs(ioc));
+                    RunInWorkerThread(() =>
+                    {
+                      if (isLocked)
+                        KeepChangesAfterLock(fileStorage, ioc);
+                      Finish(false);
+                    });
                   }
                   );
             }
@@ -364,6 +371,22 @@ namespace keepass2android
         return cachingFileStorage.OpenRemoteForReadIfAvailable(ioc);
       }
       return fileStorage.OpenFileForRead(ioc);
+    }
+
+    /// <summary>
+    /// The changes are only in memory, and the database is closed already.
+    /// </summary>
+    private void KeepChangesAfterLock(IFileStorage fileStorage, IOConnectionInfo ioc)
+    {
+      if (fileStorage is CachingFileStorage cachingFileStorage)
+      {
+        //the synchronization after the next unlock merges them
+        cachingFileStorage.KeepUnmergedCopy(ioc, stream => _db.DatabaseFormat.Save(_db.KpDatabase, stream));
+        return;
+      }
+      //without a cache, merging is the only answer that loses nothing
+      MergeIn(fileStorage, ioc);
+      PerformSaveWithoutCheck(fileStorage, ioc);
     }
 
     private void PerformSaveWithoutCheck(IFileStorage fileStorage, IOConnectionInfo ioc)

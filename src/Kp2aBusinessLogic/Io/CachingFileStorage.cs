@@ -120,7 +120,7 @@ namespace keepass2android.Io
         File.Delete(VersionFilePath(ioc));
         File.Delete(BaseVersionFilePath(ioc));
         File.Delete(OwnVersionFilePath(ioc));
-        while (GetUnmergedCopy(ioc) is { } unmergedCopy)
+        foreach (string unmergedCopy in GetUnmergedCopies(ioc))
           File.Delete(unmergedCopy);
         File.Delete(TemporaryCopyFilePath(ioc));
       }
@@ -210,13 +210,29 @@ namespace keepass2android.Io
     }
 
     /// <summary>
-    /// Path of a version of this device which still has to be merged, or null. See ReplaceCacheAndKeepOwnVersion.
-    /// The file has to be deleted after merging it.
+    /// Paths of versions of this device which still have to be merged, see KeepUnmergedCopy.
+    /// The files have to be deleted after merging them.
     /// </summary>
-    public string GetUnmergedCopy(IOConnectionInfo ioc)
+    public string[] GetUnmergedCopies(IOConnectionInfo ioc)
     {
       string prefix = Path.GetFileName(UnmergedCopyFilePath(ioc, 0)).TrimEnd('0');
-      return Directory.EnumerateFiles(Path.GetDirectoryName(CachedFilePath(ioc)), prefix + "*").FirstOrDefault();
+      return Directory.EnumerateFiles(Path.GetDirectoryName(CachedFilePath(ioc)), prefix + "*").ToArray();
+    }
+
+    /// <summary>
+    /// Keeps a version of this device next to the cache until a synchronization has merged it. Unlike a change in the
+    /// cache, it is also merged if the database is opened from the source file in the meantime.
+    /// </summary>
+    public void KeepUnmergedCopy(IOConnectionInfo ioc, Action<Stream> write)
+    {
+      int number = 0;
+      while (File.Exists(UnmergedCopyFilePath(ioc, number)))
+        number++;
+      //rename at the end, so that there is never an incomplete copy
+      string temporaryPath = TemporaryCopyFilePath(ioc);
+      using (Stream stream = File.Create(temporaryPath))
+        write(stream);
+      File.Move(temporaryPath, UnmergedCopyFilePath(ioc, number));
     }
 
     /// <summary>
@@ -227,13 +243,11 @@ namespace keepass2android.Io
     {
       if (HasLocalChanges(ioc) || HasOwnVersion(ioc))
       {
-        int number = 0;
-        while (File.Exists(UnmergedCopyFilePath(ioc, number)))
-          number++;
-        //rename at the end, so that there is never an incomplete copy
-        string temporaryPath = TemporaryCopyFilePath(ioc);
-        File.Copy(CachedFilePath(ioc), temporaryPath, true);
-        File.Move(temporaryPath, UnmergedCopyFilePath(ioc, number));
+        KeepUnmergedCopy(ioc, stream =>
+        {
+          using (Stream cache = File.OpenRead(CachedFilePath(ioc)))
+            cache.CopyTo(stream);
+        });
       }
       SeedLocalCache(ioc, kdbxBytes);
     }

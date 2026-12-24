@@ -42,6 +42,7 @@ CREATED_USER = "dave@delta.example.test"
 CREATED_PASS = "DeltaE2ePass2026"
 CREATED_URL = "https://delta.example.test"
 EDITED_TITLE = "Delta Edited Entry"
+KEPT_TITLE = "Delta Kept Entry"
 LINK_HINT = "https://example.com or androidapp://com.example.app"
 REMOVE_LINK = "Remove website or app"
 # More than fits into three lines of a message
@@ -769,6 +770,64 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         )
         self.device.tap(short_id="btn_detail_back", timeout=10.0, description="Back from persisted entry")
         self.device.wait_for(short_id="modern_recycler_view", timeout=12.0)
+        self._assert_no_fatal_crashes()
+
+    # ------------------------------------------------------------------
+    # Test 10: An edit is not lost if the app is locked while it asks whether to merge
+    # ------------------------------------------------------------------
+    def test_10_lock_during_merge_question_keeps_edit(self) -> None:
+        question = "Merge changes?"
+        self.device.tap(text=EDITED_TITLE, timeout=10.0, description="Open entry")
+        self.device.tap(short_id="btn_detail_edit", timeout=12.0, description="Edit entry")
+        title = self.device.wait_for(short_id="modern_edit_title", timeout=12.0)
+        self.device.enter_text(title, KEPT_TITLE, clear_first=True, hide_keyboard=True)
+
+        # Another device replaces the file. Written in place, so that the app can still access it.
+        other = "/data/local/tmp/e2e_other_version.kdbx"
+        self.device.adb("push", str(E2EConfig.fixture_path), other, timeout=30.0)
+        self.device.shell(f"cat {other} > {self.remote_vault_path}")
+        self.device.tap(short_id="btn_edit_save", timeout=10.0, description="Save entry")
+        self.device.wait_for(text=question, timeout=20.0)
+        self.device.capture_screenshot("07_merge_question")
+
+        # Quick lock: the question must not be on the lock screen. The emulator has no screen lock, so the
+        # app only offers to close the database, which locks it completely.
+        self.device.shell("su", "0", "am", "broadcast", "-a", "keepass2android.keepasswm.lock_database_by_timeout")
+        close_button = self.device.wait_for(short_id="QuickUnlock_buttonCloseDb", timeout=15.0)
+        time.sleep(1.0)
+        self.assertFalse(find_nodes(self.device.dump_nodes(), text=question))
+        self.device.capture_screenshot("08_quick_lock_during_question")
+        self.device.tap_node(close_button)
+        self.device.wait_until_gone(short_id="QuickUnlock_buttonCloseDb", timeout=12.0)
+
+        self.device.shell(
+            "monkey", "-p", E2EConfig.package, "-c", "android.intent.category.LAUNCHER", "1", timeout=30.0
+        )
+        self.device.wait_for(
+            predicate=lambda n: n.short_id in ("password_edit", "start_open_file"),
+            timeout=20.0,
+            description="Locked screen after closing the database",
+        )
+        nodes = self.device.dump_nodes()
+        self.assertFalse(find_nodes(nodes, text=question))
+        if not find_nodes(nodes, short_id="password_edit"):
+            recent = find_nodes(nodes, text_contains="e2e_test_vault.kdbx")
+            if recent:
+                self.device.tap_node(recent[0])
+            else:
+                self._open_fixture_via_system_file_picker()
+        self._unlock_on_password_screen(FIXTURE_MASTER_PASSWORD, clear_first=True)
+
+        # The synchronization after unlocking merges the edit and uploads it
+        self.device.wait_for(text=KEPT_TITLE, timeout=40.0, description="Edit kept while locking")
+        self.device.wait_for(text=ALPHA_TITLE, timeout=10.0)
+        for _ in range(20):
+            if self.device.shell(f"cmp -s {other} {self.remote_vault_path} || echo changed").strip():
+                break
+            time.sleep(1.0)
+        else:
+            self.fail("The merged database was not written to the file")
+        self.device.capture_screenshot("09_edit_kept")
         self._assert_no_fatal_crashes()
 
 

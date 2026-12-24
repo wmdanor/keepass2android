@@ -116,10 +116,12 @@ namespace KeePassLibTests
     }
 
     [Theory]
-    [InlineData(-1, false)]
-    [InlineData(0, true)]
-    [InlineData(1, true)]
-    public void MasterKeyWhichWasSetLastIsKept(int minutes, bool isTakenOver)
+    [InlineData(-1, false, false)]
+    [InlineData(0, false, true)]
+    [InlineData(1, false, true)]
+    [InlineData(0, true, false)]
+    [InlineData(1, true, true)]
+    public void MasterKeyWhichWasSetLastIsKept(int minutes, bool ownKeyWinsTie, bool isTakenOver)
     {
       PwDatabase desktop = Copy(_phone);
       desktop.MasterKey = MasterKeyUtil.WithPassword(_phone.MasterKey, "new");
@@ -129,7 +131,7 @@ namespace KeePassLibTests
       desktop.MasterKeyChanged = utc.AddMinutes(minutes).ToLocalTime();
       CompositeKey own = _phone.MasterKey;
 
-      MasterKeyUtil.Merge(_phone, desktop);
+      MasterKeyUtil.Merge(_phone, desktop, ownKeyWinsTie);
       Assert.Same(isTakenOver ? desktop.MasterKey : own, _phone.MasterKey);
       Assert.Equal(utc.AddMinutes(isTakenOver ? minutes : 0), _phone.MasterKeyChanged.ToUniversalTime());
     }

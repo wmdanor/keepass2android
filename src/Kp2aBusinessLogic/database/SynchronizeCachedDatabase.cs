@@ -69,9 +69,8 @@ namespace keepass2android
         CachingFileStorage cachingFileStorage = (CachingFileStorage)fileStorage;
 
         _database.OtherVersion.Unreadable = UnreadableVersion.None;
-        while (MergeUnmergedCopy(cachingFileStorage, ioc))
-        {
-        }
+        foreach (string unmergedCopy in cachingFileStorage.GetUnmergedCopies(ioc))
+          MergeUnmergedCopy(unmergedCopy, ioc);
 
         //download file from remote location and calculate hash:
         StatusLogger.UpdateSubMessage(_app.GetResourceString(UiStringKey.DownloadingRemoteFile));
@@ -110,6 +109,7 @@ namespace keepass2android
             return;
           }
 
+          ForgetAnswerIfAllIsReadable();
           if (cachingFileStorage.HasLocalChanges(ioc) || needsMerge)
           {
             //conflict! need to merge
@@ -186,6 +186,7 @@ namespace keepass2android
         else
         {
           //remote file is unmodified
+          ForgetAnswerIfAllIsReadable();
 
           if (cachingFileStorage.HasLocalChanges(ioc))
           {
@@ -236,25 +237,21 @@ namespace keepass2android
 
     /// <summary>
     /// Adds the changes of this device which were set aside when the database was opened with a master password that
-    /// was changed on another device. If that needs the old password, everything else is still synchronized.
+    /// was changed on another device, or when the app was locked before they were saved. If that needs the old
+    /// password, everything else is still synchronized.
     /// </summary>
-    /// <returns>true if a copy was merged. There may be another one then.</returns>
-    private bool MergeUnmergedCopy(CachingFileStorage cachingFileStorage, IOConnectionInfo ioc)
+    private void MergeUnmergedCopy(string path, IOConnectionInfo ioc)
     {
-      string path = cachingFileStorage.GetUnmergedCopy(ioc);
-      if (path == null)
-        return false;
-
       _modificationWatcher?.BeforeModifyDatabases();
       try
       {
-        _database.MergeOtherVersion(new MemoryStream(File.ReadAllBytes(path)));
+        _database.MergeOtherVersion(new MemoryStream(File.ReadAllBytes(path)), true);
       }
       catch (Exception e)
       {
         Kp2aLog.Log("Could not open the unmerged copy: " + e.Message);
         _database.OtherVersion.Unreadable = UnreadableVersion.UnmergedCopy;
-        return false;
+        return;
       }
       finally
       {
@@ -267,12 +264,22 @@ namespace keepass2android
       offlineStorage.WarnWhenSaveToRemoteFails = false;
       _database.SaveData(offlineStorage);
       File.Delete(path);
+      //an entered password was right, even if another copy needs a different one
+      _database.OtherVersion.Answered = null;
       new Handler(Looper.MainLooper).Post(() =>
       {
         _database.UpdateGlobals();
         _app.MarkAllGroupsAsDirty();
       });
-      return true;
+    }
+
+    /// <summary>
+    /// The next version with another master key is a new question
+    /// </summary>
+    private void ForgetAnswerIfAllIsReadable()
+    {
+      if (_database.OtherVersion.Unreadable == UnreadableVersion.None)
+        _database.OtherVersion.Answered = null;
     }
 
     private static MemoryStream GetRemoteDataAndHash(CachingFileStorage cachingFileStorage, IOConnectionInfo ioc, out string hash)

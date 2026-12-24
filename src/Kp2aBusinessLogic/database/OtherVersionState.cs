@@ -44,7 +44,7 @@ namespace keepass2android
     None,
     /// <summary>The database on the server</summary>
     SourceFile,
-    /// <summary>See CachingFileStorage.GetUnmergedCopy</summary>
+    /// <summary>See CachingFileStorage.GetUnmergedCopies</summary>
     UnmergedCopy
   }
 }

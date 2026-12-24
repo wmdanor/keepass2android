@@ -281,10 +281,10 @@ namespace keepass2android
     /// <summary>
     /// Merges another version of this database into this one, and takes over its master key if that was changed later
     /// </summary>
-    public void MergeOtherVersion(Stream otherVersion)
+    public void MergeOtherVersion(Stream otherVersion, bool ownKeyWinsTie = false)
     {
       CompositeKey ownKey = KpDatabase.MasterKey;
-      MasterKeyUtil.Merge(KpDatabase, OpenOtherVersion(otherVersion));
+      MasterKeyUtil.Merge(KpDatabase, OpenOtherVersion(otherVersion), ownKeyWinsTie);
       if (KpDatabase.MasterKey != ownKey)
         OtherVersion.MasterKey = ownKey;
     }

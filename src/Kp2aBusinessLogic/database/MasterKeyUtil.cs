@@ -42,11 +42,13 @@ namespace keepass2android
     /// Merges another version of a database into it. If both have different master keys, the one which was set last
     /// is used from now on.
     /// </summary>
-    public static void Merge(PwDatabase own, PwDatabase other)
+    /// <param name="ownKeyWinsTie">Which key is used if both were set at the same time. Some apps change the key
+    /// without its time.</param>
+    public static void Merge(PwDatabase own, PwDatabase other, bool ownKeyWinsTie = false)
     {
       own.MergeIn(other, PwMergeMethod.Synchronize, null);
-      if (other.MasterKey != own.MasterKey
-          && TimeUtil.ToUtc(other.MasterKeyChanged, true) >= TimeUtil.ToUtc(own.MasterKeyChanged, true))
+      int order = TimeUtil.ToUtc(other.MasterKeyChanged, true).CompareTo(TimeUtil.ToUtc(own.MasterKeyChanged, true));
+      if (other.MasterKey != own.MasterKey && (order > 0 || (order == 0 && !ownKeyWinsTie)))
       {
         own.MasterKey = other.MasterKey;
         own.MasterKeyChanged = other.MasterKeyChanged;
