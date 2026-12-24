@@ -420,8 +420,12 @@ public class SftpStorage extends JavaFileStorageBase {
 						LsEntry lsEntry = (com.jcraft.jsch.ChannelSftp.LsEntry) obj;
 						String filename = lsEntry.getFilename();
 
-						if (".".equals(filename) || "..".equals(filename))
+						if (filename == null || filename.isEmpty() || ".".equals(filename) || "..".equals(filename))
 							continue;
+						if (filename.indexOf('/') >= 0) {
+							Log.w(TAG, "Skipping SFTP entry with path separator in filename");
+							continue;
+						}
 
 						String childPath;
 						try {

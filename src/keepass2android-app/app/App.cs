@@ -1310,7 +1310,9 @@ namespace keepass2android
           return;
 
         string cacheDir = IoUtil.GetInternalDirectory(ctx).Path + Java.IO.File.Separator + "OfflineCache" + Java.IO.File.Separator;
-        string legacyCacheDir = ctx.CacheDir.Path + Java.IO.File.Separator + "OfflineCache" + Java.IO.File.Separator;
+        string legacyCacheDir = ctx.CacheDir != null
+            ? ctx.CacheDir.Path + Java.IO.File.Separator + "OfflineCache" + Java.IO.File.Separator
+            : null;
         ISharedPreferences defaultPrefs = PreferenceManager.GetDefaultSharedPreferences(ctx);
 
         FileDbHelper.MigrateStoredPaths(

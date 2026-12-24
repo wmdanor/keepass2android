@@ -318,9 +318,10 @@ namespace keepass2android
                     System.Globalization.NumberStyles.None,
                     System.Globalization.CultureInfo.InvariantCulture,
                     out connectTimeout)
-                || connectTimeout < 1)
+                || connectTimeout < 1
+                || connectTimeout > (int.MaxValue / 1000))
             {
-              App.Kp2a.ShowMessage(activity, "Connect timeout must be a positive number of seconds.", MessageSeverity.Error);
+              App.Kp2a.ShowMessage(activity, "Connect timeout must be between 1 and 2147483 seconds.", MessageSeverity.Error);
               return;
             }
           }

@@ -246,4 +246,29 @@ public class SftpUriCodecTest {
 		assertThrows(IllegalArgumentException.class,
 				() -> SftpUriCodec.migrateLegacyUri("sftp://u@nas/bad\n.kdbx"));
 	}
+
+	@Test
+	public void doesNotLeakSecretsInExceptionMessageOrCause() {
+		IllegalArgumentException parseEx = assertThrows(IllegalArgumentException.class,
+				() -> SftpUriCodec.parse("sftp://alice:SuperSecretPass@nas.local/my vault.kdbx"));
+		assertNull(parseEx.getCause());
+		assertFalse(parseEx.getMessage().contains("SuperSecretPass"));
+		assertFalse(parseEx.getMessage().contains("alice"));
+
+		IllegalArgumentException badPctEx = assertThrows(IllegalArgumentException.class,
+				() -> SftpUriCodec.parse("sftp://alice:p%ZZ@nas.local/vault.kdbx"));
+		assertNull(badPctEx.getCause());
+		assertFalse(badPctEx.getMessage().contains("%ZZ"));
+		assertFalse(badPctEx.getMessage().contains("alice"));
+	}
+
+	@Test
+	public void rejectsC1ControlCharsAndUnicodeWhitespaceInHost() {
+		assertThrows(IllegalArgumentException.class,
+				() -> SftpUriCodec.buildFullPath("nas.local", 22, "/bad\u0085.kdbx", "u", null, Collections.emptyMap()));
+		assertThrows(IllegalArgumentException.class,
+				() -> SftpUriCodec.buildFullPath("nas\u00A0.local", 22, "/vault.kdbx", "u", null, Collections.emptyMap()));
+		assertThrows(IllegalArgumentException.class,
+				() -> SftpUriCodec.parse("sftp://u@nas%C2%A0.local/vault.kdbx"));
+	}
 }

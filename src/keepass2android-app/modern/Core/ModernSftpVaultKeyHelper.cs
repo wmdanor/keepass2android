@@ -352,5 +352,148 @@ namespace keepass2android.modern.Core
           || (!string.IsNullOrEmpty(entry.Username) && entry.Username.Contains(needle, StringComparison.OrdinalIgnoreCase))
           || (!string.IsNullOrEmpty(entry.Notes) && entry.Notes.Contains(needle, StringComparison.OrdinalIgnoreCase));
     }
+
+    public sealed class StoredPathRow
+    {
+      public long Id { get; set; }
+      public string FileName { get; set; } = string.Empty;
+      public string KeyFile { get; set; } = string.Empty;
+    }
+
+    public sealed class StoredPathChange
+    {
+      public StoredPathChange(string oldPath, string newPath)
+      {
+        OldPath = oldPath;
+        NewPath = newPath;
+      }
+
+      public string OldPath { get; }
+      public string NewPath { get; }
+    }
+
+    public sealed class StoredPathMigrationAction
+    {
+      public long Id { get; set; }
+      public bool Delete { get; set; }
+      public string NewFileName { get; set; } = string.Empty;
+      public bool FileChanged { get; set; }
+      public string NewKeyFile { get; set; } = string.Empty;
+      public bool KeyChanged { get; set; }
+    }
+
+    /// <summary>
+    /// Computes stored database/keyfile migration actions from rows ordered newest-first.
+    /// Deduplicates only against final migrated target filenames so non-colliding rows are
+    /// never deleted and genuine collisions always retain the newest row. Returns cache/pref
+    /// rename steps ordered so chains (e.g. A->B, B->C) move B->C before A->B.
+    /// </summary>
+    public static List<StoredPathMigrationAction> PlanStoredPathMigrations(
+        IReadOnlyList<StoredPathRow> rowsNewestFirst,
+        Func<string, string?> migrateFileName,
+        Func<string, (string NewKeyFile, StoredPathChange? PathChange)> migrateKeyFile,
+        out List<StoredPathChange> orderedPathChanges)
+    {
+      var actions = new List<StoredPathMigrationAction>();
+      var rawPathChanges = new List<StoredPathChange>();
+      var seenTargetPaths = new HashSet<string>(StringComparer.Ordinal);
+      var migratedTargetPaths = new HashSet<string>(StringComparer.Ordinal);
+
+      foreach (var row in rowsNewestFirst)
+      {
+        string newFileName = migrateFileName(row.FileName) ?? row.FileName;
+        var keyResult = migrateKeyFile(row.KeyFile);
+        string newKeyFile = keyResult.NewKeyFile ?? row.KeyFile;
+        bool fileChanged = !string.Equals(newFileName, row.FileName, StringComparison.Ordinal);
+        bool keyChanged = !string.Equals(newKeyFile, row.KeyFile, StringComparison.Ordinal);
+
+        if (seenTargetPaths.Contains(newFileName) && (fileChanged || migratedTargetPaths.Contains(newFileName)))
+        {
+          actions.Add(new StoredPathMigrationAction
+          {
+            Id = row.Id,
+            Delete = true
+          });
+          continue;
+        }
+
+        seenTargetPaths.Add(newFileName);
+        if (fileChanged)
+          migratedTargetPaths.Add(newFileName);
+
+        if (!fileChanged && !keyChanged)
+          continue;
+
+        actions.Add(new StoredPathMigrationAction
+        {
+          Id = row.Id,
+          NewFileName = newFileName,
+          FileChanged = fileChanged,
+          NewKeyFile = newKeyFile,
+          KeyChanged = keyChanged
+        });
+
+        if (fileChanged)
+          AddUniquePathChange(rawPathChanges, row.FileName, newFileName);
+        if (keyResult.PathChange != null)
+          AddUniquePathChange(rawPathChanges, keyResult.PathChange.OldPath, keyResult.PathChange.NewPath);
+      }
+
+      orderedPathChanges = OrderPathChangesForSafeRename(rawPathChanges);
+      return actions;
+    }
+
+    private static void AddUniquePathChange(List<StoredPathChange> changes, string oldPath, string newPath)
+    {
+      if (string.IsNullOrEmpty(oldPath) || string.IsNullOrEmpty(newPath)
+          || string.Equals(oldPath, newPath, StringComparison.Ordinal))
+      {
+        return;
+      }
+
+      foreach (var existing in changes)
+      {
+        if (string.Equals(existing.OldPath, oldPath, StringComparison.Ordinal)
+            && string.Equals(existing.NewPath, newPath, StringComparison.Ordinal))
+        {
+          return;
+        }
+      }
+
+      changes.Add(new StoredPathChange(oldPath, newPath));
+    }
+
+    private static List<StoredPathChange> OrderPathChangesForSafeRename(List<StoredPathChange> changes)
+    {
+      var ordered = new List<StoredPathChange>(changes.Count);
+      var remaining = new List<StoredPathChange>(changes);
+
+      while (remaining.Count > 0)
+      {
+        var remainingSources = new HashSet<string>(remaining.Select(c => c.OldPath), StringComparer.Ordinal);
+        bool progressed = false;
+        for (int i = 0; i < remaining.Count; )
+        {
+          if (!remainingSources.Contains(remaining[i].NewPath))
+          {
+            ordered.Add(remaining[i]);
+            remaining.RemoveAt(i);
+            progressed = true;
+          }
+          else
+          {
+            i++;
+          }
+        }
+
+        if (!progressed)
+        {
+          ordered.AddRange(remaining);
+          break;
+        }
+      }
+
+      return ordered;
+    }
   }
 }

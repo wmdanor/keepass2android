@@ -132,6 +132,98 @@ namespace Kp2aModern.Tests
     }
 
     [Fact]
+    public void PlanStoredPathMigrations_KeepsNonCollidingLegacyRowsAndOrdersRenamesSafely()
+    {
+      // Row 1 (newer) migrates ":22/my vault.kdbx" -> "/my%20vault.kdbx".
+      // Row 2 (older) migrates legacy literal "/my%20vault.kdbx" -> "/my%2520vault.kdbx".
+      var rows = new[]
+      {
+        new ModernSftpVaultKeyHelper.StoredPathRow { Id = 1, FileName = "sftp://u@nas:22/my vault.kdbx", KeyFile = "" },
+        new ModernSftpVaultKeyHelper.StoredPathRow { Id = 2, FileName = "sftp://u@nas/my%20vault.kdbx", KeyFile = "" }
+      };
+
+      var actions = ModernSftpVaultKeyHelper.PlanStoredPathMigrations(
+          rows,
+          p => p switch
+          {
+            "sftp://u@nas:22/my vault.kdbx" => "sftp://u@nas/my%20vault.kdbx",
+            "sftp://u@nas/my%20vault.kdbx" => "sftp://u@nas/my%2520vault.kdbx",
+            _ => p
+          },
+          k => (k, null),
+          out var orderedChanges);
+
+      Assert.Equal(2, actions.Count);
+      Assert.All(actions, a => Assert.False(a.Delete));
+      Assert.Equal("sftp://u@nas/my%20vault.kdbx", actions.Single(a => a.Id == 1).NewFileName);
+      Assert.Equal("sftp://u@nas/my%2520vault.kdbx", actions.Single(a => a.Id == 2).NewFileName);
+
+      // Rename chain must move my%20vault -> my%2520vault BEFORE my vault -> my%20vault.
+      Assert.Equal(2, orderedChanges.Count);
+      Assert.Equal("sftp://u@nas/my%20vault.kdbx", orderedChanges[0].OldPath);
+      Assert.Equal("sftp://u@nas/my%2520vault.kdbx", orderedChanges[0].NewPath);
+      Assert.Equal("sftp://u@nas:22/my vault.kdbx", orderedChanges[1].OldPath);
+      Assert.Equal("sftp://u@nas/my%20vault.kdbx", orderedChanges[1].NewPath);
+    }
+
+    [Fact]
+    public void PlanStoredPathMigrations_GenuineCollisionRetainsNewestRowAndSkipsDeletedRowKeyChange()
+    {
+      var rows = new[]
+      {
+        new ModernSftpVaultKeyHelper.StoredPathRow { Id = 10, FileName = "sftp://u@nas:22/db.kdbx", KeyFile = "kf_new" },
+        new ModernSftpVaultKeyHelper.StoredPathRow { Id = 9, FileName = "sftp://u@nas/db.kdbx", KeyFile = "sftp://u@nas/old key" },
+        new ModernSftpVaultKeyHelper.StoredPathRow { Id = 8, FileName = "/local/dup.kdbx", KeyFile = "" },
+        new ModernSftpVaultKeyHelper.StoredPathRow { Id = 7, FileName = "/local/dup.kdbx", KeyFile = "" }
+      };
+
+      var actions = ModernSftpVaultKeyHelper.PlanStoredPathMigrations(
+          rows,
+          p => p == "sftp://u@nas:22/db.kdbx" ? "sftp://u@nas/db.kdbx" : p,
+          k => k == "sftp://u@nas/old key"
+              ? ("sftp://u@nas/old%20key", new ModernSftpVaultKeyHelper.StoredPathChange(k, "sftp://u@nas/old%20key"))
+              : (k, null),
+          out var orderedChanges);
+
+      Assert.Equal(2, actions.Count);
+      var kept = actions.Single(a => a.Id == 10);
+      Assert.False(kept.Delete);
+      Assert.True(kept.FileChanged);
+      Assert.Equal("sftp://u@nas/db.kdbx", kept.NewFileName);
+      Assert.Equal("kf_new", kept.NewKeyFile);
+
+      var deleted = actions.Single(a => a.Id == 9);
+      Assert.True(deleted.Delete);
+
+      // Deleted row's keyfile path change must not be emitted; non-SFTP duplicates stay untouched.
+      Assert.Single(orderedChanges);
+      Assert.Equal("sftp://u@nas:22/db.kdbx", orderedChanges[0].OldPath);
+      Assert.Equal("sftp://u@nas/db.kdbx", orderedChanges[0].NewPath);
+    }
+
+    [Fact]
+    public void PlanStoredPathMigrations_NewerUnchangedTargetDeletesOlderLegacyDuplicate()
+    {
+      var rows = new[]
+      {
+        new ModernSftpVaultKeyHelper.StoredPathRow { Id = 2, FileName = "sftp://u@nas/db.kdbx", KeyFile = "kf_current" },
+        new ModernSftpVaultKeyHelper.StoredPathRow { Id = 1, FileName = "sftp://u@nas:22/db.kdbx", KeyFile = "kf_stale" }
+      };
+
+      var actions = ModernSftpVaultKeyHelper.PlanStoredPathMigrations(
+          rows,
+          p => p == "sftp://u@nas:22/db.kdbx" ? "sftp://u@nas/db.kdbx" : p,
+          k => (k, null),
+          out var orderedChanges);
+
+      Assert.Single(actions);
+      Assert.Equal(1, actions[0].Id);
+      Assert.True(actions[0].Delete);
+      Assert.Empty(orderedChanges);
+    }
+
+
+    [Fact]
     public void SelectCandidates_ExplicitUuid_ReturnsOnlyExactEligibleEntry()
     {
       const string targetUuid = "49DD48DBFF149445B3392CE90EA75309";

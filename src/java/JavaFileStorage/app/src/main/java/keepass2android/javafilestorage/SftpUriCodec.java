@@ -133,7 +133,11 @@ final class SftpUriCodec {
 		try {
 			new URI(built);
 		} catch (URISyntaxException e) {
-			throw new IllegalArgumentException("Constructed invalid SFTP URI", e);
+			String reason = e.getReason();
+			throw new IllegalArgumentException(
+					reason != null && !reason.isEmpty()
+							? "Constructed invalid SFTP URI: " + reason
+							: "Constructed invalid SFTP URI");
 		}
 		return built;
 	}
@@ -147,7 +151,11 @@ final class SftpUriCodec {
 		try {
 			uri = new URI(sftpUri);
 		} catch (URISyntaxException e) {
-			throw new IllegalArgumentException("Invalid SFTP URI", e);
+			String reason = e.getReason();
+			throw new IllegalArgumentException(
+					reason != null && !reason.isEmpty()
+							? "Invalid SFTP URI: " + reason
+							: "Invalid SFTP URI");
 		}
 
 		if (!SCHEME.equalsIgnoreCase(uri.getScheme())) {
@@ -219,19 +227,19 @@ final class SftpUriCodec {
 			port = parsedPort;
 			// Encode/decode required to support IPv6 (colons break host:port parse logic)
 			// See Bug #2350
-			host = URLDecoder.decode(rawHost, UTF_8);
+			host = decodeUrlComponent(rawHost, "SFTP host");
 		}
 
 		String username;
 		String password;
 		int userSepIdx = rawUserInfo.indexOf(':');
 		if (userSepIdx > 0) {
-			username = URLDecoder.decode(rawUserInfo.substring(0, userSepIdx), UTF_8);
-			password = URLDecoder.decode(rawUserInfo.substring(userSepIdx + 1), UTF_8);
+			username = decodeUrlComponent(rawUserInfo.substring(0, userSepIdx), "SFTP username");
+			password = decodeUrlComponent(rawUserInfo.substring(userSepIdx + 1), "SFTP password");
 		} else if (userSepIdx == 0) {
 			throw new IllegalArgumentException("SFTP URI is missing username");
 		} else {
-			username = URLDecoder.decode(rawUserInfo, UTF_8);
+			username = decodeUrlComponent(rawUserInfo, "SFTP username");
 			password = null;
 		}
 		if (username.isEmpty()) {
@@ -301,13 +309,13 @@ final class SftpUriCodec {
 			}
 			int sepIdx = p.indexOf('=');
 			if (sepIdx > 0) {
-				String key = URLDecoder.decode(p.substring(0, sepIdx), UTF_8);
-				String value = URLDecoder.decode(p.substring(sepIdx + 1), UTF_8);
+				String key = decodeUrlComponent(p.substring(0, sepIdx), "SFTP option key");
+				String value = decodeUrlComponent(p.substring(sepIdx + 1), "SFTP option value");
 				rejectControlChars(key, "SFTP option key");
 				rejectControlChars(value, "SFTP option value");
 				options.put(key, value);
 			} else if (sepIdx < 0) {
-				String key = URLDecoder.decode(p, UTF_8);
+				String key = decodeUrlComponent(p, "SFTP option key");
 				rejectControlChars(key, "SFTP option key");
 				options.put(key, "true");
 			}
@@ -343,12 +351,12 @@ final class SftpUriCodec {
 		String password;
 		int userSepIdx = rawUserInfo.indexOf(':');
 		if (userSepIdx > 0) {
-			username = URLDecoder.decode(rawUserInfo.substring(0, userSepIdx), UTF_8);
-			password = URLDecoder.decode(rawUserInfo.substring(userSepIdx + 1), UTF_8);
+			username = decodeUrlComponent(rawUserInfo.substring(0, userSepIdx), "SFTP username");
+			password = decodeUrlComponent(rawUserInfo.substring(userSepIdx + 1), "SFTP password");
 		} else if (userSepIdx == 0) {
 			throw new IllegalArgumentException("Legacy SFTP URI is missing username");
 		} else {
-			username = URLDecoder.decode(rawUserInfo, UTF_8);
+			username = decodeUrlComponent(rawUserInfo, "SFTP username");
 			password = null;
 		}
 
@@ -378,11 +386,20 @@ final class SftpUriCodec {
 					throw new IllegalArgumentException("Unencoded colon in legacy SFTP host");
 				}
 			}
-			host = URLDecoder.decode(rawHost, UTF_8);
+			host = decodeUrlComponent(rawHost, "SFTP host");
 		}
 
 		Map<String, String> options = parseQueryOptions(rawQuery);
 		return buildFullPath(host, port, rawLocalPath, username, password, options);
+	}
+
+	private static String decodeUrlComponent(String value, String fieldName)
+			throws UnsupportedEncodingException {
+		try {
+			return URLDecoder.decode(value, UTF_8);
+		} catch (IllegalArgumentException e) {
+			throw new IllegalArgumentException("Invalid percent-encoding in " + fieldName);
+		}
 	}
 
 	private static int parsePort(String portStr) {
@@ -390,7 +407,7 @@ final class SftpUriCodec {
 		try {
 			port = Integer.parseInt(portStr);
 		} catch (NumberFormatException e) {
-			throw new IllegalArgumentException("Invalid SFTP port: " + portStr, e);
+			throw new IllegalArgumentException("Invalid SFTP port");
 		}
 		if (port < 1 || port > 65535) {
 			throw new IllegalArgumentException("SFTP port out of range: " + port);
@@ -401,7 +418,7 @@ final class SftpUriCodec {
 	private static void rejectControlChars(String value, String fieldName) {
 		for (int i = 0; i < value.length(); i++) {
 			char c = value.charAt(i);
-			if (c < 0x20 || c == 0x7F) {
+			if (Character.isISOControl(c)) {
 				throw new IllegalArgumentException(fieldName + " contains control characters");
 			}
 		}
@@ -410,7 +427,8 @@ final class SftpUriCodec {
 	private static void rejectInvalidHostChars(String host) {
 		for (int i = 0; i < host.length(); i++) {
 			char c = host.charAt(i);
-			if (Character.isWhitespace(c) || c == '/' || c == '?' || c == '#' || c == '@') {
+			if (Character.isWhitespace(c) || Character.isSpaceChar(c)
+					|| c == '/' || c == '?' || c == '#' || c == '@') {
 				throw new IllegalArgumentException("SFTP host contains invalid characters");
 			}
 		}
