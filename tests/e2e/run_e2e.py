@@ -612,6 +612,12 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         self.device.capture_screenshot("03_message")
         self.device.wait_until_gone(short_id="snackbar_text", timeout=10.0)
 
+        # Android's own preview of the copied text covers the Items tab for some seconds
+        deadline = time.monotonic() + 20
+        while "ClipboardOverlay" in self.device.shell("dumpsys", "window", "windows", check=False):
+            self.assertLess(time.monotonic(), deadline, "Android still shows the copied text")
+            time.sleep(0.5)
+
         # Return to Items tab
         self.device.tap(short_id="nav_modern_items", timeout=10.0, description="Items tab")
         self.device.wait_for(text=ALPHA_TITLE, timeout=12.0)
