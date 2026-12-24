@@ -155,7 +155,9 @@ namespace keepass2android.modern
       var templateSchema = templateEntry != null
           ? ModernTemplateSchema.ParseTemplateSchema(ModernTemplateDbAdapter.ToUnprotectedAttributeDictionary(templateEntry))
           : null;
-      string templateName = templateEntry?.Strings.ReadSafe(PwDefs.TitleField) ?? string.Empty;
+      string templateName = templateEntry != null
+          ? ModernTemplateDbAdapter.ReadUnprotectedSafe(templateEntry, PwDefs.TitleField)
+          : string.Empty;
 
       bool isSshKey = ModernSshKeyHelper.IsSshKeyEntry(attrs, templateName, binaryKeys);
       var keeAgentSettings = ModernTemplateDbAdapter.ParseKeeAgentSettings(_entry);

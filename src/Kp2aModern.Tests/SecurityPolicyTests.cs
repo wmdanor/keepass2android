@@ -281,5 +281,43 @@ namespace Kp2aModern.Tests
       Assert.Contains(edit.Fields, f => f.Key == "CVV" && f.IsProtected && string.IsNullOrEmpty(f.DefaultValue));
       Assert.Contains(edit.Fields, f => f.Key == "PIN" && f.IsProtected && string.IsNullOrEmpty(f.DefaultValue));
     }
+
+    [Theory]
+    [InlineData("password123")]
+    [InlineData("Tr0ub4dor&3!p\u00e4ssw\u00f6rd")]
+    [InlineData("{REF:P@I:49DD48DBFF149445B3392CE90EA75309}")]
+    [InlineData("{ref:P@T:Other}")]
+    [InlineData("")]
+    public void PasswordHealthUtf8_MatchesStringEvaluationAndDigest(string password)
+    {
+      byte[] utf8 = Encoding.UTF8.GetBytes(password);
+      Assert.Equal(
+          password.StartsWith("{REF:", StringComparison.OrdinalIgnoreCase),
+          PasswordHealthEvaluator.IsFieldReference(utf8));
+      Assert.Equal(
+          PasswordHealthEvaluator.ComputeDigestKey(password),
+          PasswordHealthEvaluator.ComputeDigestKey(utf8));
+      Assert.Equal(
+          PasswordHealthEvaluator.Evaluate(password),
+          PasswordHealthEvaluator.EvaluateUtf8(utf8));
+      Assert.Equal(
+          PasswordHealthEvaluator.EvaluateCached(password),
+          PasswordHealthEvaluator.EvaluateCachedUtf8(utf8));
+    }
+
+    [Fact]
+    public void PasswordHealthUtf8_TruncatesLongPasswordsConsistentlyAndClearsCache()
+    {
+      string longPwd = new string('X', 200) + "!9aZ#utf8-long-test";
+      byte[] utf8 = Encoding.UTF8.GetBytes(longPwd);
+
+      var strResult = PasswordHealthEvaluator.Evaluate(longPwd);
+      var utf8Result = PasswordHealthEvaluator.EvaluateCachedUtf8(utf8);
+      Assert.Equal(strResult, utf8Result);
+      Assert.True(PasswordHealthEvaluator.IsCached(longPwd));
+
+      PasswordHealthEvaluator.ClearCache();
+      Assert.False(PasswordHealthEvaluator.IsCached(longPwd));
+    }
   }
 }

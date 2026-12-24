@@ -50,6 +50,24 @@ namespace keepass2android.modern.Core
 
     private const int MaxEstimatedLength = 128;
 
+    private static ReadOnlySpan<byte> RefPrefixAscii => "{REF:"u8;
+
+    public static bool IsFieldReference(ReadOnlySpan<byte> passwordUtf8)
+    {
+      if (passwordUtf8.Length < RefPrefixAscii.Length)
+        return false;
+
+      for (int i = 0; i < RefPrefixAscii.Length; i++)
+      {
+        byte b = passwordUtf8[i];
+        if (b >= (byte)'a' && b <= (byte)'z')
+          b = (byte)(b - ('a' - 'A'));
+        if (b != RefPrefixAscii[i])
+          return false;
+      }
+      return true;
+    }
+
     public static PasswordStrengthResult Evaluate(string? password)
     {
       if (string.IsNullOrEmpty(password))
@@ -65,16 +83,46 @@ namespace keepass2android.modern.Core
       return new PasswordStrengthResult(quality, Math.Round(entropy, 1), score);
     }
 
+    public static PasswordStrengthResult EvaluateUtf8(ReadOnlySpan<byte> passwordUtf8)
+    {
+      if (passwordUtf8.IsEmpty)
+        return new PasswordStrengthResult(PasswordQuality.Empty, 0.0, 0);
+
+      if (IsFieldReference(passwordUtf8))
+        return new PasswordStrengthResult(PasswordQuality.Good, 80.0, 80);
+
+      double entropy = EstimateEntropyBitsUtf8(passwordUtf8);
+      int score = (int)Math.Round(Math.Clamp(entropy, 0.0, 200.0));
+      var quality = ClassifyQuality(entropy);
+      return new PasswordStrengthResult(quality, Math.Round(entropy, 1), score);
+    }
+
     public static PasswordStrengthResult EvaluateCached(string? password)
     {
       if (string.IsNullOrEmpty(password))
         return new PasswordStrengthResult(PasswordQuality.Empty, 0.0, 0);
 
-      string key = ComputeDigestKey(password);
+      byte[] bytes = Encoding.UTF8.GetBytes(password);
+      try
+      {
+        return EvaluateCachedUtf8(bytes);
+      }
+      finally
+      {
+        Array.Clear(bytes, 0, bytes.Length);
+      }
+    }
+
+    public static PasswordStrengthResult EvaluateCachedUtf8(ReadOnlySpan<byte> passwordUtf8)
+    {
+      if (passwordUtf8.IsEmpty)
+        return new PasswordStrengthResult(PasswordQuality.Empty, 0.0, 0);
+
+      string key = ComputeDigestKey(passwordUtf8);
       if (s_cache.TryGetValue(key, out var cached))
         return cached;
 
-      var evaluated = Evaluate(password);
+      var evaluated = EvaluateUtf8(passwordUtf8);
       if (s_cache.Count > 4096)
         s_cache.Clear();
       s_cache[key] = evaluated;
@@ -88,13 +136,18 @@ namespace keepass2android.modern.Core
 
     internal static bool IsCached(string password) => s_cache.ContainsKey(ComputeDigestKey(password));
 
+    public static string ComputeDigestKey(ReadOnlySpan<byte> passwordUtf8)
+    {
+      byte[] hash = SHA256.HashData(passwordUtf8);
+      return Convert.ToHexString(hash);
+    }
+
     public static string ComputeDigestKey(string password)
     {
       byte[] bytes = Encoding.UTF8.GetBytes(password);
       try
       {
-        byte[] hash = SHA256.HashData(bytes);
-        return Convert.ToHexString(hash);
+        return ComputeDigestKey((ReadOnlySpan<byte>)bytes);
       }
       finally
       {
@@ -141,7 +194,46 @@ namespace keepass2android.modern.Core
 
       LoadPopularPasswords();
       // The time needed grows much faster than the length: 2000 characters would block the app for seconds
-      return QualityEstimation.EstimatePasswordBits(password.ToCharArray(0, Math.Min(password.Length, MaxEstimatedLength)));
+      char[] chars = password.ToCharArray(0, Math.Min(password.Length, MaxEstimatedLength));
+      try
+      {
+        return QualityEstimation.EstimatePasswordBits(chars);
+      }
+      finally
+      {
+        Array.Clear(chars, 0, chars.Length);
+      }
+    }
+
+    public static double EstimateEntropyBitsUtf8(ReadOnlySpan<byte> passwordUtf8)
+    {
+      if (passwordUtf8.IsEmpty)
+        return 0.0;
+
+      LoadPopularPasswords();
+      int totalChars = Encoding.UTF8.GetCharCount(passwordUtf8);
+      if (totalChars <= 0)
+        return 0.0;
+
+      char[] decoded = new char[totalChars];
+      char[]? truncated = null;
+      try
+      {
+        Encoding.UTF8.GetChars(passwordUtf8, decoded);
+        if (decoded.Length > MaxEstimatedLength)
+        {
+          truncated = new char[MaxEstimatedLength];
+          Array.Copy(decoded, 0, truncated, 0, MaxEstimatedLength);
+          return QualityEstimation.EstimatePasswordBits(truncated);
+        }
+        return QualityEstimation.EstimatePasswordBits(decoded);
+      }
+      finally
+      {
+        Array.Clear(decoded, 0, decoded.Length);
+        if (truncated != null)
+          Array.Clear(truncated, 0, truncated.Length);
+      }
     }
 
     /// <summary>

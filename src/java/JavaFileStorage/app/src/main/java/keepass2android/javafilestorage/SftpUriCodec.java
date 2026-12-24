@@ -96,6 +96,7 @@ final class SftpUriCodec {
 			throw new IllegalArgumentException("Invalid SFTP port: " + port);
 		}
 		rejectControlChars(host, "SFTP host");
+		rejectInvalidHostChars(host);
 		rejectControlChars(username, "SFTP username");
 		if (password != null) {
 			rejectControlChars(password, "SFTP password");
@@ -154,16 +155,66 @@ final class SftpUriCodec {
 			throw new IllegalArgumentException("SFTP URI is missing authority");
 		}
 
-		// java.net.URI treats percent-encoded IPv6 hosts (e.g. %3A%3A1, Bug #2350) as a
-		// registry-based authority where getRawUserInfo() is null even though getRawAuthority()
-		// holds the full authority. Because username, password, and host are URL-encoded
-		// (encoding '@' as %40), a valid authority contains exactly one '@'.
-		int atIdx = rawAuthority.indexOf('@');
-		if (atIdx <= 0 || rawAuthority.indexOf('@', atIdx + 1) >= 0 || atIdx == rawAuthority.length() - 1) {
-			throw new IllegalArgumentException("SFTP URI is missing userinfo or host");
+		final String rawUserInfo;
+		final String host;
+		final int port;
+
+		if (uri.getHost() != null) {
+			// Standard RFC 3986 server-based authority (hostname, IPv4, or bracketed IPv6)
+			rawUserInfo = uri.getRawUserInfo();
+			if (rawUserInfo == null || rawUserInfo.isEmpty()) {
+				throw new IllegalArgumentException("SFTP URI is missing userinfo");
+			}
+			String parsedHost = uri.getHost();
+			if (parsedHost.startsWith("[") && parsedHost.endsWith("]") && parsedHost.length() >= 2) {
+				parsedHost = parsedHost.substring(1, parsedHost.length() - 1);
+			}
+			host = parsedHost;
+
+			int uriPort = uri.getPort();
+			if (uriPort == -1) {
+				port = DEFAULT_PORT;
+			} else if (uriPort < 1 || uriPort > 65535) {
+				throw new IllegalArgumentException("SFTP port out of range: " + uriPort);
+			} else {
+				port = uriPort;
+			}
+		} else {
+			// java.net.URI treats percent-encoded IPv6 hosts (e.g. %3A%3A1, Bug #2350) as a
+			// registry-based authority where getHost()/getRawUserInfo() are null even though
+			// getRawAuthority() holds the full authority. Because username, password, and host
+			// are URL-encoded (encoding '@' as %40), a valid authority contains exactly one '@'.
+			int atIdx = rawAuthority.indexOf('@');
+			if (atIdx <= 0 || rawAuthority.indexOf('@', atIdx + 1) >= 0 || atIdx == rawAuthority.length() - 1) {
+				throw new IllegalArgumentException("SFTP URI is missing userinfo or host");
+			}
+			rawUserInfo = rawAuthority.substring(0, atIdx);
+
+			String hostPort = rawAuthority.substring(atIdx + 1);
+			int parsedPort = DEFAULT_PORT;
+			String rawHost = hostPort;
+			int portSepIdx = hostPort.lastIndexOf(':');
+			if (portSepIdx >= 0) {
+				String portStr = hostPort.substring(portSepIdx + 1);
+				try {
+					parsedPort = Integer.parseInt(portStr);
+				} catch (NumberFormatException e) {
+					throw new IllegalArgumentException("Invalid SFTP port: " + portStr, e);
+				}
+				if (parsedPort < 1 || parsedPort > 65535) {
+					throw new IllegalArgumentException("SFTP port out of range: " + parsedPort);
+				}
+				rawHost = hostPort.substring(0, portSepIdx);
+				if (rawHost.indexOf(':') >= 0) {
+					throw new IllegalArgumentException("Unencoded colon in SFTP host");
+				}
+			}
+			port = parsedPort;
+			// Encode/decode required to support IPv6 (colons break host:port parse logic)
+			// See Bug #2350
+			host = URLDecoder.decode(rawHost, UTF_8);
 		}
 
-		String rawUserInfo = rawAuthority.substring(0, atIdx);
 		String username;
 		String password;
 		int userSepIdx = rawUserInfo.indexOf(':');
@@ -179,30 +230,16 @@ final class SftpUriCodec {
 		if (username.isEmpty()) {
 			throw new IllegalArgumentException("SFTP URI is missing username");
 		}
-
-		String hostPort = rawAuthority.substring(atIdx + 1);
-		int port = DEFAULT_PORT;
-		String rawHost = hostPort;
-		int portSepIdx = hostPort.lastIndexOf(':');
-		if (portSepIdx >= 0) {
-			String portStr = hostPort.substring(portSepIdx + 1);
-			try {
-				port = Integer.parseInt(portStr);
-			} catch (NumberFormatException e) {
-				throw new IllegalArgumentException("Invalid SFTP port: " + portStr, e);
-			}
-			if (port < 1 || port > 65535) {
-				throw new IllegalArgumentException("SFTP port out of range: " + port);
-			}
-			rawHost = hostPort.substring(0, portSepIdx);
-		}
-
-		// Encode/decode required to support IPv6 (colons break host:port parse logic)
-		// See Bug #2350
-		String host = URLDecoder.decode(rawHost, UTF_8);
 		if (host.isEmpty()) {
 			throw new IllegalArgumentException("SFTP URI is missing host");
 		}
+
+		rejectControlChars(username, "SFTP username");
+		if (password != null) {
+			rejectControlChars(password, "SFTP password");
+		}
+		rejectControlChars(host, "SFTP host");
+		rejectInvalidHostChars(host);
 
 		String localPath = uri.getPath();
 		if (localPath == null || localPath.isEmpty()) {
@@ -222,15 +259,24 @@ final class SftpUriCodec {
 				Comparator.comparing(Map.Entry::getKey));
 		sortedEntries.addAll(opts.entrySet());
 		for (Map.Entry<String, String> me : sortedEntries) {
+			String key = me.getKey();
+			String value = me.getValue();
+			if (key == null || key.isEmpty()) {
+				throw new IllegalArgumentException("SFTP option key is empty");
+			}
+			rejectControlChars(key, "SFTP option key");
+			if (value != null) {
+				rejectControlChars(value, "SFTP option value");
+			}
 			if (first) {
 				uri.append("?");
 				first = false;
 			} else {
 				uri.append("&");
 			}
-			uri.append(URLEncoder.encode(me.getKey(), UTF_8))
+			uri.append(URLEncoder.encode(key, UTF_8))
 					.append("=")
-					.append(URLEncoder.encode(me.getValue(), UTF_8));
+					.append(URLEncoder.encode(value != null ? value : "", UTF_8));
 		}
 	}
 
@@ -250,9 +296,13 @@ final class SftpUriCodec {
 			if (sepIdx > 0) {
 				String key = URLDecoder.decode(p.substring(0, sepIdx), UTF_8);
 				String value = URLDecoder.decode(p.substring(sepIdx + 1), UTF_8);
+				rejectControlChars(key, "SFTP option key");
+				rejectControlChars(value, "SFTP option value");
 				options.put(key, value);
 			} else if (sepIdx < 0) {
-				options.put(URLDecoder.decode(p, UTF_8), "true");
+				String key = URLDecoder.decode(p, UTF_8);
+				rejectControlChars(key, "SFTP option key");
+				options.put(key, "true");
 			}
 		}
 		return options;
@@ -263,6 +313,15 @@ final class SftpUriCodec {
 			char c = value.charAt(i);
 			if (c < 0x20 || c == 0x7F) {
 				throw new IllegalArgumentException(fieldName + " contains control characters");
+			}
+		}
+	}
+
+	private static void rejectInvalidHostChars(String host) {
+		for (int i = 0; i < host.length(); i++) {
+			char c = host.charAt(i);
+			if (Character.isWhitespace(c) || c == '/' || c == '?' || c == '#' || c == '@') {
+				throw new IllegalArgumentException("SFTP host contains invalid characters");
 			}
 		}
 	}

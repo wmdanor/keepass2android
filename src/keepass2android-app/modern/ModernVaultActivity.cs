@@ -1071,6 +1071,14 @@ namespace keepass2android.modern
     {
       _allCachedItems.Clear();
       _reusedDigests.Clear();
+      _selectedDetailUuid = null;
+      _weakCount = 0;
+      _reusedCount = 0;
+      _expiredCount = 0;
+      _expiringSoonCount = 0;
+      _totpCount = 0;
+      _passkeyCount = 0;
+      _entryAdapter?.ClearSelection();
       _entryAdapter?.SubmitList(null, new List<ModernEntryRowItem>(), compactMode: false, maskNotes: true, activeEntryUuid: null);
       _categoryAdapter?.SubmitList(null, new List<ModernCategoryRowItem>());
       _folderAdapter?.SubmitList(null, new List<ModernFolderRowItem>(), compactMode: false, maskNotes: true, activeEntryUuid: null);
@@ -1248,10 +1256,8 @@ namespace keepass2android.modern
           if (summary.HasTotp) totp++;
           if (summary.HasPasskey) passkey++;
 
-          string rawPwd = entry.Strings.ReadSafe(PwDefs.PasswordField);
-          if (!string.IsNullOrEmpty(rawPwd) && !rawPwd.StartsWith("{REF:", StringComparison.OrdinalIgnoreCase))
+          if (TryComputeNonRefPasswordDigest(entry, out string digest))
           {
-            string digest = PasswordHealthEvaluator.ComputeDigestKey(rawPwd);
             digestCounts[digest] = digestCounts.TryGetValue(digest, out int existing) ? existing + 1 : 1;
           }
         }
@@ -1520,10 +1526,8 @@ namespace keepass2android.modern
 
         if (extraHealthMode == ExtraHealthFilterMode.Reused)
         {
-          string pwd = row.Entry.Strings.ReadSafe(PwDefs.PasswordField);
-          if (string.IsNullOrEmpty(pwd) || pwd.StartsWith("{REF:", StringComparison.OrdinalIgnoreCase))
-            continue;
-          if (!_reusedDigests.Contains(PasswordHealthEvaluator.ComputeDigestKey(pwd)))
+          if (!TryComputeNonRefPasswordDigest(row.Entry, out string pwdDigest)
+              || !_reusedDigests.Contains(pwdDigest))
             continue;
         }
         else if (extraHealthMode == ExtraHealthFilterMode.ExpiringSoon)
@@ -1546,6 +1550,28 @@ namespace keepass2android.modern
         _emptySubtitle.Text = GetString(Resource.String.modern_no_items_hint);
       }
       return finalRows.Count;
+    }
+
+    private static bool TryComputeNonRefPasswordDigest(PwEntry entry, out string digest)
+    {
+      digest = string.Empty;
+      var pwdProtected = entry.Strings.Get(PwDefs.PasswordField);
+      if (pwdProtected == null || pwdProtected.IsEmpty)
+        return false;
+
+      byte[] pwdUtf8 = pwdProtected.ReadUtf8();
+      try
+      {
+        if (pwdUtf8.Length == 0 || PasswordHealthEvaluator.IsFieldReference(pwdUtf8))
+          return false;
+
+        digest = PasswordHealthEvaluator.ComputeDigestKey(pwdUtf8);
+        return true;
+      }
+      finally
+      {
+        Array.Clear(pwdUtf8, 0, pwdUtf8.Length);
+      }
     }
 
     private void RebuildItemsFilterChips(Database db)

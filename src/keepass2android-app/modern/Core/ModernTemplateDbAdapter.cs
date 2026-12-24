@@ -186,7 +186,7 @@ namespace keepass2android.modern.Core
         if (entry == null || !IsTemplateEntry(db, entry))
           continue;
 
-        string name = entry.Strings.ReadSafe(PwDefs.TitleField);
+        string name = ReadUnprotectedSafe(entry, PwDefs.TitleField);
         if (string.IsNullOrWhiteSpace(name))
           name = "Untitled template";
 
@@ -493,10 +493,19 @@ namespace keepass2android.modern.Core
       var passwordQuality = PasswordQuality.Empty;
       if (evaluatePasswordStrength && !isTemplateDef && !isRecycled)
       {
-        string pwd = entry.Strings.ReadSafe(PwDefs.PasswordField);
-        if (!string.IsNullOrEmpty(pwd))
+        var pwdProtected = entry.Strings.Get(PwDefs.PasswordField);
+        if (pwdProtected != null && !pwdProtected.IsEmpty)
         {
-          passwordQuality = PasswordHealthEvaluator.EvaluateCached(pwd).Quality;
+          byte[] pwdUtf8 = pwdProtected.ReadUtf8();
+          try
+          {
+            if (pwdUtf8.Length > 0)
+              passwordQuality = PasswordHealthEvaluator.EvaluateCachedUtf8(pwdUtf8).Quality;
+          }
+          finally
+          {
+            Array.Clear(pwdUtf8, 0, pwdUtf8.Length);
+          }
         }
       }
 

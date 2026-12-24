@@ -842,7 +842,9 @@ public class SftpStorage extends JavaFileStorageBase {
 
 	@Override
 	public String getFilename(String path) throws Exception {
-		if (path != null && path.regionMatches(true, 0, getProtocolPrefix(), 0, getProtocolPrefix().length())) {
+		if (path == null)
+			return "";
+		if (path.regionMatches(true, 0, getProtocolPrefix(), 0, getProtocolPrefix().length())) {
 			path = SftpUriCodec.parse(path).localPath;
 		}
 		if (path.endsWith("/"))
