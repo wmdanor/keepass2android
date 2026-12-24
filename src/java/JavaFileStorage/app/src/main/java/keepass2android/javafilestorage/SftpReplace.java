@@ -56,10 +56,21 @@ final class SftpReplace {
 		String targetPath = followLinks(c, path);
 		SftpATTRS oldAttrs = statOrNull(c, targetPath);
 
+		// Complete uploads get this name before the old file is removed, on servers which can't replace it in one step
+		String completePath = targetPath + "." + uploadId + ".new";
+		if (c.getExtension(POSIX_RENAME) == null && statOrNull(c, completePath) != null) {
+			if (oldAttrs == null) {
+				// The connection was lost right after removing the old file, so this is the database
+				c.rename(completePath, targetPath);
+				oldAttrs = statOrNull(c, targetPath);
+			} else {
+				c.rm(completePath);
+			}
+		}
+
 		String tmpPath = targetPath + "." + uploadId + ".tmp";
 		// Remove a leftover first. A lost connection which is still open on the server could otherwise write into the new file.
 		removeQuietly(c, tmpPath);
-		boolean renaming = false;
 		try {
 			c.put(new ByteArrayInputStream(data), tmpPath);
 			if (oldAttrs != null) {
@@ -72,16 +83,16 @@ final class SftpReplace {
 			}
 
 			if (oldAttrs != null && c.getExtension(POSIX_RENAME) == null) {
-				// This server can't rename over an existing file. From here on, the temporary file may be the only one.
-				renaming = true;
+				// This server can't rename over an existing file. From here on, the new file may be the only one.
+				c.rename(tmpPath, completePath);
 				c.rm(targetPath);
+				c.rename(completePath, targetPath);
+			} else {
+				c.rename(tmpPath, targetPath);
 			}
-			c.rename(tmpPath, targetPath);
 			return true;
 		} catch (SftpException | IOException | RuntimeException e) {
-			if (!renaming) {
-				removeQuietly(c, tmpPath);
-			}
+			removeQuietly(c, tmpPath);
 			throw e;
 		}
 	}

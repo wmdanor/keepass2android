@@ -61,6 +61,51 @@ namespace KeePassLibTests
 
     private static PwEntry Find(PwDatabase database, PwEntry entry) => database.RootGroup.FindEntry(entry.Uuid, true);
 
+    [Fact]
+    public void PasswordChangedOnAnotherDeviceOpensItsVersion()
+    {
+      PwDatabase desktop = Copy(_phone);
+      desktop.MasterKey = MasterKeyUtil.WithPassword(_phone.MasterKey, "new");
+      desktop.MasterKeyChanged = _phone.MasterKeyChanged.AddMinutes(1);
+      var stream = new MemoryStream();
+      new KdbxFile(desktop).Save(stream, null, KdbxFormat.Default, new NullStatusLogger());
+
+      PwDatabase Open(CompositeKey key)
+      {
+        var database = new PwDatabase();
+        database.New(new IOConnectionInfo(), key, "db");
+        new KdbxFile(database).Load(new MemoryStream(stream.ToArray()), KdbxFormat.Default, new NullStatusLogger());
+        return database;
+      }
+
+      Assert.Throws<InvalidCompositeKeyException>(() => Open(_phone.MasterKey));
+      Assert.Throws<InvalidCompositeKeyException>(() => Open(MasterKeyUtil.WithPassword(_phone.MasterKey, "wrong")));
+      PwDatabase opened = Open(MasterKeyUtil.WithPassword(_phone.MasterKey, "new"));
+      Assert.True(opened.MasterKeyChanged > _phone.MasterKeyChanged);
+      Assert.True(IsContainedIn(opened));
+    }
+
+    [Fact]
+    public void OtherPasswordKeepsTheKeyFile()
+    {
+      var keyFile = new KcpKeyFileStub();
+      var key = new CompositeKey();
+      key.AddUserKey(new KcpPassword("old"));
+      key.AddUserKey(keyFile);
+
+      CompositeKey changed = MasterKeyUtil.WithPassword(key, "new");
+      Assert.Equal(2u, changed.UserKeyCount);
+      Assert.Equal("new", ((KcpPassword)changed.UserKeys.First()).Password.ReadString());
+      Assert.Same(keyFile, changed.UserKeys.Last());
+      Assert.Same(keyFile, MasterKeyUtil.WithPassword(key, "").UserKeys.Single());
+    }
+
+    private class KcpKeyFileStub : IUserKey
+    {
+      public ProtectedBinary KeyData => new ProtectedBinary(true, new byte[32]);
+      public uint GetMinKdbxVersion() => 0;
+    }
+
     // Returns what the phone does, and checks that nothing is missing after a merge, so that it is not merged forever
     private bool IsContainedIn(PwDatabase server)
     {

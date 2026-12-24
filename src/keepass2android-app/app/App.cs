@@ -725,6 +725,24 @@ namespace keepass2android
       public EventHandler<DialogClickEventArgs>? CancelHandler { get; set; }
       public EventHandler DismissHandler { get; set; }
       public string MessageSuffix { get; set; }
+      /// <summary>If set, the dialog asks for a password, and this is used instead of MessageKey and YesHandler</summary>
+      public Action<string>? PasswordHandler { get; set; }
+      public string? PasswordMessage { get; set; }
+
+      private static EditText AddPasswordField(Activity activity, MaterialAlertDialogBuilder builder)
+      {
+        var field = new EditText(activity)
+        {
+          InputType = Android.Text.InputTypes.ClassText | Android.Text.InputTypes.TextVariationPassword,
+          Hint = activity.GetString(Resource.String.entry_password)
+        };
+        var frame = new FrameLayout(activity);
+        int margin = (int)(24 * activity.Resources!.DisplayMetrics!.Density);
+        frame.SetPadding(margin, 0, margin, 0);
+        frame.AddView(field);
+        builder.SetView(frame);
+        return field;
+      }
 
       public bool TryShow(IKp2aApp app, Action onUserInputDialogClose, Action onUserInputDialogShow)
       {
@@ -746,15 +764,19 @@ namespace keepass2android
           MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(activity);
           builder.SetTitle(app.GetResourceString(TitleKey));
 
-          builder.SetMessage(app.GetResourceString(MessageKey) +
+          builder.SetMessage(PasswordMessage ?? app.GetResourceString(MessageKey) +
                              (MessageSuffix != "" ? " " + MessageSuffix : ""));
+          EditText? passwordField = PasswordHandler != null ? AddPasswordField(activity, builder) : null;
 
           // _____handlerWithShow are wrappers around given handlers to update _isSHowingYesNoCancelDialog
           // and to show progress dialog after yesNoCancel dialog is closed
           EventHandler<DialogClickEventArgs> yesHandlerWithShow = (sender, args) =>
           {
             onUserInputDialogClose();
-            YesHandler.Invoke(sender, args);
+            if (passwordField != null)
+              PasswordHandler!(passwordField.Text ?? "");
+            else
+              YesHandler.Invoke(sender, args);
           };
           string yesText = app.GetResourceString(YesString);
           builder.SetPositiveButton(yesText, yesHandlerWithShow);
@@ -864,6 +886,23 @@ namespace keepass2android
         _currentlyPendingYesNoCancelQuestion.TryShow(this, OnUserInputDialogClose, OnUserInputDialogShow);
       });
 
+    }
+
+    public void AskPassword(UiStringKey titleKey, string message, Action<string> passwordHandler,
+        UiStringKey? discardString, Action discardHandler, Action cancelHandler)
+    {
+      var question = new YesNoCancelQuestion()
+      {
+        TitleKey = titleKey,
+        PasswordMessage = message,
+        PasswordHandler = passwordHandler,
+        YesString = UiStringKey.Ok,
+        NoString = discardString ?? UiStringKey.no,
+        NoHandler = discardString != null ? (sender, args) => discardHandler() : null,
+        CancelHandler = (sender, args) => cancelHandler()
+      };
+      _currentlyPendingYesNoCancelQuestion = question;
+      UiThreadHandler.Post(() => question.TryShow(this, OnUserInputDialogClose, OnUserInputDialogShow));
     }
 
     /// <summary>

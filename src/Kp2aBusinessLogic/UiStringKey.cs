@@ -110,6 +110,13 @@ namespace keepass2android
     source_file_missing_message,
     source_file_missing_restore,
     source_file_missing_not_restored,
-    source_file_keeps_changing
+    source_file_keeps_changing,
+    master_password_changed_title,
+    master_password_changed_message,
+    master_password_changed_not_synchronized,
+    old_master_password_title,
+    old_master_password_message,
+    old_master_password_discard,
+    other_master_password_wrong
   }
 }

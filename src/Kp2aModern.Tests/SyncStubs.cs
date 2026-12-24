@@ -19,6 +19,9 @@
 using System.Security.Cryptography;
 using System.Text;
 using keepass2android.Io;
+using KeePassLib;
+using KeePassLib.Interfaces;
+using KeePassLib.Keys;
 using KeePassLib.Serialization;
 
 namespace Android.App
@@ -117,10 +120,58 @@ namespace KeePassLib.Utility
 
 namespace KeePassLib.Interfaces
 {
+  public interface IStatusLogger
+  {
+  }
+}
+
+namespace KeePassLib
+{
+  public enum KdbxFormat
+  {
+    Default
+  }
+}
+
+namespace KeePassLib.Security
+{
+  public class ProtectedString
+  {
+    private readonly string _text;
+    public ProtectedString(string text) => _text = text;
+    public string ReadString() => _text;
+  }
+}
+
+namespace KeePassLib.Keys
+{
+  public class KcpPassword
+  {
+    public KcpPassword(string password) => Password = new Security.ProtectedString(password);
+    public Security.ProtectedString Password { get; }
+  }
+
+  public class CompositeKey
+  {
+    private readonly KcpPassword _password;
+    public CompositeKey(string password) => _password = new KcpPassword(password);
+    public object GetUserKey(Type type) => _password;
+    public int UserKeyCount => 1;
+    public string Password => _password.Password.ReadString();
+    public void RemoveUserKey(KcpPassword key) => throw new NotSupportedException();
+  }
+
+  public class InvalidCompositeKeyException : Exception
+  {
+  }
 }
 
 namespace KeePassLib.Serialization
 {
+  public class OldFormatException : Exception
+  {
+  }
+
   public class IOConnectionInfo
   {
     public string Path { get; set; } = "";
@@ -157,7 +208,8 @@ namespace keepass2android
 {
   public enum PreferenceKey
   {
-    UseFileTransactions
+    UseFileTransactions,
+    remember_keyfile
   }
 
   public interface IActiveContextProvider
@@ -170,6 +222,15 @@ namespace keepass2android
     string GetResourceString(UiStringKey key);
     bool GetBooleanPreference(PreferenceKey key);
     void MarkAllGroupsAsDirty();
+    bool SyncInBackgroundPreference { get; }
+    IEnumerable<Database> OpenDatabases { get; }
+    void StoreOpenedFileAsRecent(IOConnectionInfo ioc, string keyfile, bool updateTimestamp);
+
+    Database LoadDatabase(IOConnectionInfo ioc, MemoryStream data, CompositeKey key, IKp2aStatusLogger logger,
+      IDatabaseFormat format, bool makeCurrent, IDatabaseModificationWatcher watcher);
+
+    void AskPassword(UiStringKey titleKey, string message, Action<string> passwordHandler,
+      UiStringKey? discardString, Action? discardHandler, Action cancelHandler);
 
     void AskYesNoCancel(UiStringKey titleKey, UiStringKey messageKey, UiStringKey yesString, UiStringKey noString,
       EventHandler<Android.Content.DialogClickEventArgs> yesHandler,
@@ -179,12 +240,58 @@ namespace keepass2android
 
   public interface IDatabaseModificationWatcher
   {
+    void BeforeModifyDatabases();
+    void AfterModifyDatabases();
+  }
+
+  public class NullDatabaseModificationWatcher : IDatabaseModificationWatcher
+  {
+    public void BeforeModifyDatabases()
+    {
+    }
+
+    public void AfterModifyDatabases()
+    {
+    }
+  }
+
+  public class KeyFileException : Exception
+  {
+  }
+
+  public class DuplicateUuidsException : Exception
+  {
+  }
+
+  public interface IDatabaseFormat
+  {
+    string SuccessMessage { get; }
+  }
+
+  public class KdbxDatabaseFormat : IDatabaseFormat
+  {
+    public KdbxDatabaseFormat(KdbxFormat format)
+    {
+    }
+
+    public static KdbxFormat GetFormatToUse(string extension) => KdbxFormat.Default;
+    public string SuccessMessage => "";
+  }
+
+  public class KdbDatabaseFormat : IDatabaseFormat
+  {
+    public KdbDatabaseFormat(IKp2aApp app)
+    {
+    }
+
+    public string SuccessMessage => "";
   }
 
   public interface IKp2aStatusLogger
   {
     void UpdateMessage(UiStringKey key);
     void UpdateSubMessage(string message);
+    bool ContinueWork();
   }
 
   public class Kp2aNullStatusLogger : IKp2aStatusLogger
@@ -196,6 +303,8 @@ namespace keepass2android
     public void UpdateSubMessage(string message)
     {
     }
+
+    public bool ContinueWork() => true;
   }
 
   public class OnOperationFinishedHandler
@@ -227,12 +336,18 @@ namespace keepass2android
     public override void Run() => _action(Success, Message, null);
   }
 
+  /// <summary>
+  /// The file is one line for each entry. If the first line starts with "#", it has the time when the master password
+  /// was changed and the password itself.
+  /// </summary>
   public class Database
   {
     public IOConnectionInfo Ioc { get; init; } = new IOConnectionInfo();
     public SortedSet<string> Lines { get; set; } = new SortedSet<string>();
     public Database KpDatabase => this;
-    public object? MasterKey => null;
+    public CompositeKey MasterKey { get; set; } = new CompositeKey("");
+    public CompositeKey? OtherMasterKey { get; set; }
+    public int MasterKeyChanged { get; set; }
     public bool SynchronizationRunning { get; set; }
     public bool UseFileTransaction { get; set; } = true;
 
@@ -245,26 +360,91 @@ namespace keepass2android
     {
     }
 
-    public bool IsContainedIn(Stream otherVersion) => Parse(otherVersion).IsSupersetOf(Lines);
-
-    public static SortedSet<string> Parse(Stream stream)
+    public static Database Open(Stream stream, CompositeKey key)
     {
       using var reader = new StreamReader(stream, Encoding.UTF8);
-      return new SortedSet<string>(reader.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries));
+      var lines = reader.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList();
+      var result = new Database { MasterKey = key };
+      string password = "";
+      if (lines.Count > 0 && lines[0].StartsWith('#'))
+      {
+        result.MasterKeyChanged = lines[0][1] - '0';
+        password = lines[0][2..];
+        lines.RemoveAt(0);
+      }
+      if (password != key.Password)
+        throw new InvalidCompositeKeyException();
+      result.Lines = new SortedSet<string>(lines);
+      return result;
+    }
+
+    public static SortedSet<string> Parse(Stream stream) => Open(stream, new CompositeKey("")).Lines;
+
+    public Database OpenOtherVersion(Stream stream)
+    {
+      var data = new MemoryStream();
+      stream.CopyTo(data);
+      try
+      {
+        return Open(new MemoryStream(data.ToArray()), MasterKey);
+      }
+      catch (InvalidCompositeKeyException) when (OtherMasterKey != null)
+      {
+        return Open(new MemoryStream(data.ToArray()), OtherMasterKey);
+      }
+    }
+
+    public bool IsContainedIn(Stream otherVersion)
+    {
+      var other = OpenOtherVersion(otherVersion);
+      return other.MasterKey == MasterKey && other.Lines.IsSupersetOf(Lines);
+    }
+
+    public bool MergeOtherVersion(Stream otherVersion)
+    {
+      int before = Lines.Count;
+      Lines.UnionWith(OpenOtherVersion(otherVersion).Lines);
+      return Lines.Count > before;
+    }
+
+    public bool TryPasswordOfOtherVersion(string password, byte[] otherVersion, AdoptMasterKey adopt)
+    {
+      var otherKey = new CompositeKey(password);
+      Database other;
+      try
+      {
+        other = Open(new MemoryStream(otherVersion), otherKey);
+      }
+      catch (InvalidCompositeKeyException)
+      {
+        return false;
+      }
+      OtherMasterKey = otherKey;
+      if (adopt == AdoptMasterKey.Always
+          || (adopt == AdoptMasterKey.UnlessOlder && other.MasterKeyChanged >= MasterKeyChanged))
+      {
+        OtherMasterKey = MasterKey;
+        MasterKey = otherKey;
+        MasterKeyChanged = other.MasterKeyChanged;
+      }
+      return true;
     }
 
     public void SaveData(IFileStorage storage)
     {
       using var transaction = storage.OpenWriteTransaction(Ioc, UseFileTransaction);
-      transaction.OpenFile().Write(Encoding.UTF8.GetBytes(string.Join('\n', Lines)));
+      string header = MasterKey.Password == "" ? "" : "#" + MasterKeyChanged + MasterKey.Password + "\n";
+      transaction.OpenFile().Write(Encoding.UTF8.GetBytes(header + string.Join('\n', Lines)));
       transaction.CommitWrite();
     }
   }
 
-  public class PreloadedDatabaseData
+  // As in MasterKeyUtil.cs
+  public enum AdoptMasterKey
   {
-    public MemoryStream? Data { get; set; }
-    public bool RequiresSubsequentSync { get; set; }
+    Never,
+    UnlessOlder,
+    Always
   }
 
   public class SaveDb : OperationWithFinishHandler
@@ -291,7 +471,7 @@ namespace keepass2android
       _original.CopyTo(data);
       data.Position = 0;
       string hash = Convert.ToHexString(SHA256.HashData(data.ToArray()));
-      _db.Lines.UnionWith(Database.Parse(data));
+      _db.MergeOtherVersion(data);
 
       var storage = (CachingFileStorage)_app.GetFileStorage(_db.Ioc);
       storage.SetKnownRemoteVersion(hash);
@@ -302,31 +482,8 @@ namespace keepass2android
       Finish(true);
     }
   }
+}
 
-  public class LoadDb : OperationWithFinishHandler
-  {
-    private readonly Database _db;
-    private readonly Task<PreloadedDatabaseData> _data;
-
-    public LoadDb(IKp2aApp app, IOConnectionInfo ioc, Task<PreloadedDatabaseData> data, object? masterKey,
-      string? keyFile, OnOperationFinishedHandler handler, bool updateLastUsage, bool makeCurrent,
-      IDatabaseModificationWatcher? watcher) : base(app, handler)
-    {
-      _db = ((ILoadTarget)app).Database;
-      _data = data;
-    }
-
-    public bool DoNotSetStatusLoggerMessage { get; set; }
-
-    public override void Run()
-    {
-      _db.Lines = Database.Parse(_data.Result.Data!);
-      Finish(true);
-    }
-  }
-
-  public interface ILoadTarget
-  {
-    Database Database { get; }
-  }
+namespace keepass2android.database.edit
+{
 }

@@ -406,7 +406,7 @@
   <string name="database_loaded_unlocked">%1$s: Unlocked.</string>
   <string name="credentials_dialog_title">Enter server credentials</string>
   <string name="UseFileTransactions_title">File transactions</string>
-  <string name="UseFileTransactions_summary">Write to a temporary file first, then replace the database in one step. SFTP always does this. Only turn it off if another type of server does not support it.</string>
+  <string name="UseFileTransactions_summary">Write to a temporary file first, then replace the database with it. SFTP always does this. Only turn it off if another type of server does not support it.</string>
   <string name="LockWhenScreenOff_title">Lock when screen off</string>
   <string name="LockWhenScreenOff_summary">Lock the database when screen is switched off.</string>
   <string name="ClearPasswordOnLeave_title">Clear entered master password</string>

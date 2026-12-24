@@ -236,16 +236,63 @@ namespace keepass2android
 
 
     /// <summary>
-    /// Opens another version of this database, using the same master key
+    /// The master key which other versions of this database may still have after the key was changed
+    /// </summary>
+    public CompositeKey OtherMasterKey { get; set; }
+
+    /// <summary>
+    /// Opens another version of this database, using the same master key or OtherMasterKey
     /// </summary>
     public PwDatabase OpenOtherVersion(Stream stream)
     {
+      var data = new MemoryStream();
+      stream.CopyTo(data);
+      try
+      {
+        return OpenOtherVersion(data.ToArray(), KpDatabase.MasterKey);
+      }
+      catch (InvalidCompositeKeyException) when (OtherMasterKey != null)
+      {
+        return OpenOtherVersion(data.ToArray(), OtherMasterKey);
+      }
+    }
+
+    private PwDatabase OpenOtherVersion(byte[] data, CompositeKey masterKey)
+    {
       PwDatabase other = new PwDatabase();
-      other.New(new IOConnectionInfo(), KpDatabase.MasterKey, _app.GetFileStorage(Ioc).GetFilenameWithoutPathAndExt(Ioc));
+      other.New(new IOConnectionInfo(), masterKey, _app.GetFileStorage(Ioc).GetFilenameWithoutPathAndExt(Ioc));
       other.MemoryProtection = KpDatabase.MemoryProtection.CloneDeep();
-      other.MasterKey = KpDatabase.MasterKey;
-      DatabaseFormat.PopulateDatabaseFromStream(other, stream, null);
+      other.MasterKey = masterKey;
+      DatabaseFormat.PopulateDatabaseFromStream(other, new MemoryStream(data), null);
       return other;
+    }
+
+    /// <summary>
+    /// Tries to open another version of this database with another master password. If that works, OpenOtherVersion
+    /// can open it from now on.
+    /// </summary>
+    /// <returns>false if the password is wrong</returns>
+    public bool TryPasswordOfOtherVersion(string password, byte[] otherVersion, AdoptMasterKey adopt)
+    {
+      CompositeKey otherKey = MasterKeyUtil.WithPassword(KpDatabase.MasterKey, password);
+      PwDatabase other;
+      try
+      {
+        other = OpenOtherVersion(otherVersion, otherKey);
+      }
+      catch (InvalidCompositeKeyException)
+      {
+        return false;
+      }
+      OtherMasterKey = otherKey;
+      if (adopt == AdoptMasterKey.Always
+          || (adopt == AdoptMasterKey.UnlessOlder && other.MasterKeyChanged >= KpDatabase.MasterKeyChanged))
+      {
+        OtherMasterKey = KpDatabase.MasterKey;
+        KpDatabase.MasterKey = otherKey;
+        KpDatabase.MasterKeyChanged = other.MasterKeyChanged;
+      }
+      return true;
     }
 
     /// <summary>
@@ -253,7 +300,21 @@ namespace keepass2android
     /// </summary>
     public bool IsContainedIn(Stream otherVersion)
     {
-      return DatabaseComparison.ContainsAllChanges(OpenOtherVersion(otherVersion), KpDatabase);
+      PwDatabase other = OpenOtherVersion(otherVersion);
+      return other.MasterKey == KpDatabase.MasterKey && DatabaseComparison.ContainsAllChanges(other, KpDatabase);
+    }
+
+    /// <summary>
+    /// Merges another version of this database into this one
+    /// </summary>
+    /// <returns>false if this database already has all changes of the other version</returns>
+    public bool MergeOtherVersion(Stream otherVersion)
+    {
+      PwDatabase other = OpenOtherVersion(otherVersion);
+      if (DatabaseComparison.ContainsAllChanges(KpDatabase, other))
+        return false;
+      KpDatabase.MergeIn(other, PwMergeMethod.Synchronize, null);
+      return true;
     }
 
     public void SaveData(IFileStorage fileStorage)

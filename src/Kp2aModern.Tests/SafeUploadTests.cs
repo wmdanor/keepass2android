@@ -19,6 +19,7 @@ using System.Text;
 using Android.Content;
 using keepass2android;
 using keepass2android.Io;
+using KeePassLib.Keys;
 using KeePassLib.Serialization;
 using Xunit;
 
@@ -257,7 +258,139 @@ namespace Kp2aModern.Tests
       Assert.Equal(new[] { "from desktop", "from phone", "shared" }, OnServer);
     }
 
-    private sealed class App : IKp2aApp, ILoadTarget, ICacheSupervisor
+    // Unlocks the app after a restart, as the password screen does
+    private (bool Success, Exception? Error, bool RequiresSync) Unlock(string password)
+    {
+      (bool, Exception?) result = default;
+      var load = new LoadDb(_app, _app.Database.Ioc, null!, new CompositeKey(password), "",
+        new ActionOnOperationFinished(_app, (success, _, _) => result.Item1 = success), true, true);
+      load.Run();
+      result.Item2 = load.Exception;
+      return (result.Item1, result.Item2, load.RequiresSubsequentSync);
+    }
+
+    private void SaveOnPhoneThenChangePasswordOnDesktop(params string[] desktopLines)
+    {
+      _app.Database.Lines.Add("from phone");
+      _app.Database.SaveData(_app.Storage());
+      _server.Content = Text(desktopLines.Prepend("#5new").ToArray());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NewPasswordOpensTheVersionOnTheServer(bool syncInBackground)
+    {
+      _app.SyncInBackgroundPreference = syncInBackground;
+      SaveOnPhoneThenChangePasswordOnDesktop("from desktop", "from phone", "shared");
+
+      Assert.IsType<InvalidCompositeKeyException>(Unlock("wrong").Error);
+      var unlocked = Unlock("new");
+      Assert.True(unlocked.Success);
+      Assert.True(unlocked.RequiresSync);
+      Assert.Equal(new[] { "from desktop", "from phone", "shared" }, _app.Database.Lines);
+
+      _app.Passwords.Enqueue("old?");
+      _app.Passwords.Enqueue("");
+      _server.BeforeReplace = () => Assert.Fail("Nothing to upload");
+      Assert.True(Sync().Success);
+      Assert.Empty(_app.Passwords);
+      Assert.Null(_app.Storage().GetUnmergedCopy(_app.Database.Ioc));
+
+      // From now on, only the new password works, and nobody asks again
+      Assert.False(Unlock("").Success);
+      Assert.True(Unlock("new").Success);
+      Assert.True(Sync().Success);
+    }
+
+    [Fact]
+    public void ChangesWithTheOldPasswordAreMerged()
+    {
+      SaveOnPhoneThenChangePasswordOnDesktop("from desktop", "shared");
+      Assert.True(Unlock("new").Success);
+      Assert.DoesNotContain("from phone", _app.Database.Lines);
+
+      // Not now: everything else is synchronized, and the changes stay on the phone
+      _app.Passwords.Enqueue(null);
+      Assert.True(Sync().Success);
+      _app.Database.Lines.Add("later");
+      _app.Database.SaveData(_app.Storage());
+
+      _app.Passwords.Enqueue("");
+      Assert.True(Sync().Success);
+      Assert.Equal(new[] { "#5new", "from desktop", "from phone", "later", "shared" }, OnServer);
+      Assert.Null(_app.Storage().GetUnmergedCopy(_app.Database.Ioc));
+    }
+
+    [Fact]
+    public void ChangesWithTheOldPasswordCanBeDeleted()
+    {
+      SaveOnPhoneThenChangePasswordOnDesktop("from desktop", "shared");
+      Assert.True(Unlock("new").Success);
+      _app.Passwords.Enqueue(App.Discard);
+      Assert.True(Sync().Success);
+      Assert.Equal(new[] { "#5new", "from desktop", "shared" }, OnServer);
+      Assert.Null(_app.Storage().GetUnmergedCopy(_app.Database.Ioc));
+    }
+
+    [Fact]
+    public void OldPasswordStillOpensThePhoneAndSyncAsksForTheNewOne()
+    {
+      SaveOnPhoneThenChangePasswordOnDesktop("from desktop", "shared");
+      Assert.True(Unlock("").Success);
+      Assert.Contains("from phone", _app.Database.Lines);
+
+      var serverContent = _server.Content;
+      _app.Passwords.Enqueue(null);
+      var result = Sync();
+      Assert.False(result.Success);
+      Assert.Equal(nameof(UiStringKey.master_password_changed_not_synchronized), result.Message);
+      Assert.Equal(serverContent, _server.Content);
+      Assert.False(_app.Database.SynchronizationRunning);
+
+      _app.Passwords.Enqueue("wrong");
+      _app.Passwords.Enqueue("new");
+      Assert.True(Sync().Success);
+      Assert.Equal(new[] { "#5new", "from desktop", "from phone", "shared" }, OnServer);
+      Assert.True(Unlock("new").Success);
+    }
+
+    [Fact]
+    public void NewPasswordIsTakenOverWhenThePhoneHasNoChanges()
+    {
+      _server.Content = Text("#0new", "from desktop", "shared");
+      _app.Passwords.Enqueue("new");
+      _server.BeforeReplace = () => Assert.Fail("Nothing to upload");
+      Assert.True(Sync().Success);
+      Assert.Equal(new[] { "from desktop", "shared" }, _app.Database.Lines);
+      Assert.True(Unlock("new").Success);
+    }
+
+    [Fact]
+    public void PasswordChangedOnThePhoneWinsOverAnOlderOne()
+    {
+      _app.Database.MasterKey = new CompositeKey("phone");
+      _app.Database.MasterKeyChanged = 7;
+      _app.Database.SaveData(_app.Storage());
+      _server.Content = Text("from desktop", "shared");
+      _app.Passwords.Enqueue("");
+      Assert.True(Sync().Success);
+      Assert.Equal(new[] { "#7phone", "from desktop", "shared" }, OnServer);
+    }
+
+    [Fact]
+    public void DamagedServerFileStopsTheSync()
+    {
+      _app.Database.Lines.Add("from phone");
+      _app.Database.SaveData(_app.Storage());
+      _server.Content = Text("#");
+      Assert.False(Sync().Success);
+      Assert.Equal(Text("#"), _server.Content);
+      Assert.Contains("from phone", _app.Database.Lines);
+      Assert.True(_app.Storage().HasOwnVersion(_app.Database.Ioc));
+    }
+
+    private sealed class App : IKp2aApp, ICacheSupervisor
     {
       private readonly Context _context;
       private readonly Server _server;
@@ -268,7 +401,42 @@ namespace Kp2aModern.Tests
         _server = server;
       }
 
-      public Database Database { get; } = new Database { Ioc = new IOConnectionInfo { Path = "sftp://server/db" } };
+      public const string Discard = "discard";
+
+      public Database Database { get; private set; } =
+        new Database { Ioc = new IOConnectionInfo { Path = "sftp://server/db" } };
+
+      /// <summary>Answers to AskPassword. Null is Cancel.</summary>
+      public Queue<string?> Passwords { get; } = new();
+      public bool SyncInBackgroundPreference { get; set; }
+      public IEnumerable<Database> OpenDatabases => new[] { Database };
+
+      public void StoreOpenedFileAsRecent(IOConnectionInfo ioc, string keyfile, bool updateTimestamp)
+      {
+      }
+
+      public Database LoadDatabase(IOConnectionInfo ioc, MemoryStream data, CompositeKey key, IKp2aStatusLogger logger,
+        IDatabaseFormat format, bool makeCurrent, IDatabaseModificationWatcher watcher)
+      {
+        var opened = Database.Open(data, key);
+        return Database = new Database
+        {
+          Ioc = ioc, Lines = opened.Lines, MasterKey = key, MasterKeyChanged = opened.MasterKeyChanged
+        };
+      }
+
+      public void AskPassword(UiStringKey titleKey, string message, Action<string> passwordHandler,
+        UiStringKey? discardString, Action? discardHandler, Action cancelHandler)
+      {
+        string? answer = Passwords.Dequeue();
+        if (answer == null)
+          cancelHandler();
+        else if (answer == Discard)
+          discardHandler!();
+        else
+          passwordHandler(answer);
+      }
+
       public int Warnings { get; private set; }
       public int Questions { get; private set; }
       public bool Answer { get; set; }
@@ -330,6 +498,8 @@ namespace Kp2aModern.Tests
         {
           case nameof(IFileStorage.OpenFileForRead):
             return new MemoryStream(Content ?? throw new FileNotFoundException());
+          case nameof(IFileStorage.GetFileExtension):
+            return "kdbx";
           case nameof(IFileStorage.GetDisplayName):
             return "server";
           case "get_" + nameof(IConditionalReplace.SupportsConditionalReplace):

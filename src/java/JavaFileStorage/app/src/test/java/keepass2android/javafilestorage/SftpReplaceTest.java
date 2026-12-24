@@ -45,11 +45,13 @@ import org.junit.rules.TemporaryFolder;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.CopyOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Random;
@@ -72,6 +74,8 @@ public class SftpReplaceTest {
 	/** Runs on the server after the upload was written, before anything else happens */
 	private Runnable afterUpload = () -> { };
 	private boolean breakUpload;
+	/** Breaks the connection when the new file gets the name of the database */
+	private boolean breakRename;
 	private final List<String> removed = Collections.synchronizedList(new ArrayList<>());
 
 	@Before
@@ -95,6 +99,15 @@ public class SftpReplaceTest {
 			public void closed(ServerSession session, String remoteHandle, Handle localHandle, Throwable thrown) {
 				if (localHandle.getFile().toString().endsWith(".tmp")) {
 					afterUpload.run();
+				}
+			}
+
+			@Override
+			public void moving(ServerSession session, Path source, Path target, Collection<CopyOption> options)
+					throws IOException {
+				if (breakRename && target.getFileName().toString().equals("db.kdbx")) {
+					session.close(true);
+					throw new IOException("connection lost");
 				}
 			}
 
@@ -232,5 +245,22 @@ public class SftpReplaceTest {
 		assertTrue(SftpReplace.replace(channel, "/db.kdbx", NEW, "a", sha256(OLD)));
 		assertArrayEquals(NEW, Files.readAllBytes(database));
 		assertEquals(List.of("db.kdbx"), filesOnServer());
+	}
+
+	@Test
+	public void restoresDatabaseIfConnectionBrokeWhileReplacingIt() throws Exception {
+		SftpModuleProperties.OPENSSH_EXTENSIONS.set(server, "fsync@openssh.com=1");
+		breakRename = true;
+		ChannelSftp broken = connect();
+		assertThrows(Exception.class, () -> SftpReplace.replace(broken, "/db.kdbx", NEW, "a", sha256(OLD)));
+		assertEquals(List.of("db.kdbx.a.new"), filesOnServer());
+
+		// The database is back, so nothing is uploaded without merging it first
+		breakRename = false;
+		assertFalse(SftpReplace.replace(connect(), "/db.kdbx", OTHER, "a", SftpReplace.NO_FILE));
+		assertArrayEquals(NEW, Files.readAllBytes(database));
+		assertEquals(List.of("db.kdbx"), filesOnServer());
+		assertTrue(SftpReplace.replace(connect(), "/db.kdbx", OTHER, "a", sha256(NEW)));
+		assertArrayEquals(OTHER, Files.readAllBytes(database));
 	}
 }

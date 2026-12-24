@@ -16,6 +16,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -119,6 +120,8 @@ namespace keepass2android.Io
         File.Delete(VersionFilePath(ioc));
         File.Delete(BaseVersionFilePath(ioc));
         File.Delete(OwnVersionFilePath(ioc));
+        while (GetUnmergedCopy(ioc) is { } unmergedCopy)
+          File.Delete(unmergedCopy);
       }
 
       _cachedStorage.Delete(ioc);
@@ -193,6 +196,37 @@ namespace keepass2android.Io
     public bool HasOwnVersion(IOConnectionInfo ioc)
     {
       return IsCached(ioc) && File.Exists(OwnVersionFilePath(ioc));
+    }
+
+    private string UnmergedCopyFilePath(IOConnectionInfo ioc, int number)
+    {
+      return CachedFilePath(ioc) + ".unmerged" + number;
+    }
+
+    /// <summary>
+    /// Path of a version of this device which still has to be merged, or null. See ReplaceCacheAndKeepOwnVersion.
+    /// The caller deletes the file after merging it.
+    /// </summary>
+    public string GetUnmergedCopy(IOConnectionInfo ioc)
+    {
+      string prefix = Path.GetFileName(UnmergedCopyFilePath(ioc, 0)).TrimEnd('0');
+      return Directory.EnumerateFiles(Path.GetDirectoryName(CachedFilePath(ioc)), prefix + "*").FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Fills the cache from the source file although the cache could not be opened to merge it, because its master
+    /// key is another one. If it may contain changes of this device, it is kept as an unmerged copy.
+    /// </summary>
+    public void ReplaceCacheAndKeepOwnVersion(IOConnectionInfo ioc, byte[] kdbxBytes)
+    {
+      if (HasLocalChanges(ioc) || HasOwnVersion(ioc))
+      {
+        int number = 0;
+        while (File.Exists(UnmergedCopyFilePath(ioc, number)))
+          number++;
+        File.Copy(CachedFilePath(ioc), UnmergedCopyFilePath(ioc, number));
+      }
+      SeedLocalCache(ioc, kdbxBytes);
     }
 
     /// <summary>

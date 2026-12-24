@@ -19,6 +19,7 @@
   <ItemGroup>
     <Compile Include="..\KeePassLib2Android\**\*.cs" Exclude="..\KeePassLib2Android\bin\**;..\KeePassLib2Android\obj\**;..\KeePassLib2Android\Kp2aLog.cs;..\KeePassLib2Android\Utility\GfxUtil.cs" LinkBase="KeePassLib" />
     <Compile Include="..\Kp2aBusinessLogic\database\DatabaseComparison.cs" Link="DatabaseComparison.cs" />
+    <Compile Include="..\Kp2aBusinessLogic\database\MasterKeyUtil.cs" Link="MasterKeyUtil.cs" />
   </ItemGroup>
 
 </Project>
