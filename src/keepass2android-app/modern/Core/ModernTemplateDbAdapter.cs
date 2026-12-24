@@ -104,12 +104,16 @@ namespace keepass2android.modern.Core
     }
 
     /// <summary>
-    /// Extracts an entry's attribute metadata without decrypting any ProtectedString values.
-    /// Protected keys remain present with an empty Value and IsProtected = true so callers
-    /// can inspect key presence (e.g. template/card/SSH detection) without materializing
-    /// vault secrets into managed heap memory.
+    /// Extracts an entry's attribute metadata without decrypting any ProtectedString values into
+    /// managed strings. Protected keys remain present with an empty Value, IsProtected = true,
+    /// and HasValue = !IsEmpty so callers can inspect field presence (e.g. template/card/SSH
+    /// detection) without materializing vault secrets into managed heap memory.
+    /// When <paramref name="detectProtectedMultiline"/> is true (single-entry Save-as-Template),
+    /// protected fields are scanned for '\n' via a transient UTF-8 buffer that is zeroed immediately.
     /// </summary>
-    public static Dictionary<string, ModernStringValue> ToUnprotectedAttributeDictionary(PwEntry entry)
+    public static Dictionary<string, ModernStringValue> ToUnprotectedAttributeDictionary(
+        PwEntry entry,
+        bool detectProtectedMultiline = false)
     {
       var dict = new Dictionary<string, ModernStringValue>(StringComparer.Ordinal);
       foreach (var key in entry.Strings.GetKeys())
@@ -119,15 +123,45 @@ namespace keepass2android.modern.Core
 
         var ps = entry.Strings.Get(key);
         bool isProtected = ps?.IsProtected ?? false;
+        bool hasValue = ps != null && !ps.IsEmpty;
+        string value = isProtected ? string.Empty : (ps?.ReadString() ?? string.Empty);
+        bool isMultiline = isProtected
+            ? (detectProtectedMultiline && hasValue && HasNewlineUtf8(ps))
+            : value.Contains('\n');
+
         dict[key] = new ModernStringValue
         {
-          Value = isProtected ? string.Empty : (ps?.ReadString() ?? string.Empty),
-          IsProtected = isProtected
+          Value = value,
+          IsProtected = isProtected,
+          HasValue = hasValue,
+          IsMultiline = isMultiline
         };
       }
       return dict;
     }
 
+    private static bool HasNewlineUtf8(ProtectedString? ps)
+    {
+      if (ps == null || ps.IsEmpty)
+        return false;
+
+      byte[] utf8 = ps.ReadUtf8();
+      try
+      {
+        return Array.IndexOf(utf8, (byte)'\n') >= 0;
+      }
+      finally
+      {
+        Array.Clear(utf8, 0, utf8.Length);
+      }
+    }
+
+    /// <summary>
+    /// Reads an unprotected string field without decrypting protected values.
+    /// Deliberately returns empty for standard fields (Title/UserName/URL/Notes) if the user
+    /// enabled KDBX MemoryProtection on those fields, so vault-wide lists/pickers never
+    /// materialize protected fields in managed memory (values remain visible when opening the entry).
+    /// </summary>
     public static string ReadUnprotectedSafe(PwEntry entry, string key)
     {
       var ps = entry.Strings.Get(key);
@@ -247,7 +281,8 @@ namespace keepass2android.modern.Core
       if (!db.EntriesById.TryGetValue(uuid, out var entry) || entry == null || !IsTemplateEntry(db, entry))
         return null;
 
-      var attrs = ToUnprotectedAttributeDictionary(entry);
+      // Single template opened explicitly for editing: load full attributes so protected default values are preserved on save.
+      var attrs = ToAttributeDictionary(entry);
       return new ModernTemplateDefinitionEdit
       {
         Name = entry.Strings.ReadSafe(PwDefs.TitleField),
@@ -414,7 +449,7 @@ namespace keepass2android.modern.Core
       if (IsTemplateEntry(db, entry))
         return GetTemplateEdit(db, entry.Uuid.ToHexString());
 
-      var attrs = ToUnprotectedAttributeDictionary(entry);
+      var attrs = ToUnprotectedAttributeDictionary(entry, detectProtectedMultiline: true);
       var templateDef = FindTemplateEntry(db, entry);
       var schema = templateDef != null ? ModernTemplateSchema.ParseTemplateSchema(ToUnprotectedAttributeDictionary(templateDef)) : null;
       string? customOrder = entry.CustomData.Get(ModernTemplateSchema.CustomFieldOrderKey);

@@ -63,7 +63,7 @@ public class SftpUriCodecTest {
 		String uri = SftpUriCodec.buildFullPath(
 				"nas.local", 22, maliciousPath, "sync", null, opts);
 
-		assertTrue(uri.contains("%3Fkex="));
+		assertTrue(uri.contains("%3Fkex%3D"));
 		assertTrue(uri.contains("%23frag"));
 
 		SftpUriCodec.ParsedUri parsed = SftpUriCodec.parse(uri);
@@ -186,5 +186,64 @@ public class SftpUriCodecTest {
 		assertEquals("true", parsedOpts.options.get("flag"));
 		assertEquals("vault:auto", parsedOpts.options.get("key"));
 		assertEquals("x=y=z", parsedOpts.options.get("eq"));
+	}
+
+	@Test
+	public void preservesNfdUnicodeFilenamesWithoutNfcNormalization() throws Exception {
+		// macOS NFD form: 'e' + COMBINING ACUTE ACCENT (U+0301)
+		String nfdPath = "/cafe\u0301.kdbx";
+		String nfcPath = "/caf\u00e9.kdbx";
+		assertFalse(nfdPath.equals(nfcPath));
+
+		String nfdUri = SftpUriCodec.buildFullPath("nas.local", 22, nfdPath, "sync", null, Collections.emptyMap());
+		String nfcUri = SftpUriCodec.buildFullPath("nas.local", 22, nfcPath, "sync", null, Collections.emptyMap());
+		assertFalse(nfdUri.equals(nfcUri));
+
+		SftpUriCodec.ParsedUri parsedNfd = SftpUriCodec.parse(nfdUri);
+		assertEquals(nfdPath, parsedNfd.localPath);
+		assertEquals(nfdPath.length(), parsedNfd.localPath.length());
+
+		SftpUriCodec.ParsedUri parsedNfc = SftpUriCodec.parse(nfcUri);
+		assertEquals(nfcPath, parsedNfc.localPath);
+	}
+
+	@Test
+	public void migratesLegacyUnencodedSftpUris() throws Exception {
+		String[][] cases = new String[][] {
+			{ "sftp://u@nas/my vault.kdbx", "/my vault.kdbx" },
+			{ "sftp://u@nas/Pass[1].kdbx", "/Pass[1].kdbx" },
+			{ "sftp://u@nas/100%.kdbx", "/100%.kdbx" },
+			{ "sftp://u@nas/a#b.kdbx", "/a#b.kdbx" },
+			{ "sftp://u@nas/100%25.kdbx", "/100%25.kdbx" },
+			{ "sftp://u@nas/cafe\u0301.kdbx", "/cafe\u0301.kdbx" },
+		};
+
+		for (String[] tc : cases) {
+			String migrated = SftpUriCodec.migrateLegacyUri(tc[0]);
+			SftpUriCodec.ParsedUri parsed = SftpUriCodec.parse(migrated);
+			assertEquals("u", parsed.username);
+			assertEquals("nas", parsed.host);
+			assertEquals(22, parsed.port);
+			assertEquals(tc[1], parsed.localPath);
+		}
+
+		// Legacy URI with Bug #2350 percent-encoded IPv6, custom port, and options
+		String legacyIpv6 = "sftp://sync:p%40ss@2001%3Adb8%3A%3A1:2222/my vault/db#1.kdbx?key=vault%3Aauto&connectTimeout=15";
+		String migratedIpv6 = SftpUriCodec.migrateLegacyUri(legacyIpv6);
+		SftpUriCodec.ParsedUri parsedIpv6 = SftpUriCodec.parse(migratedIpv6);
+		assertEquals("sync", parsedIpv6.username);
+		assertEquals("p@ss", parsedIpv6.password);
+		assertEquals("2001:db8::1", parsedIpv6.host);
+		assertEquals(2222, parsedIpv6.port);
+		assertEquals("/my vault/db#1.kdbx", parsedIpv6.localPath);
+		assertEquals("vault:auto", parsedIpv6.options.get("key"));
+		assertEquals("15", parsedIpv6.options.get("connectTimeout"));
+
+		// Non-SFTP paths pass through unchanged
+		assertEquals("https://example.com/vault.kdbx", SftpUriCodec.migrateLegacyUri("https://example.com/vault.kdbx"));
+
+		// Corrupt legacy URIs with control characters are rejected
+		assertThrows(IllegalArgumentException.class,
+				() -> SftpUriCodec.migrateLegacyUri("sftp://u@nas/bad\n.kdbx"));
 	}
 }

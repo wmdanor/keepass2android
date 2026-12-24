@@ -418,15 +418,22 @@ public class SftpStorage extends JavaFileStorageBase {
 					Object obj = vv.elementAt(ii);
 					if (obj instanceof com.jcraft.jsch.ChannelSftp.LsEntry) {
 						LsEntry lsEntry = (com.jcraft.jsch.ChannelSftp.LsEntry) obj;
+						String filename = lsEntry.getFilename();
 
-						if ((lsEntry.getFilename().equals("."))
-								||(lsEntry.getFilename().equals(".."))
-								)
+						if (".".equals(filename) || "..".equals(filename))
 							continue;
 
+						String childPath;
+						try {
+							childPath = createFilePath(path, filename);
+						} catch (IllegalArgumentException e) {
+							Log.w(TAG, "Skipping SFTP entry with invalid filename: " + e.getMessage());
+							continue;
+						}
+
 						FileEntry fileEntry = new FileEntry();
-						fileEntry.displayName = lsEntry.getFilename();
-						fileEntry.path = createFilePath(path, fileEntry.displayName);
+						fileEntry.displayName = filename;
+						fileEntry.path = childPath;
 						SftpATTRS attrs = lsEntry.getAttrs();
 						setFromAttrs(fileEntry, attrs);
 						res.add(fileEntry);
@@ -884,6 +891,11 @@ public class SftpStorage extends JavaFileStorageBase {
 				.build();
 
 		return SftpUriCodec.buildFullPath(host, port, localPath, username, password, options);
+	}
+
+	@SuppressWarnings("unused") // Exposed by JavaFileStorageBindings
+	public static String migrateLegacyUri(String legacyUri) throws UnsupportedEncodingException {
+		return SftpUriCodec.migrateLegacyUri(legacyUri);
 	}
 
 	private void appendOptions(StringBuilder uri, Map<String, String> opts)

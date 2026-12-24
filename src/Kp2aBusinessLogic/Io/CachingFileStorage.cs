@@ -147,6 +147,51 @@ namespace keepass2android.Io
 
     }
 
+    /// <summary>
+    /// Renames cached database files and sidecars (.cache, .version, .baseversion, .ownversion,
+    /// .unmerged*, etc.) when a saved remote path is migrated (e.g. legacy unencoded SFTP URI
+    /// to RFC 3986 percent-encoded form). Preserves offline edits and sync state.
+    /// </summary>
+    public static void MigrateCacheFilesForPathChange(
+        string cacheDir,
+        string legacyCacheDir,
+        string oldPath,
+        string newPath)
+    {
+      if (string.IsNullOrEmpty(oldPath) || string.IsNullOrEmpty(newPath)
+          || string.Equals(oldPath, newPath, StringComparison.Ordinal))
+      {
+        return;
+      }
+
+      string oldPrefix = Convert.ToHexString(SHA256.HashData(Encoding.Unicode.GetBytes(oldPath))) + ".cache";
+      string newPrefix = Convert.ToHexString(SHA256.HashData(Encoding.Unicode.GetBytes(newPath))) + ".cache";
+      if (string.Equals(oldPrefix, newPrefix, StringComparison.Ordinal))
+        return;
+
+      lock (CacheLock)
+      {
+        foreach (string dir in new[] { cacheDir, legacyCacheDir })
+        {
+          if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+            continue;
+
+          foreach (string file in Directory.EnumerateFiles(dir, oldPrefix + "*"))
+          {
+            string name = Path.GetFileName(file);
+            if (!name.StartsWith(oldPrefix, StringComparison.Ordinal))
+              continue;
+            if (name.Length > oldPrefix.Length && name[oldPrefix.Length] != '.')
+              continue;
+
+            string dest = Path.Combine(dir, newPrefix + name.Substring(oldPrefix.Length));
+            if (!File.Exists(dest))
+              File.Move(file, dest);
+          }
+        }
+      }
+    }
+
     public bool IsCached(IOConnectionInfo ioc)
     {
       bool result;

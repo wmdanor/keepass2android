@@ -238,6 +238,90 @@ namespace keepass2android.modern.Core
       return true;
     }
 
+    /// <summary>
+    /// Validates interactive SFTP connection dialog inputs (host, port text, username, password,
+    /// and initial directory) before building an sftp:// URI, returning a clear error message
+    /// instead of throwing on incomplete or malformed fields.
+    /// </summary>
+    public static bool TryValidateConnectionInput(
+        string? host,
+        string? portText,
+        int defaultPort,
+        string? username,
+        string? password,
+        string? initialPath,
+        out string normalizedHost,
+        out int port,
+        out string normalizedUsername,
+        out string normalizedInitialPath,
+        out string? error)
+    {
+      string rawHost = host ?? string.Empty;
+      string rawUsername = username ?? string.Empty;
+      string rawInitialPath = initialPath ?? string.Empty;
+      normalizedHost = rawHost.Trim();
+      normalizedUsername = rawUsername.Trim();
+      normalizedInitialPath = rawInitialPath.Trim();
+      port = defaultPort;
+      error = null;
+
+      if (ContainsControlChar(rawHost)
+          || string.IsNullOrEmpty(normalizedHost)
+          || ContainsControlOrWhitespace(normalizedHost)
+          || normalizedHost.IndexOfAny(new[] { '/', '?', '#', '@' }) >= 0)
+      {
+        error = string.IsNullOrEmpty(normalizedHost)
+            ? "SFTP host is required."
+            : "SFTP host contains invalid characters.";
+        return false;
+      }
+
+      string trimmedPort = (portText ?? string.Empty).Trim();
+      if (!string.IsNullOrEmpty(trimmedPort))
+      {
+        if (!int.TryParse(
+                trimmedPort,
+                System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out int parsedPort)
+            || parsedPort < 1 || parsedPort > 65535)
+        {
+          error = "SFTP port must be a number between 1 and 65535.";
+          return false;
+        }
+        port = parsedPort;
+      }
+
+      if (ContainsControlChar(rawUsername))
+      {
+        error = "SFTP username contains invalid control characters.";
+        return false;
+      }
+      if (string.IsNullOrEmpty(normalizedUsername))
+      {
+        error = "SFTP username is required.";
+        return false;
+      }
+
+      if (password != null && ContainsControlChar(password))
+      {
+        error = "SFTP password contains invalid control characters.";
+        return false;
+      }
+
+      if (ContainsControlChar(rawInitialPath))
+      {
+        error = "SFTP initial path contains invalid control characters.";
+        return false;
+      }
+      if (string.IsNullOrEmpty(normalizedInitialPath))
+        normalizedInitialPath = "/";
+      else if (!normalizedInitialPath.StartsWith("/", StringComparison.Ordinal))
+        normalizedInitialPath = "/" + normalizedInitialPath;
+
+      return true;
+    }
+
     private static bool ContainsControlChar(string value)
     {
       foreach (char c in value)

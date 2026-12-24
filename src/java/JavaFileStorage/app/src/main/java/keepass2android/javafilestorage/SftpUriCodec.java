@@ -38,9 +38,9 @@ import java.util.TreeSet;
  */
 final class SftpUriCodec {
 	static final String SCHEME = "sftp";
+	static final String SCHEME_PREFIX = SCHEME + "://";
 	static final int DEFAULT_PORT = 22;
 	private static final String UTF_8 = StandardCharsets.UTF_8.name();
-	private static final String PATH_ENCODE_PREFIX = SCHEME + "://placeholder";
 
 	private SftpUriCodec() {
 	}
@@ -64,7 +64,7 @@ final class SftpUriCodec {
 		}
 	}
 
-	static String encodeLocalPath(String localPath) {
+	static String encodeLocalPath(String localPath) throws UnsupportedEncodingException {
 		String normalized;
 		if (localPath == null || localPath.isEmpty()) {
 			normalized = "/";
@@ -73,13 +73,20 @@ final class SftpUriCodec {
 			normalized = localPath.startsWith("/") ? localPath : "/" + localPath;
 		}
 
-		try {
-			URI encoded = new URI(SCHEME, "placeholder", normalized, null, null);
-			String ascii = encoded.toASCIIString();
-			return ascii.substring(PATH_ENCODE_PREFIX.length());
-		} catch (URISyntaxException e) {
-			throw new IllegalArgumentException("Invalid SFTP path", e);
+		// Encode per segment with URLEncoder (UTF-8) and convert '+' to '%20' rather than
+		// URI.toASCIIString(), which normalizes Unicode to NFC and breaks NFD filenames on
+		// byte-comparing SFTP servers (e.g. macOS servers).
+		String[] segments = normalized.split("/", -1);
+		StringBuilder encoded = new StringBuilder(normalized.length() + 16);
+		for (int i = 0; i < segments.length; i++) {
+			if (i > 0) {
+				encoded.append('/');
+			}
+			if (!segments[i].isEmpty()) {
+				encoded.append(URLEncoder.encode(segments[i], UTF_8).replace("+", "%20"));
+			}
 		}
+		return encoded.toString();
 	}
 
 	static String buildFullPath(String host, int port, String localPath,
@@ -306,6 +313,89 @@ final class SftpUriCodec {
 			}
 		}
 		return options;
+	}
+
+	/**
+	 * One-time migration for SFTP URIs saved by earlier versions that stored {@code localPath}
+	 * without percent-encoding (e.g. spaces, brackets, bare {@code %}, {@code #}, or literal
+	 * {@code %25}). Callers must gate this behind a persistent one-time marker so newly encoded
+	 * URIs are never double-encoded.
+	 */
+	static String migrateLegacyUri(String legacyUri) throws UnsupportedEncodingException {
+		if (legacyUri == null || !legacyUri.regionMatches(true, 0, SCHEME_PREFIX, 0, SCHEME_PREFIX.length())) {
+			return legacyUri;
+		}
+
+		String withoutProtocol = legacyUri.substring(SCHEME_PREFIX.length());
+		int queryIdx = withoutProtocol.indexOf('?');
+		String beforeQuery = queryIdx >= 0 ? withoutProtocol.substring(0, queryIdx) : withoutProtocol;
+		int pathStartIdx = beforeQuery.indexOf('/');
+		String rawAuthority = pathStartIdx >= 0 ? beforeQuery.substring(0, pathStartIdx) : beforeQuery;
+		String rawLocalPath = pathStartIdx >= 0 ? beforeQuery.substring(pathStartIdx) : "/";
+		String rawQuery = queryIdx >= 0 ? withoutProtocol.substring(queryIdx + 1) : null;
+
+		int atIdx = rawAuthority.indexOf('@');
+		if (atIdx <= 0 || rawAuthority.indexOf('@', atIdx + 1) >= 0 || atIdx == rawAuthority.length() - 1) {
+			throw new IllegalArgumentException("Legacy SFTP URI is missing userinfo or host");
+		}
+		String rawUserInfo = rawAuthority.substring(0, atIdx);
+		String username;
+		String password;
+		int userSepIdx = rawUserInfo.indexOf(':');
+		if (userSepIdx > 0) {
+			username = URLDecoder.decode(rawUserInfo.substring(0, userSepIdx), UTF_8);
+			password = URLDecoder.decode(rawUserInfo.substring(userSepIdx + 1), UTF_8);
+		} else if (userSepIdx == 0) {
+			throw new IllegalArgumentException("Legacy SFTP URI is missing username");
+		} else {
+			username = URLDecoder.decode(rawUserInfo, UTF_8);
+			password = null;
+		}
+
+		String hostPort = rawAuthority.substring(atIdx + 1);
+		int port = DEFAULT_PORT;
+		String host;
+		if (hostPort.startsWith("[")) {
+			int closeBracket = hostPort.indexOf(']');
+			if (closeBracket <= 1) {
+				throw new IllegalArgumentException("Legacy SFTP URI has invalid bracketed host");
+			}
+			host = hostPort.substring(1, closeBracket);
+			String remainder = hostPort.substring(closeBracket + 1);
+			if (!remainder.isEmpty()) {
+				if (!remainder.startsWith(":")) {
+					throw new IllegalArgumentException("Legacy SFTP URI has invalid port separator");
+				}
+				port = parsePort(remainder.substring(1));
+			}
+		} else {
+			String rawHost = hostPort;
+			int portSepIdx = hostPort.lastIndexOf(':');
+			if (portSepIdx >= 0) {
+				port = parsePort(hostPort.substring(portSepIdx + 1));
+				rawHost = hostPort.substring(0, portSepIdx);
+				if (rawHost.indexOf(':') >= 0) {
+					throw new IllegalArgumentException("Unencoded colon in legacy SFTP host");
+				}
+			}
+			host = URLDecoder.decode(rawHost, UTF_8);
+		}
+
+		Map<String, String> options = parseQueryOptions(rawQuery);
+		return buildFullPath(host, port, rawLocalPath, username, password, options);
+	}
+
+	private static int parsePort(String portStr) {
+		final int port;
+		try {
+			port = Integer.parseInt(portStr);
+		} catch (NumberFormatException e) {
+			throw new IllegalArgumentException("Invalid SFTP port: " + portStr, e);
+		}
+		if (port < 1 || port > 65535) {
+			throw new IllegalArgumentException("SFTP port out of range: " + port);
+		}
+		return port;
 	}
 
 	private static void rejectControlChars(String value, String fieldName) {

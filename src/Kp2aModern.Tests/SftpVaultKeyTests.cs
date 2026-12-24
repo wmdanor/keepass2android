@@ -93,6 +93,44 @@ namespace Kp2aModern.Tests
       Assert.False(string.IsNullOrEmpty(error));
     }
 
+    [Theory]
+    [InlineData("nas.local", "", "alice", "secret", "", "nas.local", 22, "alice", "/")]
+    [InlineData(" 2001:db8::1 ", "2222", " sync ", null, "vaults/a?b#1.kdbx", "2001:db8::1", 2222, "sync", "/vaults/a?b#1.kdbx")]
+    public void TryValidateConnectionInput_AcceptsAndNormalizesValidDialogInputs(
+        string host, string portText, string username, string? password, string initialPath,
+        string expectedHost, int expectedPort, string expectedUser, string expectedPath)
+    {
+      Assert.True(ModernSftpVaultKeyHelper.TryValidateConnectionInput(
+          host, portText, 22, username, password, initialPath,
+          out string normHost, out int port, out string normUser, out string normPath, out string? error));
+      Assert.Null(error);
+      Assert.Equal(expectedHost, normHost);
+      Assert.Equal(expectedPort, port);
+      Assert.Equal(expectedUser, normUser);
+      Assert.Equal(expectedPath, normPath);
+    }
+
+    [Theory]
+    [InlineData("", "22", "alice", null, "/")]
+    [InlineData("nas.local/evil", "22", "alice", null, "/")]
+    [InlineData("user@nas.local", "22", "alice", null, "/")]
+    [InlineData("nas.local", "abc", "alice", null, "/")]
+    [InlineData("nas.local", "0", "alice", null, "/")]
+    [InlineData("nas.local", "65536", "alice", null, "/")]
+    [InlineData("nas.local", "-1", "alice", null, "/")]
+    [InlineData("nas.local", "22", "", null, "/")]
+    [InlineData("nas.local", "22", "alice\n", null, "/")]
+    [InlineData("nas.local", "22", "alice", "pw\0", "/")]
+    [InlineData("nas.local", "22", "alice", null, "/vault\n.kdbx")]
+    public void TryValidateConnectionInput_RejectsIncompleteOrInvalidDialogInputs(
+        string host, string portText, string username, string? password, string initialPath)
+    {
+      Assert.False(ModernSftpVaultKeyHelper.TryValidateConnectionInput(
+          host, portText, 22, username, password, initialPath,
+          out _, out _, out _, out _, out string? error));
+      Assert.False(string.IsNullOrEmpty(error));
+    }
+
     [Fact]
     public void SelectCandidates_ExplicitUuid_ReturnsOnlyExactEligibleEntry()
     {

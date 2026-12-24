@@ -319,5 +319,117 @@ namespace Kp2aModern.Tests
       PasswordHealthEvaluator.ClearCache();
       Assert.False(PasswordHealthEvaluator.IsCached(longPwd));
     }
+
+    [Fact]
+    public void TemplateEdit_RoundTripPreservesProtectedDefaultValues()
+    {
+      // Mirrors GetTemplateEdit (single opened template uses full attributes).
+      var attrs = new Dictionary<string, ModernStringValue>(StringComparer.Ordinal)
+      {
+        [ModernTemplateSchema.TitleKey] = new ModernStringValue { Value = "Guest Wi-Fi", IsProtected = false },
+        [ModernTemplateSchema.TemplateMarkerKey] = new ModernStringValue { Value = "1", IsProtected = false },
+        [ModernTemplateSchema.TemplatePositionPrefix + "SSID"] = new ModernStringValue { Value = "0", IsProtected = false },
+        [ModernTemplateSchema.TemplateTitlePrefix + "SSID"] = new ModernStringValue { Value = "SSID", IsProtected = false },
+        [ModernTemplateSchema.TemplateTypePrefix + "SSID"] = new ModernStringValue { Value = "Inline", IsProtected = false },
+        ["SSID"] = new ModernStringValue { Value = "CorpGuest", IsProtected = false },
+        [ModernTemplateSchema.TemplatePositionPrefix + ModernTemplateSchema.PasswordKey] = new ModernStringValue { Value = "1", IsProtected = false },
+        [ModernTemplateSchema.TemplateTitlePrefix + ModernTemplateSchema.PasswordKey] = new ModernStringValue { Value = "Password", IsProtected = false },
+        [ModernTemplateSchema.TemplateTypePrefix + ModernTemplateSchema.PasswordKey] = new ModernStringValue { Value = "Protected Inline", IsProtected = false },
+        [ModernTemplateSchema.PasswordKey] = new ModernStringValue { Value = "shared-wifi-secret", IsProtected = true }
+      };
+
+      var fields = ModernTemplateSchema.ParseTemplateSchema(attrs);
+      var edit = new ModernTemplateDefinitionEdit
+      {
+        Name = "Guest Wi-Fi Renamed",
+        IconNumber = 1,
+        Notes = string.Empty,
+        Fields = fields
+      };
+
+      Assert.True(ModernTemplateSchema.SerializeTemplateAttributes(edit, out var serialized, out string? error));
+      Assert.Null(error);
+      Assert.True(serialized.TryGetValue(ModernTemplateSchema.PasswordKey, out var savedPwd));
+      Assert.True(savedPwd!.IsProtected);
+      Assert.Equal("shared-wifi-secret", savedPwd.Value);
+    }
+
+    [Fact]
+    public void SaveAsTemplate_WithMaskedProtectedAttributes_PreservesPasswordAndProtectedMultiline()
+    {
+      // Mirrors ModernTemplateDbAdapter.ToUnprotectedAttributeDictionary(entry, detectProtectedMultiline: true)
+      var attrs = new Dictionary<string, ModernStringValue>(StringComparer.Ordinal)
+      {
+        [ModernTemplateSchema.TitleKey] = new ModernStringValue { Value = "Production SSH", IsProtected = false },
+        [ModernTemplateSchema.UserNameKey] = new ModernStringValue { Value = "deploy", IsProtected = false },
+        [ModernTemplateSchema.PasswordKey] = new ModernStringValue { Value = string.Empty, IsProtected = true, HasValue = true },
+        [ModernTemplateSchema.UrlKey] = new ModernStringValue { Value = string.Empty, IsProtected = false, HasValue = false },
+        ["Recovery Codes"] = new ModernStringValue { Value = string.Empty, IsProtected = true, HasValue = true, IsMultiline = true },
+        ["API Token"] = new ModernStringValue { Value = string.Empty, IsProtected = true, HasValue = true, IsMultiline = false }
+      };
+
+      var edit = ModernTemplateSchema.BuildTemplateEditFromEntry("Production SSH", 0, null, attrs, null, null);
+      Assert.Contains(edit.Fields, f => f.Key == ModernTemplateSchema.UserNameKey && string.IsNullOrEmpty(f.DefaultValue));
+      Assert.Contains(edit.Fields, f => f.Key == ModernTemplateSchema.PasswordKey && f.IsProtected && string.IsNullOrEmpty(f.DefaultValue));
+      Assert.DoesNotContain(edit.Fields, f => f.Key == ModernTemplateSchema.UrlKey);
+      Assert.Contains(edit.Fields, f => f.Key == "Recovery Codes" && f.FieldType == ModernFieldType.ProtectedMultiline && f.IsProtected);
+      Assert.Contains(edit.Fields, f => f.Key == "API Token" && f.FieldType == ModernFieldType.ProtectedInline && f.IsProtected);
+    }
+
+    [Fact]
+    public void ParseTemplateSchema_PlainTemplateFallback_RespectsHasValueForMaskedProtectedFields()
+    {
+      // Plain template without _etm_position_* attributes
+      var populatedAttrs = new Dictionary<string, ModernStringValue>(StringComparer.Ordinal)
+      {
+        [ModernTemplateSchema.UserNameKey] = new ModernStringValue { Value = "admin", IsProtected = false, HasValue = true },
+        [ModernTemplateSchema.PasswordKey] = new ModernStringValue { Value = string.Empty, IsProtected = true, HasValue = true }
+      };
+      var populatedFields = ModernTemplateSchema.ParseTemplateSchema(populatedAttrs);
+      Assert.Contains(populatedFields, f => f.Key == ModernTemplateSchema.PasswordKey && f.IsProtected);
+
+      // Empty protected password (HasValue = false) must not be added
+      var emptyAttrs = new Dictionary<string, ModernStringValue>(StringComparer.Ordinal)
+      {
+        [ModernTemplateSchema.UserNameKey] = new ModernStringValue { Value = "admin", IsProtected = false, HasValue = true },
+        [ModernTemplateSchema.PasswordKey] = new ModernStringValue { Value = string.Empty, IsProtected = true, HasValue = false }
+      };
+      var emptyFields = ModernTemplateSchema.ParseTemplateSchema(emptyAttrs);
+      Assert.DoesNotContain(emptyFields, f => f.Key == ModernTemplateSchema.PasswordKey);
+    }
+
+    [Fact]
+    public void CachingFileStorage_MigrateCacheFilesForPathChange_PreservesCacheAndSidecars()
+    {
+      string tempDir = Path.Combine(Path.GetTempPath(), "kp2a-sftp-migrate-" + Guid.NewGuid().ToString("N"));
+      Directory.CreateDirectory(tempDir);
+      try
+      {
+        const string oldPath = "sftp://u@nas/my vault.kdbx";
+        const string newPath = "sftp://u@nas/my%20vault.kdbx";
+        string oldBase = Convert.ToHexString(SHA256.HashData(Encoding.Unicode.GetBytes(oldPath))) + ".cache";
+        string newBase = Convert.ToHexString(SHA256.HashData(Encoding.Unicode.GetBytes(newPath))) + ".cache";
+
+        string[] suffixes = new[] { "", ".version", ".baseversion", ".ownversion", ".unmerged0" };
+        foreach (string suffix in suffixes)
+          File.WriteAllText(Path.Combine(tempDir, oldBase + suffix), "payload" + suffix);
+
+        string unrelated = Path.Combine(tempDir, "other.cache");
+        File.WriteAllText(unrelated, "keep");
+
+        keepass2android.Io.CachingFileStorage.MigrateCacheFilesForPathChange(tempDir, null, oldPath, newPath);
+
+        foreach (string suffix in suffixes)
+        {
+          Assert.False(File.Exists(Path.Combine(tempDir, oldBase + suffix)));
+          Assert.Equal("payload" + suffix, File.ReadAllText(Path.Combine(tempDir, newBase + suffix)));
+        }
+        Assert.Equal("keep", File.ReadAllText(unrelated));
+      }
+      finally
+      {
+        Directory.Delete(tempDir, recursive: true);
+      }
+    }
   }
 }
