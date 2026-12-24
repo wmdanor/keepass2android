@@ -59,7 +59,7 @@ namespace keepass2android.modern
       catch (Exception e)
       {
         // Its activity is gone
-        Kp2aLog.Log("Could not close the password dialog: " + e.Message);
+        Kp2aLog.LogUnexpectedError(e);
       }
       _current = null;
     }
