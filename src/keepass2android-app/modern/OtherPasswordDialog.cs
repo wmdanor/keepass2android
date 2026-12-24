@@ -105,7 +105,7 @@ namespace keepass2android.modern
       builder.SetMessage(message);
       builder.SetView(frame);
       builder.SetPositiveButton(Android.Resource.String.Ok, (s, e) => Answer(version, () =>
-        state.MasterKey = MasterKeyUtil.WithPassword(database.KpDatabase.MasterKey, field.Text ?? "")));
+        state.EnterMasterKey(MasterKeyUtil.WithPassword(database.KpDatabase.MasterKey, field.Text ?? ""))));
       builder.SetNegativeButton(Android.Resource.String.Cancel, (s, e) => state.Answered = UnreadableVersion.None);
       if (isCopy && wasWrong)
       {

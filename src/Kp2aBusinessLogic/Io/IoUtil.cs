@@ -119,7 +119,7 @@ namespace keepass2android.Io
     public static void Copy(IOConnectionInfo targetIoc, IOConnectionInfo sourceIoc, IKp2aApp app)
     {
       IFileStorage sourceStorage = app.GetFileStorage(sourceIoc, false); //don't cache source. file won't be used ever again
-      IFileStorage targetStorage = app.GetFileStorage(targetIoc);
+      IFileStorage targetStorage = app.GetFileStorage(targetIoc, false); //the copy has to arrive, a cached one is not enough
 
       using (
           var writeTransaction = targetStorage.OpenWriteTransaction(targetIoc,

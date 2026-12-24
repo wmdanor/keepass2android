@@ -21,6 +21,8 @@ Automated black-box UI end-to-end tests that install and drive the real built **
 7. **Dark / Light theme switch:** Toggles Android night mode (`cmd uimode night yes/no`), verifies the vault stays responsive without crashing, and captures Light and Dark screenshots.
 8. **Vault lock & zero-crash verification:** Locks the vault via `btn_lock_vault`, confirms vault entries disappear from the UI hierarchy (closes the DB if `QuickUnlock` blocks on an unsecured emulator and confirms relaunching still requires unlock), and scans `logcat` for any fatal `AndroidRuntime` or `mono-rt` crash.
 9. **Re-unlock disk persistence verification:** Re-unlocks the closed `e2e_test_vault.kdbx` file from storage and verifies `Delta Edited Entry` and its username `dave@delta.example.test` persisted on disk.
+10. **Lock during the merge question:** Replaces the file like another device while an entry is edited, locks the app at the "Merge changes?" question, and verifies the edit is merged after unlocking.
+11. **Password changed on another device:** Replaces the file with [`fixtures/e2e_changed_password.kdbx`](fixtures/e2e_changed_password.kdbx) (master password `e2e-changed-master-pass`) while an entry is edited, saves with "Yes, merge", enters the new password when asked, and verifies the new password opens the database with the edit.
 
 ## Running Locally
 

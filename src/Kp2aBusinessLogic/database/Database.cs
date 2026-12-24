@@ -243,7 +243,8 @@ namespace keepass2android
     /// <summary>
     /// Opens another version of this database, using the same master key or OtherVersion.MasterKey
     /// </summary>
-    public PwDatabase OpenOtherVersion(Stream stream)
+    /// <param name="ownKeyWinsTie">see MasterKeyUtil.Merge</param>
+    public PwDatabase OpenOtherVersion(Stream stream, bool ownKeyWinsTie = false)
     {
       var data = new MemoryStream();
       stream.CopyTo(data);
@@ -253,7 +254,11 @@ namespace keepass2android
       }
       catch (InvalidCompositeKeyException) when (OtherVersion.MasterKey != null)
       {
-        return OpenOtherVersion(data.ToArray(), OtherVersion.MasterKey);
+        PwDatabase other = OpenOtherVersion(data.ToArray(), OtherVersion.MasterKey);
+        //the user has to confirm by entering it that this key is used again
+        if (!OtherVersion.IsMasterKeyEntered && MasterKeyUtil.UsesKeyOf(KpDatabase, other, ownKeyWinsTie))
+          throw;
+        return other;
       }
     }
 
@@ -284,9 +289,9 @@ namespace keepass2android
     public void MergeOtherVersion(Stream otherVersion, bool ownKeyWinsTie = false)
     {
       CompositeKey ownKey = KpDatabase.MasterKey;
-      MasterKeyUtil.Merge(KpDatabase, OpenOtherVersion(otherVersion), ownKeyWinsTie);
+      MasterKeyUtil.Merge(KpDatabase, OpenOtherVersion(otherVersion, ownKeyWinsTie), ownKeyWinsTie);
       if (KpDatabase.MasterKey != ownKey)
-        OtherVersion.MasterKey = ownKey;
+        OtherVersion.RememberMasterKey(ownKey);
     }
 
     public void SaveData(IFileStorage fileStorage)

@@ -308,7 +308,7 @@ namespace Kp2aModern.Tests
     // What OtherPasswordDialog does
     private (bool Success, string Message) EnterPasswordAndSync(string password)
     {
-      _app.Database.OtherVersion.MasterKey = new CompositeKey(password);
+      _app.Database.OtherVersion.EnterMasterKey(new CompositeKey(password));
       return Sync();
     }
 
@@ -469,7 +469,7 @@ namespace Kp2aModern.Tests
     {
       // The way out if the key file was changed, because the app only asks for a password
       SaveOnPhoneThenChangePasswordOnDesktop("from desktop", "shared");
-      _app.Database.OtherVersion.MasterKey = _app.Database.MasterKey;
+      _app.Database.OtherVersion.RememberMasterKey(_app.Database.MasterKey);
       _app.Database.MasterKey = new CompositeKey("new");
       _app.Database.MasterKeyChanged = 6;
       var storage = _app.Storage();
@@ -504,11 +504,70 @@ namespace Kp2aModern.Tests
       {
         Assert.True(Unlock("new").Success);
         Assert.False(Sync().Success);
-        _app.Database.OtherVersion.MasterKey = new CompositeKey("");
+        _app.Database.OtherVersion.EnterMasterKey(new CompositeKey(""));
       }
       Assert.True(Sync().Success);
       Assert.Equal("new", _app.Database.MasterKey.Password);
       Assert.Equal(new[] { "#5new", "from third device", "shared" }, OnServer);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PreviousPasswordOnlyComesBackIfItIsEntered(bool sameTime)
+    {
+      // The user enters the old password for a copy, which stays the older one
+      SaveOnPhoneThenChangePasswordOnDesktop("shared");
+      Assert.True(Unlock("new").Success);
+      Assert.True(EnterPasswordAndSync("older").Success);
+      Assert.True(EnterPasswordAndSync("").Success);
+
+      _app.Database.OtherVersion.EnterMasterKey(new CompositeKey("older"));
+      Assert.True(Sync().Success);
+      _server.Content = Text(sameTime ? "#5older" : "#9older", "shared");
+      byte[] content = _server.Content;
+      Assert.False(Sync().Success);
+      Assert.Equal(UnreadableVersion.SourceFile, _app.Database.OtherVersion.Unreadable);
+      Assert.Equal("new", _app.Database.MasterKey.Password);
+      Assert.Equal(content, _server.Content);
+
+      Assert.True(EnterPasswordAndSync("older").Success);
+      Assert.Equal("older", _app.Database.MasterKey.Password);
+      Assert.Equal(new[] { sameTime ? "#5older" : "#9older", "from phone", "shared" }, OnServer);
+    }
+
+    [Fact]
+    public void InterruptedSaveLeavesACompleteCache()
+    {
+      string cache = Directory.GetFiles(_folder, "*.cache", SearchOption.AllDirectories).Single();
+      // The temporary file cannot be written, as if the app was stopped there
+      Directory.CreateDirectory(cache + ".writing");
+      _app.Database.Lines.Add("from phone");
+      Assert.ThrowsAny<Exception>(() => _app.Database.SaveData(_app.Storage()));
+      Assert.Equal(Text("shared"), File.ReadAllBytes(cache));
+      Directory.Delete(cache + ".writing");
+
+      _app.Database.Lines.Remove("from phone");
+      _server.Content = Text("from desktop", "shared");
+      Assert.True(Unlock("").Success);
+      Assert.True(Sync().Success);
+      Assert.Equal(new[] { "from desktop", "shared" }, OnServer);
+    }
+
+    [Fact]
+    public void SaveInterruptedBeforeItsVersionIsUsedStillCounts()
+    {
+      EditOffline("from phone");
+      string cache = Directory.GetFiles(_folder, "*.cache", SearchOption.AllDirectories).Single();
+      // Stopped between the version and the cache
+      File.WriteAllBytes(cache, Text("shared"));
+      Assert.True(_app.Storage().HasLocalChanges(_app.Database.Ioc));
+      Assert.True(Unlock("").Success);
+      Assert.True(Sync().Success);
+      Assert.Equal(new[] { "shared" }, OnServer);
+      _server.Content = Text("from desktop", "shared");
+      Assert.True(Sync().Success);
+      Assert.Equal(new[] { "from desktop", "shared" }, OnServer);
     }
 
     [Fact]

@@ -27,6 +27,7 @@ from adb_ui import (
 
 # Synthetic made-up fixture credentials (matches tests/e2e/fixtures/e2e_test_vault.xml)
 FIXTURE_MASTER_PASSWORD = "e2e-test-master-pass"
+CHANGED_MASTER_PASSWORD = "e2e-changed-master-pass"
 ALPHA_TITLE = "Alpha Login"
 ALPHA_USER = "alice@alpha.example.test"
 ALPHA_PASS = "Tr0ub4dor&Alpha99!Test"
@@ -43,6 +44,7 @@ CREATED_PASS = "DeltaE2ePass2026"
 CREATED_URL = "https://delta.example.test"
 EDITED_TITLE = "Delta Edited Entry"
 KEPT_TITLE = "Delta Kept Entry"
+LAST_TITLE = "Delta Last Entry"
 LINK_HINT = "https://example.com or androidapp://com.example.app"
 REMOVE_LINK = "Remove website or app"
 # More than fits into three lines of a message
@@ -187,6 +189,40 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         )
         self.device.enter_text(pwd_edit, password, clear_first=clear_first)
         self.device.tap(short_id="pass_ok", timeout=10.0, description="Unlock button (pass_ok)")
+
+    def _replace_vault_like_another_device(self, version: Path) -> str:
+        """Written in place, so that the app can still access the file. Returns the path of a copy."""
+        other = "/data/local/tmp/e2e_other_version.kdbx"
+        self.device.adb("push", str(version), other, timeout=30.0)
+        self.device.shell(f"cat {other} > {self.remote_vault_path}")
+        return other
+
+    def _wait_for_upload(self, other: str) -> None:
+        for _ in range(20):
+            if self.device.shell(f"cmp -s {other} {self.remote_vault_path} || echo changed").strip():
+                break
+            time.sleep(1.0)
+        else:
+            self.fail("The merged database was not written to the file")
+
+    def _reopen_closed_vault(self, password: str, unexpected: str) -> None:
+        self.device.shell(
+            "monkey", "-p", E2EConfig.package, "-c", "android.intent.category.LAUNCHER", "1", timeout=30.0
+        )
+        self.device.wait_for(
+            predicate=lambda n: n.short_id in ("password_edit", "start_open_file"),
+            timeout=20.0,
+            description="Locked screen after closing the database",
+        )
+        nodes = self.device.dump_nodes()
+        self.assertFalse(find_nodes(nodes, text=unexpected))
+        if not find_nodes(nodes, short_id="password_edit"):
+            recent = find_nodes(nodes, text_contains="e2e_test_vault.kdbx")
+            if recent:
+                self.device.tap_node(recent[0])
+            else:
+                self._open_fixture_via_system_file_picker()
+        self._unlock_on_password_screen(password, clear_first=True)
 
     # ------------------------------------------------------------------
     # Test 01: Clean cold launch -> start screen renders branded UI
@@ -782,10 +818,7 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         title = self.device.wait_for(short_id="modern_edit_title", timeout=12.0)
         self.device.enter_text(title, KEPT_TITLE, clear_first=True, hide_keyboard=True)
 
-        # Another device replaces the file. Written in place, so that the app can still access it.
-        other = "/data/local/tmp/e2e_other_version.kdbx"
-        self.device.adb("push", str(E2EConfig.fixture_path), other, timeout=30.0)
-        self.device.shell(f"cat {other} > {self.remote_vault_path}")
+        other = self._replace_vault_like_another_device(E2EConfig.fixture_path)
         self.device.tap(short_id="btn_edit_save", timeout=10.0, description="Save entry")
         self.device.wait_for(text=question, timeout=20.0)
         self.device.capture_screenshot("07_merge_question")
@@ -800,34 +833,51 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         self.device.tap_node(close_button)
         self.device.wait_until_gone(short_id="QuickUnlock_buttonCloseDb", timeout=12.0)
 
-        self.device.shell(
-            "monkey", "-p", E2EConfig.package, "-c", "android.intent.category.LAUNCHER", "1", timeout=30.0
-        )
-        self.device.wait_for(
-            predicate=lambda n: n.short_id in ("password_edit", "start_open_file"),
-            timeout=20.0,
-            description="Locked screen after closing the database",
-        )
-        nodes = self.device.dump_nodes()
-        self.assertFalse(find_nodes(nodes, text=question))
-        if not find_nodes(nodes, short_id="password_edit"):
-            recent = find_nodes(nodes, text_contains="e2e_test_vault.kdbx")
-            if recent:
-                self.device.tap_node(recent[0])
-            else:
-                self._open_fixture_via_system_file_picker()
-        self._unlock_on_password_screen(FIXTURE_MASTER_PASSWORD, clear_first=True)
+        self._reopen_closed_vault(FIXTURE_MASTER_PASSWORD, question)
 
         # The synchronization after unlocking merges the edit and uploads it
         self.device.wait_for(text=KEPT_TITLE, timeout=40.0, description="Edit kept while locking")
         self.device.wait_for(text=ALPHA_TITLE, timeout=10.0)
-        for _ in range(20):
-            if self.device.shell(f"cmp -s {other} {self.remote_vault_path} || echo changed").strip():
-                break
-            time.sleep(1.0)
-        else:
-            self.fail("The merged database was not written to the file")
+        self._wait_for_upload(other)
         self.device.capture_screenshot("09_edit_kept")
+        self._assert_no_fatal_crashes()
+
+    # ------------------------------------------------------------------
+    # Test 11: Another device changed the master password, and the edit is merged while saving
+    # ------------------------------------------------------------------
+    def test_11_save_after_password_change_on_another_device(self) -> None:
+        dialog_title = "Different master password"
+        self.device.tap(text=KEPT_TITLE, timeout=10.0, description="Open entry")
+        self.device.tap(short_id="btn_detail_edit", timeout=12.0, description="Edit entry")
+        title = self.device.wait_for(short_id="modern_edit_title", timeout=12.0)
+        self.device.enter_text(title, LAST_TITLE, clear_first=True, hide_keyboard=True)
+
+        other = self._replace_vault_like_another_device(
+            E2EConfig.fixture_path.with_name("e2e_changed_password.kdbx")
+        )
+        self.device.tap(short_id="btn_edit_save", timeout=10.0, description="Save entry")
+        self.device.tap(text="Yes, merge", timeout=20.0, description="Merge")
+
+        # The edit is saved on the phone, and the synchronization afterwards asks for the new password
+        self.device.wait_for(text=dialog_title, timeout=30.0)
+        self.device.capture_screenshot("10_other_master_password")
+        field = self.device.wait_for(
+            predicate=lambda n: n.class_name == "android.widget.EditText" and "Password" in (n.hint, n.text),
+            timeout=10.0,
+            description="Password field of the dialog",
+        )
+        self.device.enter_text(field, CHANGED_MASTER_PASSWORD)
+        self.device.tap(text="OK", timeout=10.0, description="OK")
+        self._wait_for_upload(other)
+        self.assertFalse(find_nodes(self.device.dump_nodes(), text=dialog_title))
+
+        # The new password opens the database now, and nothing is missing
+        self.device.shell("su", "0", "am", "broadcast", "-a", "keepass2android.keepasswm.lock_database_by_timeout")
+        self.device.tap(short_id="QuickUnlock_buttonCloseDb", timeout=15.0, description="Close database")
+        self.device.wait_until_gone(short_id="QuickUnlock_buttonCloseDb", timeout=12.0)
+        self._reopen_closed_vault(CHANGED_MASTER_PASSWORD, dialog_title)
+        self.device.wait_for(text=LAST_TITLE, timeout=40.0, description="Edit after the password change")
+        self.device.wait_for(text=ALPHA_TITLE, timeout=10.0)
         self._assert_no_fatal_crashes()
 
 

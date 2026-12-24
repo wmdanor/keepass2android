@@ -259,6 +259,20 @@ namespace keepass2android.Io
     protected virtual bool KeepOwnVersionUntilSynchronized => true;
 
     /// <summary>
+    /// Writes the cache and its version, and returns the new version. The cache is never incomplete, and it always
+    /// counts as changed if the app is stopped in between.
+    /// </summary>
+    private string ReplaceCache(IOConnectionInfo ioc, byte[] data)
+    {
+      string temporaryPath = CachedFilePath(ioc) + ".writing";
+      File.WriteAllBytes(temporaryPath, data);
+      string hash = MemUtil.ByteArrayToHexString(SHA256.HashData(data));
+      File.WriteAllText(VersionFilePath(ioc), hash);
+      File.Move(temporaryPath, CachedFilePath(ioc), true);
+      return hash;
+    }
+
+    /// <summary>
     /// Fills the cache with data which was read from the source file
     /// </summary>
     public void SeedLocalCache(IOConnectionInfo ioc, byte[] kdbxBytes)
@@ -268,15 +282,7 @@ namespace keepass2android.Io
       if (kdbxBytes == null || kdbxBytes.Length == 0)
         throw new ArgumentException("Seed database bytes cannot be empty.", nameof(kdbxBytes));
 
-      string hash;
-      using (var hashingStream = new HashingStreamEx(File.Create(CachedFilePath(ioc)), true, new SHA256Managed()))
-      {
-        hashingStream.Write(kdbxBytes, 0, kdbxBytes.Length);
-        hashingStream.Close();
-        hash = MemUtil.ByteArrayToHexString(hashingStream.Hash);
-      }
-
-      File.WriteAllText(VersionFilePath(ioc), hash);
+      string hash = ReplaceCache(ioc, kdbxBytes);
       File.WriteAllText(BaseVersionFilePath(ioc), hash);
       File.Delete(OwnVersionFilePath(ioc));
     }
@@ -614,16 +620,7 @@ namespace keepass2android.Io
 
         File.WriteAllText(_cachingFileStorage.OwnVersionFilePath(_ioc), "");
 
-        string hash;
-        using (var hashingStream = new HashingStreamEx(File.Create(_cachingFileStorage.CachedFilePath(_ioc)), true, new SHA256Managed()))
-        {
-          hashingStream.Write(output, 0, output.Length);
-
-          hashingStream.Close();
-          hash = MemUtil.ByteArrayToHexString(hashingStream.Hash);
-        }
-
-        File.WriteAllText(_cachingFileStorage.VersionFilePath(_ioc), hash);
+        string hash = _cachingFileStorage.ReplaceCache(_ioc, output);
         //create another memory stream which is open for reading again
         MemoryStream openMemStream = new MemoryStream(output);
         //update file on remote. Where the storage supports it, this does not overwrite changes there.

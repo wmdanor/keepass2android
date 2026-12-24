@@ -136,6 +136,24 @@ namespace KeePassLibTests
       Assert.Equal(utc.AddMinutes(isTakenOver ? minutes : 0), _phone.MasterKeyChanged.ToUniversalTime());
     }
 
+    [Theory]
+    [InlineData(-10, 0)]
+    [InlineData(0, 1)]
+    [InlineData(3600, 3601)]
+    public void NewMasterKeyIsLaterThanThePreviousOne(int previous, int expected)
+    {
+      DateTime now = new DateTime(2026, 7, 1, 12, 0, 0, DateTimeKind.Utc);
+      Assert.Equal(now.AddSeconds(expected),
+        MasterKeyUtil.GetTimeOfChange(now, now.AddSeconds(previous).ToLocalTime()));
+    }
+
+    [Fact]
+    public void LastPossibleTimeOfAMasterKeyIsAccepted()
+    {
+      DateTime last = DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc);
+      Assert.Equal(last, MasterKeyUtil.GetTimeOfChange(DateTime.UtcNow, last));
+    }
+
     [Fact]
     public void SameVersionIsContained()
     {

@@ -24,6 +24,7 @@ using Android.OS;
 using Android.Preferences;
 using Java.Lang;
 using KeePassLib;
+using KeePassLib.Keys;
 using KeePassLib.Serialization;
 using KeePassLib.Utility;
 using keepass2android.Io;
@@ -289,6 +290,15 @@ namespace keepass2android
       try
       {
         MergeIn(fileStorage, ioc);
+      }
+      catch (InvalidCompositeKeyException) when (_streamForOrigFile == null && fileStorage is CachingFileStorage)
+      {
+        //Another device changed the master key. Save to the cache only, the synchronization afterwards asks for the key.
+        var cachingFileStorage = (CachingFileStorage)fileStorage;
+        cachingFileStorage.IsOffline = true;
+        cachingFileStorage.WarnWhenSaveToRemoteFails = false;
+        _origFileHash = null;
+        requiresSubsequentSync = true;
       }
       finally
       {

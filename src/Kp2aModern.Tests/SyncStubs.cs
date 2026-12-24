@@ -380,7 +380,10 @@ namespace keepass2android
 
     public static SortedSet<string> Parse(Stream stream) => Open(stream, new CompositeKey("")).Lines;
 
-    public Database OpenOtherVersion(Stream stream)
+    private bool UsesKeyOf(Database other, bool ownKeyWinsTie) => other.MasterKey != MasterKey
+      && (other.MasterKeyChanged > MasterKeyChanged || (other.MasterKeyChanged == MasterKeyChanged && !ownKeyWinsTie));
+
+    public Database OpenOtherVersion(Stream stream, bool ownKeyWinsTie = false)
     {
       var data = new MemoryStream();
       stream.CopyTo(data);
@@ -390,7 +393,10 @@ namespace keepass2android
       }
       catch (InvalidCompositeKeyException) when (OtherVersion.MasterKey != null)
       {
-        return Open(new MemoryStream(data.ToArray()), OtherVersion.MasterKey);
+        var other = Open(new MemoryStream(data.ToArray()), OtherVersion.MasterKey);
+        if (!OtherVersion.IsMasterKeyEntered && UsesKeyOf(other, ownKeyWinsTie))
+          throw;
+        return other;
       }
     }
 
@@ -402,12 +408,11 @@ namespace keepass2android
 
     public void MergeOtherVersion(Stream otherVersion, bool ownKeyWinsTie = false)
     {
-      var other = OpenOtherVersion(otherVersion);
+      var other = OpenOtherVersion(otherVersion, ownKeyWinsTie);
       Lines.UnionWith(other.Lines);
-      if (other.MasterKey == MasterKey || other.MasterKeyChanged < MasterKeyChanged
-          || (other.MasterKeyChanged == MasterKeyChanged && ownKeyWinsTie))
+      if (!UsesKeyOf(other, ownKeyWinsTie))
         return;
-      OtherVersion.MasterKey = MasterKey;
+      OtherVersion.RememberMasterKey(MasterKey);
       MasterKey = other.MasterKey;
       MasterKeyChanged = other.MasterKeyChanged;
     }

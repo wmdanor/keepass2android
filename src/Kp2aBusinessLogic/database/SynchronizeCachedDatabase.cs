@@ -53,6 +53,13 @@ namespace keepass2android
       Run(MaxRetries);
     }
 
+    protected override void Finish(bool result, string message, bool importantMessage = false, Exception exception = null)
+    {
+      //what the user entered was for the versions which this synchronization has seen
+      _database.OtherVersion.RememberMasterKey(_database.OtherVersion.MasterKey);
+      base.Finish(result, message, importantMessage, exception);
+    }
+
     private void Run(int retriesLeft)
     {
       try

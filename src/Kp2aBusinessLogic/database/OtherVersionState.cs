@@ -26,7 +26,25 @@ namespace keepass2android
     /// <summary>
     /// A master key that may open other versions, for example the previous one. Null if there is none.
     /// </summary>
-    public CompositeKey MasterKey { get; set; }
+    public CompositeKey MasterKey { get; private set; }
+
+    /// <summary>
+    /// True if the user just entered MasterKey. Otherwise it only opens versions which were not made after the master
+    /// key of the open database was set, so that a previous key never comes back unasked.
+    /// </summary>
+    public bool IsMasterKeyEntered { get; private set; }
+
+    public void RememberMasterKey(CompositeKey key)
+    {
+      MasterKey = key;
+      IsMasterKeyEntered = false;
+    }
+
+    public void EnterMasterKey(CompositeKey key)
+    {
+      MasterKey = key;
+      IsMasterKeyEntered = true;
+    }
 
     /// <summary>
     /// A version which the last synchronization could not open
