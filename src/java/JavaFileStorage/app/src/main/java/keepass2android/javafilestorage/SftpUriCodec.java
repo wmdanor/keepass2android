@@ -210,15 +210,7 @@ final class SftpUriCodec {
 			String rawHost = hostPort;
 			int portSepIdx = hostPort.lastIndexOf(':');
 			if (portSepIdx >= 0) {
-				String portStr = hostPort.substring(portSepIdx + 1);
-				try {
-					parsedPort = Integer.parseInt(portStr);
-				} catch (NumberFormatException e) {
-					throw new IllegalArgumentException("Invalid SFTP port: " + portStr, e);
-				}
-				if (parsedPort < 1 || parsedPort > 65535) {
-					throw new IllegalArgumentException("SFTP port out of range: " + parsedPort);
-				}
+				parsedPort = parsePort(hostPort.substring(portSepIdx + 1));
 				rawHost = hostPort.substring(0, portSepIdx);
 				if (rawHost.indexOf(':') >= 0) {
 					throw new IllegalArgumentException("Unencoded colon in SFTP host");

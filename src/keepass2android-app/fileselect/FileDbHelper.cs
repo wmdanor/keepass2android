@@ -338,13 +338,25 @@ namespace keepass2android
     /// Runs a one-time path migration across stored database and keyfile locations inside a
     /// transaction. Used to convert pre-encoded legacy SFTP URIs to RFC 3986 percent-encoded URIs.
     /// </summary>
-    public void MigrateStoredPaths(Func<string, string> migrateUri, Action<string, string> onPathChanged)
+    public void MigrateStoredPaths(string migrationName, Func<string, string> migrateUri, Action<string, string> onPathChanged)
     {
+      mDb.ExecSQL("CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY);");
+      using (ICursor doneCursor = mDb.Query(
+          "migrations",
+          new[] { "name" },
+          "name = ?",
+          new[] { migrationName },
+          null, null, null))
+      {
+        if (doneCursor != null && doneCursor.MoveToFirst())
+          return;
+      }
+
       var rows = new System.Collections.Generic.List<keepass2android.modern.Core.ModernSftpVaultKeyHelper.StoredPathRow>();
       using (ICursor cursor = mDb.Query(
           FileTable,
           new[] { KeyFileId, KeyFileFilename, KeyFileKeyfile, KeyFileUpdated },
-          null, null, null, null, KeyFileUpdated + " DESC"))
+          null, null, null, null, KeyFileUpdated + " DESC, " + KeyFileId + " DESC"))
       {
         if (cursor != null)
         {
@@ -363,66 +375,70 @@ namespace keepass2android
         }
       }
 
+      System.Collections.Generic.List<keepass2android.modern.Core.ModernSftpVaultKeyHelper.StoredPathMigrationAction> actions;
+      System.Collections.Generic.List<keepass2android.modern.Core.ModernSftpVaultKeyHelper.StoredPathChange> orderedPathChanges;
       if (rows.Count == 0)
-        return;
-
-      var actions = keepass2android.modern.Core.ModernSftpVaultKeyHelper.PlanStoredPathMigrations(
-          rows,
-          fileName =>
-          {
-            if (!fileName.StartsWith("sftp://", StringComparison.OrdinalIgnoreCase))
-              return fileName;
-            try
+      {
+        actions = new System.Collections.Generic.List<keepass2android.modern.Core.ModernSftpVaultKeyHelper.StoredPathMigrationAction>();
+        orderedPathChanges = new System.Collections.Generic.List<keepass2android.modern.Core.ModernSftpVaultKeyHelper.StoredPathChange>();
+      }
+      else
+      {
+        actions = keepass2android.modern.Core.ModernSftpVaultKeyHelper.PlanStoredPathMigrations(
+            rows,
+            fileName =>
             {
-              string migrated = migrateUri(fileName);
-              return !string.IsNullOrEmpty(migrated) ? migrated : fileName;
-            }
-            catch (Exception ex)
-            {
-              Kp2aLog.Log("Skipping legacy SFTP URI migration for invalid saved entry: " + ex.Message);
-              return fileName;
-            }
-          },
-          keyFile =>
-          {
-            if (string.IsNullOrEmpty(keyFile))
-              return (keyFile, null);
-            try
-            {
-              if (keyFile.StartsWith("sftp://", StringComparison.OrdinalIgnoreCase))
+              if (!fileName.StartsWith("sftp://", StringComparison.OrdinalIgnoreCase))
+                return fileName;
+              try
               {
-                string migratedKf = migrateUri(keyFile);
-                if (!string.IsNullOrEmpty(migratedKf) && !string.Equals(migratedKf, keyFile, StringComparison.Ordinal))
-                {
-                  return (migratedKf, new keepass2android.modern.Core.ModernSftpVaultKeyHelper.StoredPathChange(keyFile, migratedKf));
-                }
+                string migrated = migrateUri(fileName);
+                return !string.IsNullOrEmpty(migrated) ? migrated : fileName;
+              }
+              catch (Exception ex)
+              {
+                Kp2aLog.Log("Skipping legacy SFTP URI migration for invalid saved entry: " + ex.Message);
+                return fileName;
+              }
+            },
+            keyFile =>
+            {
+              if (string.IsNullOrEmpty(keyFile))
                 return (keyFile, null);
-              }
-
-              var kfIoc = IOConnectionInfo.UnserializeFromString(keyFile);
-              if (kfIoc?.Path != null && kfIoc.Path.StartsWith("sftp://", StringComparison.OrdinalIgnoreCase))
+              try
               {
-                string migratedKfPath = migrateUri(kfIoc.Path);
-                if (!string.IsNullOrEmpty(migratedKfPath) && !string.Equals(migratedKfPath, kfIoc.Path, StringComparison.Ordinal))
+                if (keyFile.StartsWith("sftp://", StringComparison.OrdinalIgnoreCase))
                 {
-                  string oldKfPath = kfIoc.Path;
-                  kfIoc.Path = migratedKfPath;
-                  return (
-                      IOConnectionInfo.SerializeToString(kfIoc),
-                      new keepass2android.modern.Core.ModernSftpVaultKeyHelper.StoredPathChange(oldKfPath, migratedKfPath));
+                  string migratedKf = migrateUri(keyFile);
+                  if (!string.IsNullOrEmpty(migratedKf) && !string.Equals(migratedKf, keyFile, StringComparison.Ordinal))
+                  {
+                    return (migratedKf, new keepass2android.modern.Core.ModernSftpVaultKeyHelper.StoredPathChange(keyFile, migratedKf));
+                  }
+                  return (keyFile, null);
+                }
+
+                var kfIoc = IOConnectionInfo.UnserializeFromString(keyFile);
+                if (kfIoc?.Path != null && kfIoc.Path.StartsWith("sftp://", StringComparison.OrdinalIgnoreCase))
+                {
+                  string migratedKfPath = migrateUri(kfIoc.Path);
+                  if (!string.IsNullOrEmpty(migratedKfPath) && !string.Equals(migratedKfPath, kfIoc.Path, StringComparison.Ordinal))
+                  {
+                    string oldKfPath = kfIoc.Path;
+                    kfIoc.Path = migratedKfPath;
+                    return (
+                        IOConnectionInfo.SerializeToString(kfIoc),
+                        new keepass2android.modern.Core.ModernSftpVaultKeyHelper.StoredPathChange(oldKfPath, migratedKfPath));
+                  }
                 }
               }
-            }
-            catch (Exception)
-            {
-              // Non-IOC key provider string or unmigratable keyfile: preserve as-is.
-            }
-            return (keyFile, null);
-          },
-          out var orderedPathChanges);
-
-      if (actions.Count == 0)
-        return;
+              catch (Exception)
+              {
+                // Non-IOC key provider string or unmigratable keyfile: preserve as-is.
+              }
+              return (keyFile, null);
+            },
+            out orderedPathChanges);
+      }
 
       bool committed = false;
       mDb.BeginTransaction();
@@ -444,6 +460,12 @@ namespace keepass2android
           mDb.Update(FileTable, vals, KeyFileId + " = ?", new[] { action.Id.ToString(CultureInfo.InvariantCulture) });
         }
 
+        // Record completion atomically with the row updates so partial cache/pref errors or
+        // process death after commit can never re-run a non-idempotent URI migration.
+        var migrationRow = new ContentValues();
+        migrationRow.Put("name", migrationName);
+        mDb.InsertWithOnConflict("migrations", null, migrationRow, Conflict.Ignore);
+
         mDb.SetTransactionSuccessful();
         committed = true;
       }
@@ -455,7 +477,16 @@ namespace keepass2android
       if (committed && onPathChanged != null)
       {
         foreach (var change in orderedPathChanges)
-          onPathChanged(change.OldPath, change.NewPath);
+        {
+          try
+          {
+            onPathChanged(change.OldPath, change.NewPath);
+          }
+          catch (Exception ex)
+          {
+            Kp2aLog.LogUnexpectedError(ex);
+          }
+        }
       }
     }
   }

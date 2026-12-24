@@ -260,6 +260,11 @@ public class SftpUriCodecTest {
 		assertNull(badPctEx.getCause());
 		assertFalse(badPctEx.getMessage().contains("%ZZ"));
 		assertFalse(badPctEx.getMessage().contains("alice"));
+
+		IllegalArgumentException badRegPortEx = assertThrows(IllegalArgumentException.class,
+				() -> SftpUriCodec.parse("sftp://alice@my_nas:SuperSecretPass/vault.kdbx"));
+		assertNull(badRegPortEx.getCause());
+		assertFalse(badRegPortEx.getMessage().contains("SuperSecretPass"));
 	}
 
 	@Test

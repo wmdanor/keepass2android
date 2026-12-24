@@ -1316,6 +1316,7 @@ namespace keepass2android
         ISharedPreferences defaultPrefs = PreferenceManager.GetDefaultSharedPreferences(ctx);
 
         FileDbHelper.MigrateStoredPaths(
+            SftpUriMigratedKey,
             path => Keepass2android.Javafilestorage.SftpStorage.MigrateLegacyUri(path),
             (oldPath, newPath) =>
             {
