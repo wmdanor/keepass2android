@@ -98,9 +98,11 @@ namespace Java.Lang
 
     [ThreadStatic] private static bool _isInterrupted;
     public static void InterruptCurrent() => _isInterrupted = true;
+    public static Action OnInterruptedCheck { get; set; } = () => { };
 
     public static bool Interrupted()
     {
+      OnInterruptedCheck();
       bool result = _isInterrupted;
       _isInterrupted = false;
       return result;

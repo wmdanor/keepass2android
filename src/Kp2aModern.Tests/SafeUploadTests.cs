@@ -45,7 +45,11 @@ namespace Kp2aModern.Tests
       Java.Lang.Thread.OnSleep = () => { };
     }
 
-    public void Dispose() => Directory.Delete(_folder, true);
+    public void Dispose()
+    {
+      Java.Lang.Thread.OnInterruptedCheck = () => { };
+      Directory.Delete(_folder, true);
+    }
 
     private static byte[] Text(params string[] lines) => Encoding.UTF8.GetBytes(string.Join('\n', lines));
     private string[] OnServer => Encoding.UTF8.GetString(_server.Content!).Split('\n');
@@ -615,6 +619,92 @@ namespace Kp2aModern.Tests
       Assert.True(Sync().Success);
       Assert.Contains("from desktop", _app.Database.Lines);
       Assert.Equal(_app.Database.Lines, OnServer);
+    }
+
+    [Fact]
+    public void OperationInterruptedWhileItGetsTheLockReleasesIt()
+    {
+      bool wasLocked = false;
+      Java.Lang.Thread.OnInterruptedCheck = () =>
+      {
+        wasLocked = _app.DatabasesBackgroundModificationLock.IsWriteLockHeld;
+        Java.Lang.Thread.InterruptCurrent();
+      };
+      Assert.Throws<Java.Lang.InterruptedException>(() =>
+        new BackgroundDatabaseModificationLocker(_app).BeforeModifyDatabases());
+      Assert.True(wasLocked);
+      Assert.False(_app.DatabasesBackgroundModificationLock.IsWriteLockHeld);
+    }
+
+    [Fact]
+    public void RepeatedSyncCanStillBeInterrupted()
+    {
+      EditOffline("from phone");
+      _server.Content = Text("from desktop", "shared");
+      int uploads = 0;
+      _server.BeforeReplace = () =>
+      {
+        uploads++;
+        _server.Content = Text("from desktop", "more", "shared");
+        Java.Lang.Thread.InterruptCurrent();
+      };
+      new SynchronizeCachedDatabase(_app, _app.Database, new ActionOnOperationFinished(_app, (_, _, _) =>
+        Assert.Fail("An interrupted operation does not finish")), new BackgroundDatabaseModificationLocker(_app)).Run();
+      Assert.Equal(1, uploads);
+      Assert.False(_app.Database.SynchronizationRunning);
+      Assert.True(_app.Storage().HasLocalChanges(_app.Database.Ioc));
+    }
+
+    [Fact]
+    public void ReloadDoesNotOpenALockedDatabaseAgain()
+    {
+      _server.Content = Text("from desktop", "shared");
+      Database open = _app.Database;
+      string version = _app.Storage().GetLocalVersionHash(open.Ioc);
+      _app.BeforeReplacingDatabase = () => _app.IsLocked = true;
+      Assert.Equal((false, ""), Sync());
+      Assert.Same(open, _app.Database);
+      Assert.Equal(version, _app.Storage().GetLocalVersionHash(open.Ioc));
+      Assert.False(open.SynchronizationRunning);
+    }
+
+    [Fact]
+    public void PasswordThatCouldNotBeTriedIsNotCalledWrong()
+    {
+      _server.Content = Text("#5new", "shared");
+      _server.BeforeRead = () => throw new IOException("No connection");
+      _app.Database.OtherVersion.Answered = UnreadableVersion.SourceFile;
+      Assert.False(EnterPasswordAndSync("new").Success);
+      Assert.Null(_app.Database.OtherVersion.Answered);
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(1, false)]
+    [InlineData(2, true)]
+    [InlineData(2, false)]
+    public void SaveDuringAnyDownloadIsKeptAfterAnOwnUpload(int download, bool uploaded)
+    {
+      _app.Database.Lines.Add("first");
+      _app.Database.SaveData(_app.Storage());
+      int downloads = 0;
+      _server.BeforeRead = () =>
+      {
+        if (++downloads != download)
+          return;
+        _server.BeforeRead = () => { };
+        _app.Database.Lines.Add("second");
+        var saving = _app.Storage();
+        saving.IsOffline = !uploaded;
+        _app.Database.SaveData(saving);
+      };
+      using (var reader = new StreamReader(_app.Storage().OpenFileForRead(_app.Database.Ioc)))
+        Assert.Equal("first\nsecond\nshared", reader.ReadToEnd());
+
+      // The next time, everything is still there, also on the server
+      _app.Storage().OpenFileForRead(_app.Database.Ioc).Dispose();
+      Assert.True(Sync().Success);
+      Assert.Equal(new[] { "first", "second", "shared" }, OnServer);
     }
 
     [Fact]

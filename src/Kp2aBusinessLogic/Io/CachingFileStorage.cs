@@ -373,11 +373,13 @@ namespace keepass2android.Io
 #endif
       try
       {
+        //read this before comparing or downloading anything, so that every later save is noticed
+        string localVersion = GetLocalVersionHashOrNull(ioc);
         if (!HasLocalChanges(ioc))
         {
           Kp2aLog.Log("CFS: OpenWhenNoLocalChanges");
           //reads the source file and updates the cache from it, so cache and source are in sync
-          return OpenFileForReadWhenNoLocalChanges(ioc, cachedFilePath);
+          return OpenFileForReadWhenNoLocalChanges(ioc, cachedFilePath, localVersion);
         }
         else
         {
@@ -475,7 +477,7 @@ namespace keepass2android.Io
       return hash;
     }
 
-    private Stream OpenFileForReadWhenNoLocalChanges(IOConnectionInfo ioc, string cachedFilePath)
+    private Stream OpenFileForReadWhenNoLocalChanges(IOConnectionInfo ioc, string cachedFilePath, string localVersion)
     {
       if (KeepOwnVersionUntilSynchronized && HasOwnVersion(ioc) && CalculateHash(ioc) != GetBaseVersionHash(ioc))
       {
@@ -494,7 +496,7 @@ namespace keepass2android.Io
       }
 
       //copy to cache: 
-      var fileHash = UpdateCacheFromRemote(ioc, cachedFilePath);
+      var fileHash = UpdateCacheFromRemote(ioc, localVersion);
 
       //notify supervisor what we did:
       if (previousHash != fileHash)
@@ -515,14 +517,13 @@ namespace keepass2android.Io
 
     /// <summary>
     /// copies the file in ioc to the local cache. Updates the cache version files and returns the new file hash.
-    /// If something is saved to the cache during the download, the cache is kept.
     /// </summary>
-    protected string UpdateCacheFromRemote(IOConnectionInfo ioc, string cachedFilePath)
+    /// <param name="expectedLocalVersion">The version of the cache before the caller looked at any file. If something
+    /// was saved to the cache since then, the cache is kept.</param>
+    protected string UpdateCacheFromRemote(IOConnectionInfo ioc, string expectedLocalVersion)
     {
       //note: we might use the file version to check if it's already in the cache and if copying is required. 
       //However, this is safer.
-
-      string previousVersion = GetLocalVersionHashOrNull(ioc);
 
       //read everything first, so that a broken connection does not damage the cache
       MemoryStream data = new MemoryStream();
@@ -533,7 +534,7 @@ namespace keepass2android.Io
 
       lock (CacheLock)
       {
-        if (GetLocalVersionHashOrNull(ioc) != previousVersion)
+        if (GetLocalVersionHashOrNull(ioc) != expectedLocalVersion)
         {
           Kp2aLog.Log("CFS: Cache was changed during the download");
           CacheDiffersFromRemoteAfterLastRead = true;

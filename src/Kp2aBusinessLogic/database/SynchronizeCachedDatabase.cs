@@ -55,8 +55,7 @@ namespace keepass2android
 
     protected override void Finish(bool result, string message, bool importantMessage = false, Exception exception = null)
     {
-      //what the user entered was for the versions which this synchronization has seen
-      _database.OtherVersion.RememberMasterKey(_database.OtherVersion.MasterKey);
+      ForgetThatKeyWasEntered();
       base.Finish(result, message, importantMessage, exception);
     }
 
@@ -66,7 +65,19 @@ namespace keepass2android
     private void OnInterrupted()
     {
       _database.SynchronizationRunning = false;
-      _database.OtherVersion.RememberMasterKey(_database.OtherVersion.MasterKey);
+      ForgetThatKeyWasEntered();
+    }
+
+    /// <summary>
+    /// What the user entered was for the versions which this synchronization has seen
+    /// </summary>
+    private void ForgetThatKeyWasEntered()
+    {
+      OtherVersionState state = _database.OtherVersion;
+      //if it ended before it could try the key, the next question must not say that the password was wrong
+      if (state.IsMasterKeyEntered && state.Unreadable == UnreadableVersion.None)
+        state.Answered = null;
+      state.RememberMasterKey(state.MasterKey);
     }
 
     /// <summary>
@@ -167,6 +178,7 @@ namespace keepass2android
           {
             //conflict! need to merge
             //This includes that another device replaced our last upload without having seen it.
+            bool origFileChanged = false;
             SaveDb _saveDb = null;
             _saveDb = new SaveDb(_app, new ActionOnOperationFinished(_app,
                 (success, result, activity) =>
@@ -178,7 +190,7 @@ namespace keepass2android
                   }
                   else if (_saveDb.OrigFileChangedDuringSave)
                   {
-                    RunInWorkerThread(() => Retry(retriesLeft));
+                    origFileChanged = true;
                   }
                   else
                   {
@@ -188,20 +200,30 @@ namespace keepass2android
             _saveDb.SetStatusLogger(StatusLogger);
             _saveDb.DoNotSetStatusLoggerMessage = true; //Keep "sync db" as main message
             _saveDb.SyncInBackground = false;
+            //a synchronization merges without a question, so this returns when it has finished
             _saveDb.Run();
 
             _database.UpdateGlobals();
 
             _app.MarkAllGroupsAsDirty();
+
+            //in this thread, so that it can still be interrupted
+            if (origFileChanged)
+              Retry(retriesLeft);
           }
           else
           {
             //only the remote file was modified -> reload database.
             byte[] remoteBytes = remoteData.ToArray();
             bool savedInTheMeantime = false;
+            bool closedInTheMeantime = false;
             //Replace the cache and the open database together, but only if nothing was saved since we compared them
             var watcher = new ModificationWatcher(_modificationWatcher, OnInterrupted, () =>
             {
+              //loading would open it again without a password
+              closedInTheMeantime = !_app.OpenDatabases.Any(db => db.Ioc.IsSameFileAs(ioc));
+              if (closedInTheMeantime)
+                throw new InvalidOperationException("The database was closed while it was loaded again.");
               savedInTheMeantime = !cachingFileStorage.SeedLocalCacheIfUnchanged(ioc, remoteBytes, baseVersionHash);
               if (savedInTheMeantime)
                 throw new InvalidOperationException("The database was saved while it was loaded again.");
@@ -209,14 +231,11 @@ namespace keepass2android
             var onFinished = new ActionOnOperationFinished(_app, (success, result, activity) =>
             {
               if (savedInTheMeantime)
-              {
-                //the open database is still the one with the new change, so merge it
-                RunInWorkerThread(() => Retry(retriesLeft));
-              }
-              else if (!success)
+                return;
+              if (!success)
               {
                 _database.SynchronizationRunning = false;
-                Finish(false, result);
+                Finish(false, closedInTheMeantime ? "" : result);
               }
               else
               {
@@ -242,6 +261,10 @@ namespace keepass2android
             _loadDb.SetStatusLogger(StatusLogger);
             _loadDb.DoNotSetStatusLoggerMessage = true; //Keep "sync db" as main message
             _loadDb.Run();
+
+            //the open database is still the one with the new change, so merge it
+            if (savedInTheMeantime)
+              Retry(retriesLeft);
 
           }
         }
