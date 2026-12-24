@@ -104,13 +104,13 @@ namespace keepass2android.modern
       builder.SetTitle(isCopy ? Resource.String.old_master_password_title : Resource.String.master_password_changed_title);
       builder.SetMessage(message);
       builder.SetView(frame);
-      builder.SetPositiveButton(Android.Resource.String.Ok, (s, e) => Answer(version, () =>
-        state.EnterMasterKey(MasterKeyUtil.WithPassword(database.KpDatabase.MasterKey, field.Text ?? ""))));
+      builder.SetPositiveButton(Android.Resource.String.Ok, (s, e) => Answer(version, current =>
+        current.OtherVersion.EnterMasterKey(MasterKeyUtil.WithPassword(current.KpDatabase.MasterKey, field.Text ?? ""))));
       builder.SetNegativeButton(Android.Resource.String.Cancel, (s, e) => state.Answered = UnreadableVersion.None);
       if (isCopy && wasWrong)
       {
         string? path = GetUnmergedCopy(database);
-        builder.SetNeutralButton(Resource.String.old_master_password_delete, (s, e) => Answer(UnreadableVersion.None, () =>
+        builder.SetNeutralButton(Resource.String.old_master_password_delete, (s, e) => Answer(UnreadableVersion.None, _ =>
         {
           if (path != null)
             File.Delete(path);
@@ -121,15 +121,17 @@ namespace keepass2android.modern
       AlertDialog dialog = builder.Create();
       dialog.OwnerActivity = activity;
       Util.MakeSecureDialog(dialog, activity);
+      // Also after a click on a button, which is handled first
+      dialog.DismissEvent += (s, e) => field.Text = "";
       dialog.Show();
       _current = dialog;
 
-      void Answer(UnreadableVersion triedVersion, Action prepare)
+      void Answer(UnreadableVersion triedVersion, Action<Database> prepare)
       {
         if (FindUnlocked(database) is not { } current)
           return;
-        prepare();
-        state.Answered = triedVersion;
+        prepare(current);
+        current.OtherVersion.Answered = triedVersion;
         new SyncUtil(activity).StartSynchronizeDatabase(current, true);
       }
     }

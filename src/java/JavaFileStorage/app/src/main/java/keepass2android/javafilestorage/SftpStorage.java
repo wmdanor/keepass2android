@@ -120,6 +120,7 @@ public class SftpStorage extends JavaFileStorageBase {
 	private static final String TAG = "KP2AJFS";
 	private static final String THREAD_TAG = TAG + "[thread]";
 	private static final Object UPLOAD_LOCK = new Object();
+	private static final int SERVER_ALIVE_INTERVAL_MS = 30_000;
 	private JSch jsch;
 	private volatile VaultSshIdentityProvider _vaultSshIdentityProvider;
 
@@ -269,7 +270,7 @@ public class SftpStorage extends JavaFileStorageBase {
 		String id = prefs.getString("upload_id", null);
 		if (id == null) {
 			id = UUID.randomUUID().toString().substring(0, 13);
-			prefs.edit().putString("upload_id", id).apply();
+			prefs.edit().putString("upload_id", id).commit();
 		}
 		return id;
 	}
@@ -708,6 +709,8 @@ public class SftpStorage extends JavaFileStorageBase {
 		} else {
 			session.connect();
 		}
+		// End a session whose server stopped answering, so that it does not block the next uploads
+		session.setServerAliveInterval(SERVER_ALIVE_INTERVAL_MS);
 	}
 
 	private void sessionConfigure(Session session, ConnectionInfo cInfo) {

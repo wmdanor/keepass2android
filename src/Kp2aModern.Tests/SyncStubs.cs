@@ -95,6 +95,16 @@ namespace Java.Lang
 
     public static Action OnSleep { get; set; } = () => { };
     public static void Sleep(long milliseconds) => OnSleep();
+
+    [ThreadStatic] private static bool _isInterrupted;
+    public static void InterruptCurrent() => _isInterrupted = true;
+
+    public static bool Interrupted()
+    {
+      bool result = _isInterrupted;
+      _isInterrupted = false;
+      return result;
+    }
   }
 }
 
@@ -225,6 +235,7 @@ namespace keepass2android
     void MarkAllGroupsAsDirty();
     bool SyncInBackgroundPreference { get; }
     IEnumerable<Database> OpenDatabases { get; }
+    ReaderWriterLockSlim DatabasesBackgroundModificationLock { get; }
     void StoreOpenedFileAsRecent(IOConnectionInfo ioc, string keyfile, bool updateTimestamp);
 
     Database LoadDatabase(IOConnectionInfo ioc, MemoryStream data, CompositeKey key, IKp2aStatusLogger logger,
@@ -236,23 +247,6 @@ namespace keepass2android
       EventHandler<Android.Content.DialogClickEventArgs> yesHandler,
       EventHandler<Android.Content.DialogClickEventArgs> noHandler,
       EventHandler<Android.Content.DialogClickEventArgs>? cancelHandler, string messageSuffix = "");
-  }
-
-  public interface IDatabaseModificationWatcher
-  {
-    void BeforeModifyDatabases();
-    void AfterModifyDatabases();
-  }
-
-  public class NullDatabaseModificationWatcher : IDatabaseModificationWatcher
-  {
-    public void BeforeModifyDatabases()
-    {
-    }
-
-    public void AfterModifyDatabases()
-    {
-    }
   }
 
   public class KeyFileException : Exception
@@ -431,6 +425,7 @@ namespace keepass2android
     private readonly IKp2aApp _app;
     private readonly Database _db;
     private readonly Stream _original;
+    private readonly IDatabaseModificationWatcher _watcher;
 
     public SaveDb(IKp2aApp app, OnOperationFinishedHandler handler, Database db, bool dontSave, Stream original,
       IDatabaseModificationWatcher? watcher) : base(app, handler)
@@ -438,6 +433,7 @@ namespace keepass2android
       _app = app;
       _db = db;
       _original = original;
+      _watcher = watcher ?? new NullDatabaseModificationWatcher();
     }
 
     public bool DoNotSetStatusLoggerMessage { get; set; }
@@ -450,7 +446,22 @@ namespace keepass2android
       _original.CopyTo(data);
       data.Position = 0;
       string hash = Convert.ToHexString(SHA256.HashData(data.ToArray()));
-      _db.MergeOtherVersion(data);
+      try
+      {
+        _watcher.BeforeModifyDatabases();
+      }
+      catch (Java.Lang.InterruptedException)
+      {
+        return;
+      }
+      try
+      {
+        _db.MergeOtherVersion(data);
+      }
+      finally
+      {
+        _watcher.AfterModifyDatabases();
+      }
 
       var storage = (CachingFileStorage)_app.GetFileStorage(_db.Ioc);
       storage.SetKnownRemoteVersion(hash);

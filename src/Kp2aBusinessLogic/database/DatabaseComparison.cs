@@ -27,7 +27,10 @@ namespace keepass2android
 
       var deletions = new Dictionary<PwUuid, DateTime>();
       foreach (PwDeletedObject deleted in other.DeletedObjects)
-        deletions[deleted.Uuid] = deleted.DeletionTime;
+      {
+        if (!deletions.TryGetValue(deleted.Uuid, out DateTime known) || IsNewer(deleted.DeletionTime, known))
+          deletions[deleted.Uuid] = deleted.DeletionTime;
+      }
       bool WasDeleted(PwUuid uuid, DateTime lastModification) =>
         deletions.TryGetValue(uuid, out DateTime deletion) && !IsNewer(lastModification, deletion);
 

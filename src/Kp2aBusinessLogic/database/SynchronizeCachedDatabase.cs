@@ -60,6 +60,52 @@ namespace keepass2android
       base.Finish(result, message, importantMessage, exception);
     }
 
+    /// <summary>
+    /// Another operation interrupted this one. It ends without calling Finish() then.
+    /// </summary>
+    private void OnInterrupted()
+    {
+      _database.SynchronizationRunning = false;
+      _database.OtherVersion.RememberMasterKey(_database.OtherVersion.MasterKey);
+    }
+
+    /// <summary>
+    /// Passes everything on, and notices if the operation that waits for the lock is interrupted
+    /// </summary>
+    /// <param name="afterLocking">Runs while the lock is held. If it fails, the lock is released again and nothing
+    /// is modified.</param>
+    private class ModificationWatcher(IDatabaseModificationWatcher inner, Action onInterrupted, Action afterLocking = null)
+        : IDatabaseModificationWatcher
+    {
+      public void BeforeModifyDatabases()
+      {
+        try
+        {
+          inner?.BeforeModifyDatabases();
+        }
+        catch (Java.Lang.InterruptedException)
+        {
+          onInterrupted();
+          throw;
+        }
+
+        try
+        {
+          afterLocking?.Invoke();
+        }
+        catch
+        {
+          inner?.AfterModifyDatabases();
+          throw;
+        }
+      }
+
+      public void AfterModifyDatabases()
+      {
+        inner?.AfterModifyDatabases();
+      }
+    }
+
     private void Run(int retriesLeft)
     {
       try
@@ -138,7 +184,7 @@ namespace keepass2android
                   {
                     Finish(true, _app.GetResourceString(UiStringKey.SynchronizedDatabaseSuccessfully));
                   }
-                }), _database, false, remoteData, _modificationWatcher);
+                }), _database, false, remoteData, new ModificationWatcher(_modificationWatcher, OnInterrupted));
             _saveDb.SetStatusLogger(StatusLogger);
             _saveDb.DoNotSetStatusLoggerMessage = true; //Keep "sync db" as main message
             _saveDb.SyncInBackground = false;
@@ -152,10 +198,22 @@ namespace keepass2android
           {
             //only the remote file was modified -> reload database.
             byte[] remoteBytes = remoteData.ToArray();
-            string localHash = cachingFileStorage.GetLocalVersionHash(ioc);
+            bool savedInTheMeantime = false;
+            //Replace the cache and the open database together, but only if nothing was saved since we compared them
+            var watcher = new ModificationWatcher(_modificationWatcher, OnInterrupted, () =>
+            {
+              savedInTheMeantime = !cachingFileStorage.SeedLocalCacheIfUnchanged(ioc, remoteBytes, baseVersionHash);
+              if (savedInTheMeantime)
+                throw new InvalidOperationException("The database was saved while it was loaded again.");
+            });
             var onFinished = new ActionOnOperationFinished(_app, (success, result, activity) =>
             {
-              if (!success)
+              if (savedInTheMeantime)
+              {
+                //the open database is still the one with the new change, so merge it
+                RunInWorkerThread(() => Retry(retriesLeft));
+              }
+              else if (!success)
               {
                 _database.SynchronizationRunning = false;
                 Finish(false, result);
@@ -166,9 +224,6 @@ namespace keepass2android
                 if (reloaded != null)
                   reloaded.OtherVersion = _database.OtherVersion;
 
-                //keep the cache if something was saved in the meantime. The next synchronization merges it.
-                if (cachingFileStorage.GetLocalVersionHash(ioc) == localHash)
-                  cachingFileStorage.SeedLocalCache(ioc, remoteBytes);
                 new Handler(Looper.MainLooper).Post(() =>
                             {
                               _database.UpdateGlobals();
@@ -183,7 +238,7 @@ namespace keepass2android
             //remoteData comes from the source file, so no further sync is required afterwards
             var _loadDb = new LoadDb(_app, ioc,
                 Task.FromResult(new PreloadedDatabaseData { Data = remoteData, RequiresSubsequentSync = false }),
-                _database.KpDatabase.MasterKey, null, onFinished, true, false, _modificationWatcher);
+                _database.KpDatabase.MasterKey, null, onFinished, true, false, watcher);
             _loadDb.SetStatusLogger(StatusLogger);
             _loadDb.DoNotSetStatusLoggerMessage = true; //Keep "sync db" as main message
             _loadDb.Run();
@@ -223,13 +278,13 @@ namespace keepass2android
       }
       catch (Java.Lang.InterruptedException e)
       {
-        _database.SynchronizationRunning = false;
+        OnInterrupted();
         Kp2aLog.LogUnexpectedError(e);
         //no Finish()
       }
       catch (Java.IO.InterruptedIOException e)
       {
-        _database.SynchronizationRunning = false;
+        OnInterrupted();
         Kp2aLog.LogUnexpectedError(e);
         //no Finish()
       }
@@ -304,11 +359,11 @@ namespace keepass2android
     }
 
     /// <summary>
-    /// Starts again after another device changed the source file. Nothing was uploaded then.
+    /// Starts again after the source file or the cache was changed. Nothing was uploaded then.
     /// </summary>
     private void Retry(int retriesLeft)
     {
-      Kp2aLog.Log("Source file changed during synchronization. Retries left: " + retriesLeft);
+      Kp2aLog.Log("Source file or cache changed during synchronization. Retries left: " + retriesLeft);
       if (retriesLeft > 0)
       {
         Run(retriesLeft - 1);

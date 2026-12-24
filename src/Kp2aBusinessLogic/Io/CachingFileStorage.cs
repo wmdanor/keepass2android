@@ -85,6 +85,12 @@ namespace keepass2android.Io
     private readonly string _cacheDir;
     private string _knownRemoteVersion;
 
+    /// <summary>
+    /// Protects the cached files and their versions, which belong together. Each operation has its own storage object,
+    /// so the lock is shared by all of them. Never hold it while accessing the source file.
+    /// </summary>
+    private static readonly object CacheLock = new object();
+
     public CachingFileStorage(IFileStorage cachedStorage, Context cacheDirContext, ICacheSupervisor cacheSupervisor)
     {
       _cachedStorage = new OfflineSwitchableFileStorage(cachedStorage);
@@ -114,15 +120,17 @@ namespace keepass2android.Io
 
     public void DeleteFile(IOConnectionInfo ioc)
     {
-      if (IsCached(ioc))
+      lock (CacheLock)
       {
-        File.Delete(CachedFilePath(ioc));
-        File.Delete(VersionFilePath(ioc));
-        File.Delete(BaseVersionFilePath(ioc));
-        File.Delete(OwnVersionFilePath(ioc));
         foreach (string unmergedCopy in GetUnmergedCopies(ioc))
           File.Delete(unmergedCopy);
         File.Delete(TemporaryCopyFilePath(ioc));
+        File.Delete(TemporaryCacheFilePath(ioc));
+        File.Delete(VersionFilePath(ioc));
+        File.Delete(BaseVersionFilePath(ioc));
+        File.Delete(OwnVersionFilePath(ioc));
+        //the paths of the others depend on it
+        File.Delete(CachedFilePath(ioc));
       }
 
       _cachedStorage.Delete(ioc);
@@ -141,9 +149,13 @@ namespace keepass2android.Io
 
     public bool IsCached(IOConnectionInfo ioc)
     {
-      bool result = File.Exists(CachedFilePath(ioc))
-          && File.Exists(VersionFilePath(ioc))
-          && File.Exists(BaseVersionFilePath(ioc));
+      bool result;
+      lock (CacheLock)
+      {
+        result = File.Exists(CachedFilePath(ioc))
+            && File.Exists(VersionFilePath(ioc))
+            && File.Exists(BaseVersionFilePath(ioc));
+      }
 
       Kp2aLog.Log(GetDisplayName(ioc) + " isCached = " + result);
 
@@ -209,14 +221,20 @@ namespace keepass2android.Io
       return CachedFilePath(ioc) + ".copying";
     }
 
+    private string TemporaryCacheFilePath(IOConnectionInfo ioc)
+    {
+      return CachedFilePath(ioc) + ".writing";
+    }
+
     /// <summary>
-    /// Paths of versions of this device which still have to be merged, see KeepUnmergedCopy.
+    /// Paths of versions of this device which still have to be merged, the oldest one first. See KeepUnmergedCopy.
     /// The files have to be deleted after merging them.
     /// </summary>
     public string[] GetUnmergedCopies(IOConnectionInfo ioc)
     {
       string prefix = Path.GetFileName(UnmergedCopyFilePath(ioc, 0)).TrimEnd('0');
-      return Directory.EnumerateFiles(Path.GetDirectoryName(CachedFilePath(ioc)), prefix + "*").ToArray();
+      return Directory.EnumerateFiles(Path.GetDirectoryName(CachedFilePath(ioc)), prefix + "*")
+        .OrderBy(path => path.Length).ThenBy(path => path, StringComparer.Ordinal).ToArray();
     }
 
     /// <summary>
@@ -225,14 +243,19 @@ namespace keepass2android.Io
     /// </summary>
     public void KeepUnmergedCopy(IOConnectionInfo ioc, Action<Stream> write)
     {
-      int number = 0;
-      while (File.Exists(UnmergedCopyFilePath(ioc, number)))
-        number++;
-      //rename at the end, so that there is never an incomplete copy
-      string temporaryPath = TemporaryCopyFilePath(ioc);
-      using (Stream stream = File.Create(temporaryPath))
-        write(stream);
-      File.Move(temporaryPath, UnmergedCopyFilePath(ioc, number));
+      //encrypting a database takes a moment, so do that before taking the lock
+      MemoryStream data = new MemoryStream();
+      write(data);
+      lock (CacheLock)
+      {
+        int number = 0;
+        while (File.Exists(UnmergedCopyFilePath(ioc, number)))
+          number++;
+        //rename at the end, so that there is never an incomplete copy
+        string temporaryPath = TemporaryCopyFilePath(ioc);
+        File.WriteAllBytes(temporaryPath, data.ToArray());
+        File.Move(temporaryPath, UnmergedCopyFilePath(ioc, number));
+      }
     }
 
     /// <summary>
@@ -241,15 +264,18 @@ namespace keepass2android.Io
     /// </summary>
     public void ReplaceCacheAndKeepOwnVersion(IOConnectionInfo ioc, byte[] kdbxBytes)
     {
-      if (HasLocalChanges(ioc) || HasOwnVersion(ioc))
+      lock (CacheLock)
       {
-        KeepUnmergedCopy(ioc, stream =>
+        if (HasLocalChanges(ioc) || HasOwnVersion(ioc))
         {
-          using (Stream cache = File.OpenRead(CachedFilePath(ioc)))
-            cache.CopyTo(stream);
-        });
+          KeepUnmergedCopy(ioc, stream =>
+          {
+            using (Stream cache = File.OpenRead(CachedFilePath(ioc)))
+              cache.CopyTo(stream);
+          });
+        }
+        SeedLocalCache(ioc, kdbxBytes);
       }
-      SeedLocalCache(ioc, kdbxBytes);
     }
 
     /// <summary>
@@ -260,11 +286,12 @@ namespace keepass2android.Io
 
     /// <summary>
     /// Writes the cache and its version, and returns the new version. The cache is never incomplete, and it always
-    /// counts as changed if the app is stopped in between.
+    /// counts as changed if the app is stopped in between. Only call this while holding CacheLock, because the
+    /// temporary file has a fixed name, so that the next call replaces a leftover.
     /// </summary>
     private string ReplaceCache(IOConnectionInfo ioc, byte[] data)
     {
-      string temporaryPath = CachedFilePath(ioc) + ".writing";
+      string temporaryPath = TemporaryCacheFilePath(ioc);
       File.WriteAllBytes(temporaryPath, data);
       string hash = MemUtil.ByteArrayToHexString(SHA256.HashData(data));
       File.WriteAllText(VersionFilePath(ioc), hash);
@@ -282,9 +309,50 @@ namespace keepass2android.Io
       if (kdbxBytes == null || kdbxBytes.Length == 0)
         throw new ArgumentException("Seed database bytes cannot be empty.", nameof(kdbxBytes));
 
-      string hash = ReplaceCache(ioc, kdbxBytes);
-      File.WriteAllText(BaseVersionFilePath(ioc), hash);
-      File.Delete(OwnVersionFilePath(ioc));
+      FillCacheFromRemote(ioc, kdbxBytes);
+    }
+
+    /// <summary>
+    /// Like SeedLocalCache, but keeps the cache if it is not the expected version anymore, because another operation
+    /// saved something in the meantime.
+    /// </summary>
+    /// <returns>false if the cache was kept</returns>
+    public bool SeedLocalCacheIfUnchanged(IOConnectionInfo ioc, byte[] kdbxBytes, string expectedLocalHash)
+    {
+      lock (CacheLock)
+      {
+        if (GetLocalVersionHash(ioc) != expectedLocalHash)
+          return false;
+        SeedLocalCache(ioc, kdbxBytes);
+        return true;
+      }
+    }
+
+    private string FillCacheFromRemote(IOConnectionInfo ioc, byte[] data)
+    {
+      lock (CacheLock)
+      {
+        string hash = ReplaceCache(ioc, data);
+        File.WriteAllText(BaseVersionFilePath(ioc), hash);
+        File.Delete(OwnVersionFilePath(ioc));
+        return hash;
+      }
+    }
+
+    /// <summary>
+    /// Returns the cached data and its hash
+    /// </summary>
+    private byte[] ReadCache(IOConnectionInfo ioc, out string hash)
+    {
+      lock (CacheLock)
+      {
+        byte[] data = File.ReadAllBytes(CachedFilePath(ioc));
+        hash = MemUtil.ByteArrayToHexString(SHA256.HashData(data));
+        //The app was stopped after writing the version of data which never got into the cache, see ReplaceCache
+        if (GetLocalVersionHash(ioc) != hash)
+          File.WriteAllText(VersionFilePath(ioc), hash);
+        return data;
+      }
     }
 
     public Stream OpenFileForRead(IOConnectionInfo ioc)
@@ -305,8 +373,7 @@ namespace keepass2android.Io
 #endif
       try
       {
-        if (!IsCached(ioc)
-            || GetLocalVersionHash(ioc) == GetBaseVersionHash(ioc))
+        if (!HasLocalChanges(ioc))
         {
           Kp2aLog.Log("CFS: OpenWhenNoLocalChanges");
           //reads the source file and updates the cache from it, so cache and source are in sync
@@ -348,9 +415,9 @@ namespace keepass2android.Io
       {
         Kp2aLog.Log("CFS: No changes in remote");
         //no changes in remote file -> upload
-        using (Stream localData = File.OpenRead(CachedFilePath(ioc)))
+        using (Stream localData = new MemoryStream(ReadCache(ioc, out string localHash)))
         {
-          if (TryUpdateRemoteFile(localData, ioc, true, GetLocalVersionHash(ioc), hash))
+          if (TryUpdateRemoteFile(localData, ioc, true, localHash, hash))
           {
             _cacheSupervisor.UpdatedRemoteFileOnLoad(ioc);
             Kp2aLog.Log("CFS: Updated remote file");
@@ -448,11 +515,14 @@ namespace keepass2android.Io
 
     /// <summary>
     /// copies the file in ioc to the local cache. Updates the cache version files and returns the new file hash.
+    /// If something is saved to the cache during the download, the cache is kept.
     /// </summary>
     protected string UpdateCacheFromRemote(IOConnectionInfo ioc, string cachedFilePath)
     {
       //note: we might use the file version to check if it's already in the cache and if copying is required. 
       //However, this is safer.
+
+      string previousVersion = GetLocalVersionHashOrNull(ioc);
 
       //read everything first, so that a broken connection does not damage the cache
       MemoryStream data = new MemoryStream();
@@ -461,10 +531,16 @@ namespace keepass2android.Io
         MemUtil.CopyStream(remoteFile, data);
       }
 
-      string fileHash = ReplaceCache(ioc, data.ToArray());
-      File.WriteAllText(BaseVersionFilePath(ioc), fileHash);
-      File.Delete(OwnVersionFilePath(ioc));
-      return fileHash;
+      lock (CacheLock)
+      {
+        if (GetLocalVersionHashOrNull(ioc) != previousVersion)
+        {
+          Kp2aLog.Log("CFS: Cache was changed during the download");
+          CacheDiffersFromRemoteAfterLastRead = true;
+          return MemUtil.ByteArrayToHexString(SHA256.HashData(data.ToArray()));
+        }
+        return FillCacheFromRemote(ioc, data.ToArray());
+      }
     }
 
     /// <summary>
@@ -486,7 +562,8 @@ namespace keepass2android.Io
     {
       if (_knownRemoteVersion != null)
         return _knownRemoteVersion;
-      return File.Exists(BaseVersionFilePath(ioc)) ? GetBaseVersionHash(ioc) : null;
+      lock (CacheLock)
+        return File.Exists(BaseVersionFilePath(ioc)) ? GetBaseVersionHash(ioc) : null;
     }
 
     private bool TryUpdateRemoteFile(Stream cachedData, IOConnectionInfo ioc, bool useFileTransaction, string hash, string expectedRemoteHash)
@@ -545,15 +622,16 @@ namespace keepass2android.Io
         remoteTrans.CommitWrite();
       }
       //success. Update base-version of cache. The local version may be a newer one which was saved in the meantime.
-      File.WriteAllText(BaseVersionFilePath(ioc), hash);
+      lock (CacheLock)
+        File.WriteAllText(BaseVersionFilePath(ioc), hash);
     }
 
     /// <param name="expectedRemoteHash">see above</param>
     public void UpdateRemoteFile(IOConnectionInfo ioc, bool useFileTransaction, string expectedRemoteHash)
     {
-      using (Stream cachedData = File.OpenRead(CachedFilePath(ioc)))
+      using (Stream cachedData = new MemoryStream(ReadCache(ioc, out string hash)))
       {
-        UpdateRemoteFile(cachedData, ioc, useFileTransaction, GetLocalVersionHash(ioc), expectedRemoteHash);
+        UpdateRemoteFile(cachedData, ioc, useFileTransaction, hash, expectedRemoteHash);
       }
 
     }
@@ -610,9 +688,12 @@ namespace keepass2android.Io
 
         byte[] output = _memoryStream.ToArray();
 
-        File.WriteAllText(_cachingFileStorage.OwnVersionFilePath(_ioc), "");
-
-        string hash = _cachingFileStorage.ReplaceCache(_ioc, output);
+        string hash;
+        lock (CacheLock)
+        {
+          File.WriteAllText(_cachingFileStorage.OwnVersionFilePath(_ioc), "");
+          hash = _cachingFileStorage.ReplaceCache(_ioc, output);
+        }
         //create another memory stream which is open for reading again
         MemoryStream openMemStream = new MemoryStream(output);
         //update file on remote. Where the storage supports it, this does not overwrite changes there.
@@ -792,21 +873,35 @@ namespace keepass2android.Io
 
     public string GetBaseVersionHash(IOConnectionInfo ioc)
     {
-      string hash = File.ReadAllText(BaseVersionFilePath(ioc));
+      string hash;
+      lock (CacheLock)
+        hash = File.ReadAllText(BaseVersionFilePath(ioc));
       Kp2aLog.Log(GetDisplayName(ioc) + " baseVersionHash = " + hash);
       return hash;
     }
     public string GetLocalVersionHash(IOConnectionInfo ioc)
     {
-      string hash = File.ReadAllText(VersionFilePath(ioc));
+      string hash;
+      lock (CacheLock)
+        hash = File.ReadAllText(VersionFilePath(ioc));
 
       Kp2aLog.Log(GetDisplayName(ioc) + " localVersionHash = " + hash);
       return hash;
     }
+
+    private string GetLocalVersionHashOrNull(IOConnectionInfo ioc)
+    {
+      lock (CacheLock)
+        return File.Exists(VersionFilePath(ioc)) ? GetLocalVersionHash(ioc) : null;
+    }
+
     public bool HasLocalChanges(IOConnectionInfo ioc)
     {
-      return IsCached(ioc)
-             && GetLocalVersionHash(ioc) != GetBaseVersionHash(ioc);
+      lock (CacheLock)
+      {
+        return IsCached(ioc)
+               && GetLocalVersionHash(ioc) != GetBaseVersionHash(ioc);
+      }
     }
 
     public Stream OpenRemoteForReadIfAvailable(IOConnectionInfo ioc)

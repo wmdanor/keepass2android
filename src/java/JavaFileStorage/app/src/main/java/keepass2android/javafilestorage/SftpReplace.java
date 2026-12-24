@@ -131,7 +131,8 @@ final class SftpReplace {
 			return;
 		}
 		try {
-			c.chmod(oldAttrs.getPermissions() & 07777, tmpPath);
+			// Without setuid, setgid and sticky, which make no sense for a database
+			c.chmod(oldAttrs.getPermissions() & 0777, tmpPath);
 		} catch (SftpException e) {
 			// Some servers don't support permissions. The upload itself is fine.
 		}

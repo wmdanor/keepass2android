@@ -67,7 +67,7 @@ namespace Kp2aModern.Tests
       {
         result = (success, message);
         done.Set();
-      }), null!).Run();
+      }), new BackgroundDatabaseModificationLocker(_app)).Run();
       Assert.True(done.Wait(TimeSpan.FromSeconds(10)), "The synchronization did not finish");
       return result;
     }
@@ -554,6 +554,130 @@ namespace Kp2aModern.Tests
       Assert.False(_app.Storage().HasLocalChanges(_app.Database.Ioc));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EditSavedDuringAReloadIsMerged(bool uploaded)
+    {
+      _server.Content = Text("from desktop", "shared");
+      Database open = _app.Database;
+      _app.BeforeReplacingDatabase = () =>
+      {
+        _app.BeforeReplacingDatabase = () => { };
+        if (!uploaded)
+        {
+          EditOffline("from phone");
+          return;
+        }
+        // The user decided to overwrite the version on the server
+        open.Lines.Add("from phone");
+        var storage = _app.Storage();
+        storage.SetKnownRemoteVersion(Convert.ToHexString(SHA256.HashData(_server.Content!)));
+        open.SaveData(storage);
+      };
+
+      Assert.True(Sync().Success);
+      Assert.Same(open, _app.Database);
+      Assert.Contains("from phone", _app.Database.Lines);
+      Assert.Equal(_app.Database.Lines, OnServer);
+      Assert.Equal(!uploaded, OnServer.Contains("from desktop"));
+      Assert.False(_app.Storage().HasLocalChanges(_app.Database.Ioc));
+      Assert.False(_app.Database.SynchronizationRunning);
+      Assert.False(_app.DatabasesBackgroundModificationLock.IsWriteLockHeld);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void InterruptedSyncModifiesNothing(bool hasLocalChanges)
+    {
+      if (hasLocalChanges)
+        EditOffline("from phone");
+      _server.Content = Text("from desktop", "shared");
+      Database open = _app.Database;
+      var lines = open.Lines.ToArray();
+      string version = _app.Storage().GetLocalVersionHash(open.Ioc);
+      open.OtherVersion.EnterMasterKey(new CompositeKey("other"));
+
+      // Another operation starts, although nothing holds the lock
+      Java.Lang.Thread.InterruptCurrent();
+      new SynchronizeCachedDatabase(_app, open, new ActionOnOperationFinished(_app, (_, _, _) =>
+        Assert.Fail("An interrupted operation does not finish")), new BackgroundDatabaseModificationLocker(_app)).Run();
+
+      Assert.Same(open, _app.Database);
+      Assert.Equal(lines, open.Lines);
+      Assert.Equal(version, _app.Storage().GetLocalVersionHash(open.Ioc));
+      Assert.Equal(new[] { "from desktop", "shared" }, OnServer);
+      Assert.False(open.SynchronizationRunning);
+      Assert.False(open.OtherVersion.IsMasterKeyEntered);
+      Assert.False(_app.DatabasesBackgroundModificationLock.IsWriteLockHeld);
+
+      Assert.True(Sync().Success);
+      Assert.Contains("from desktop", _app.Database.Lines);
+      Assert.Equal(_app.Database.Lines, OnServer);
+    }
+
+    [Fact]
+    public void SlowDownloadDoesNotReplaceANewerSave()
+    {
+      _server.Content = Text("from desktop", "shared");
+      _server.BeforeRead = () =>
+      {
+        _server.BeforeRead = () => { };
+        EditOffline("from phone");
+      };
+      var storage = _app.Storage();
+      using (var reader = new StreamReader(storage.OpenFileForRead(_app.Database.Ioc)))
+        Assert.Equal("from phone\nshared", reader.ReadToEnd());
+      Assert.True(storage.CacheDiffersFromRemoteAfterLastRead);
+
+      Assert.True(Sync().Success);
+      Assert.Equal(new[] { "from desktop", "from phone", "shared" }, OnServer);
+    }
+
+    [Fact]
+    public void SavesAtTheSameTimeKeepTheCacheAndItsVersionTogether()
+    {
+      string cache = Directory.GetFiles(_folder, "*.cache", SearchOption.AllDirectories).Single();
+      var ioc = _app.Database.Ioc;
+      Parallel.For(0, 400, new ParallelOptions { MaxDegreeOfParallelism = 8 }, i =>
+      {
+        var storage = _app.Storage();
+        storage.IsOffline = true;
+        byte[] data = Encoding.UTF8.GetBytes(new string((char)('a' + i % 26), 1000 + i * 100));
+        if (i % 4 == 0)
+        {
+          storage.SeedLocalCache(ioc, data);
+        }
+        else
+        {
+          using var transaction = storage.OpenWriteTransaction(ioc, true);
+          transaction.OpenFile().Write(data);
+          transaction.CommitWrite();
+        }
+        storage.HasLocalChanges(ioc);
+      });
+
+      Assert.Equal(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(cache))),
+        _app.Storage().GetLocalVersionHash(ioc));
+      Assert.False(File.Exists(cache + ".writing"));
+    }
+
+    [Fact]
+    public void DeletingTheFileAlsoDeletesLeftovers()
+    {
+      string cache = Directory.GetFiles(_folder, "*.cache", SearchOption.AllDirectories).Single();
+      foreach (string suffix in new[] { ".unmerged10", ".unmerged2", ".copying", ".writing" })
+        File.WriteAllText(cache + suffix, "x");
+      Assert.Equal(new[] { cache + ".unmerged2", cache + ".unmerged10" },
+        _app.Storage().GetUnmergedCopies(_app.Database.Ioc));
+
+      File.Delete(cache + ".baseversion");
+      _app.Storage().DeleteFile(_app.Database.Ioc);
+      Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(cache)!));
+      Assert.Null(_server.Content);
+    }
+
     [Fact]
     public void BrokenDownloadLeavesACompleteCache()
     {
@@ -594,6 +718,8 @@ namespace Kp2aModern.Tests
       File.WriteAllBytes(cache, Text("shared"));
       Assert.True(_app.Storage().HasLocalChanges(_app.Database.Ioc));
       Assert.True(Unlock("").Success);
+      // The version belongs to the cache again
+      Assert.False(_app.Storage().HasLocalChanges(_app.Database.Ioc));
       Assert.True(Sync().Success);
       Assert.Equal(new[] { "shared" }, OnServer);
       _server.Content = Text("from desktop", "shared");
@@ -661,11 +787,24 @@ namespace Kp2aModern.Tests
         IDatabaseFormat format, bool makeCurrent, IDatabaseModificationWatcher watcher)
       {
         var opened = Database.Open(data, key);
-        return Database = new Database
+        BeforeReplacingDatabase();
+        watcher.BeforeModifyDatabases();
+        try
         {
-          Ioc = ioc, Lines = opened.Lines, MasterKey = key, MasterKeyChanged = opened.MasterKeyChanged
-        };
+          return Database = new Database
+          {
+            Ioc = ioc, Lines = opened.Lines, MasterKey = key, MasterKeyChanged = opened.MasterKeyChanged
+          };
+        }
+        finally
+        {
+          watcher.AfterModifyDatabases();
+        }
       }
+
+      public Action BeforeReplacingDatabase { get; set; } = () => { };
+      public ReaderWriterLockSlim DatabasesBackgroundModificationLock { get; } =
+        new ReaderWriterLockSlim(LockRecursionPolicy.SupportsRecursion);
 
       public void CloseDatabase(Database database) => IsLocked = true;
 
@@ -722,6 +861,7 @@ namespace Kp2aModern.Tests
       public byte[]? Content { get; set; }
       public Action BeforeReplace { get; set; } = () => { };
       public bool BreaksWhileReading { get; set; }
+      public Action BeforeRead { get; set; } = () => { };
 
       public static Server Create() => (Server)(object)Create<IServerStorage, Server>();
 
@@ -731,7 +871,11 @@ namespace Kp2aModern.Tests
         {
           case nameof(IFileStorage.OpenFileForRead):
             byte[] data = Content ?? throw new FileNotFoundException();
+            BeforeRead();
             return BreaksWhileReading ? new BrokenStream(data[..3]) : new MemoryStream(data);
+          case nameof(IFileStorage.Delete):
+            Content = null;
+            return null;
           case nameof(IFileStorage.GetFileExtension):
             return "kdbx";
           case nameof(IFileStorage.GetDisplayName):

@@ -72,12 +72,14 @@ namespace keepass2android.modern
 
     private static void ShowWholeMessage(Context? context, string text)
     {
-      if (context is Activity { IsFinishing: false } activity)
+      if (context is Activity { IsFinishing: false, IsDestroyed: false } activity)
       {
-        new MaterialAlertDialogBuilder(activity)
+        var dialog = new MaterialAlertDialogBuilder(activity)
             .SetMessage(text)!
             .SetPositiveButton(Resource.String.menu_close, (IDialogInterfaceOnClickListener?)null)!
-            .Show();
+            .Create();
+        Util.MakeSecureDialog(dialog, activity);
+        dialog.Show();
       }
     }
   }

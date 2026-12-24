@@ -240,6 +240,18 @@ namespace KeePassLibTests
       Assert.Equal(contained, Find(_phone, _entry) == null);
     }
 
+    [Theory]
+    [InlineData(1, -1)]
+    [InlineData(-1, 1)]
+    public void LatestOfSeveralDeletionsCounts(int first, int second)
+    {
+      var desktop = Copy(_phone);
+      desktop.RootGroup.Entries.Remove(Find(desktop, _entry));
+      foreach (int minute in new[] { first, second })
+        desktop.DeletedObjects.Add(new PwDeletedObject(_entry.Uuid, Start.AddMinutes(minute)));
+      Assert.True(DatabaseComparison.ContainsAllChanges(desktop, _phone));
+    }
+
     [Fact]
     public void OverwrittenDeletionDoesNotCount()
     {
