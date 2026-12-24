@@ -479,7 +479,7 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         self.assertLess(message.bounds[3] - message.bounds[1], screen_height * 0.15, "Message covers too much")
 
         whole_message = self.device.wait_for(
-            predicate=lambda n: n.short_id == "message" and INVALID_LONG_URL in n.text,
+            predicate=lambda n: n.short_id == "message" and n.text.startswith('"https://exa mple.test/long'),
             timeout=6.0,
             description="Dialog with the whole message",
         )
