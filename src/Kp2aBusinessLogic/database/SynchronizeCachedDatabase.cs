@@ -40,9 +40,6 @@ namespace keepass2android
     //a device which can't replace the file in one step makes it disappear for a moment
     private static readonly TimeSpan MissingFileRetryDelay = TimeSpan.FromSeconds(3);
 
-    //the user does not want to enter the old password now
-    private bool _keepUnmergedCopy;
-
     public SynchronizeCachedDatabase(IKp2aApp app, Database database, OnOperationFinishedHandler operationFinishedHandler, IDatabaseModificationWatcher modificationWatcher)
         : base(app, operationFinishedHandler)
     {
@@ -71,9 +68,10 @@ namespace keepass2android
         StatusLogger.UpdateMessage(UiStringKey.SynchronizingCachedDatabase);
         CachingFileStorage cachingFileStorage = (CachingFileStorage)fileStorage;
 
-        string unmergedCopy = _keepUnmergedCopy ? null : cachingFileStorage.GetUnmergedCopy(ioc);
-        if (unmergedCopy != null && !MergeUnmergedCopy(unmergedCopy, ioc, retriesLeft))
-          return;
+        _database.OtherVersion.Unreadable = UnreadableVersion.None;
+        while (MergeUnmergedCopy(cachingFileStorage, ioc))
+        {
+        }
 
         //download file from remote location and calculate hash:
         StatusLogger.UpdateSubMessage(_app.GetResourceString(UiStringKey.DownloadingRemoteFile));
@@ -98,23 +96,21 @@ namespace keepass2android
         if (baseVersionHash != hash)
         {
           //remote file is modified
-          bool hasOwnChanges = cachingFileStorage.HasLocalChanges(ioc) || cachingFileStorage.HasOwnVersion(ioc);
-          bool containsOwnVersion;
+          bool needsMerge;
           try
           {
-            containsOwnVersion = _database.IsContainedIn(new MemoryStream(remoteData.ToArray()));
-            Kp2aLog.Log("Source file contains the version of this device: " + containsOwnVersion);
+            needsMerge = _database.NeedsMergeWith(new MemoryStream(remoteData.ToArray()), cachingFileStorage.HasOwnVersion(ioc));
           }
           catch (InvalidCompositeKeyException)
           {
-            //only this device could have changed the master password later, and then it has its own version
-            AskForChangedMasterPassword(remoteData.ToArray(),
-                hasOwnChanges ? AdoptMasterKey.UnlessOlder : AdoptMasterKey.Always, retriesLeft, "");
+            //the app asks for the password afterwards and synchronizes again
+            _database.OtherVersion.Unreadable = UnreadableVersion.SourceFile;
+            _database.SynchronizationRunning = false;
+            Finish(false, _app.GetResourceString(UiStringKey.master_password_changed_not_synchronized));
             return;
           }
 
-          if (cachingFileStorage.HasLocalChanges(ioc)
-              || (cachingFileStorage.HasOwnVersion(ioc) && !containsOwnVersion))
+          if (cachingFileStorage.HasLocalChanges(ioc) || needsMerge)
           {
             //conflict! need to merge
             //This includes that another device replaced our last upload without having seen it.
@@ -159,6 +155,10 @@ namespace keepass2android
               }
               else
               {
+                Database reloaded = _app.OpenDatabases.FirstOrDefault(db => db.Ioc.IsSameFileAs(ioc));
+                if (reloaded != null)
+                  reloaded.OtherVersion = _database.OtherVersion;
+
                 //keep the cache if something was saved in the meantime. The next synchronization merges it.
                 if (cachingFileStorage.GetLocalVersionHash(ioc) == localHash)
                   cachingFileStorage.SeedLocalCache(ioc, remoteBytes);
@@ -236,21 +236,24 @@ namespace keepass2android
 
     /// <summary>
     /// Adds the changes of this device which were set aside when the database was opened with a master password that
-    /// was changed on another device.
+    /// was changed on another device. If that needs the old password, everything else is still synchronized.
     /// </summary>
-    /// <returns>false if the user has to enter the old password. The synchronization continues afterwards.</returns>
-    private bool MergeUnmergedCopy(string path, IOConnectionInfo ioc, int retriesLeft)
+    /// <returns>true if a copy was merged. There may be another one then.</returns>
+    private bool MergeUnmergedCopy(CachingFileStorage cachingFileStorage, IOConnectionInfo ioc)
     {
-      byte[] copy = File.ReadAllBytes(path);
-      bool changed;
+      string path = cachingFileStorage.GetUnmergedCopy(ioc);
+      if (path == null)
+        return false;
+
       _modificationWatcher?.BeforeModifyDatabases();
       try
       {
-        changed = _database.MergeOtherVersion(new MemoryStream(copy));
+        _database.MergeOtherVersion(new MemoryStream(File.ReadAllBytes(path)));
       }
-      catch (InvalidCompositeKeyException)
+      catch (Exception e)
       {
-        AskForOldMasterPassword(path, copy, retriesLeft, "");
+        Kp2aLog.Log("Could not open the unmerged copy: " + e.Message);
+        _database.OtherVersion.Unreadable = UnreadableVersion.UnmergedCopy;
         return false;
       }
       finally
@@ -258,84 +261,18 @@ namespace keepass2android
         _modificationWatcher?.AfterModifyDatabases();
       }
 
-      if (changed)
-      {
-        //only to the cache, like a change which was made offline. The synchronization uploads or merges it.
-        var offlineStorage = (CachingFileStorage)_app.GetFileStorage(ioc);
-        offlineStorage.IsOffline = true;
-        offlineStorage.WarnWhenSaveToRemoteFails = false;
-        _database.SaveData(offlineStorage);
-        new Handler(Looper.MainLooper).Post(() =>
-        {
-          _database.UpdateGlobals();
-          _app.MarkAllGroupsAsDirty();
-        });
-      }
+      //only to the cache, like a change which was made offline. The synchronization uploads or merges it.
+      var offlineStorage = (CachingFileStorage)_app.GetFileStorage(ioc);
+      offlineStorage.IsOffline = true;
+      offlineStorage.WarnWhenSaveToRemoteFails = false;
+      _database.SaveData(offlineStorage);
       File.Delete(path);
-      return true;
-    }
-
-    private void AskForOldMasterPassword(string path, byte[] copy, int retriesLeft, string hint)
-    {
-      _app.AskPassword(UiStringKey.old_master_password_title,
-          hint + _app.GetResourceString(UiStringKey.old_master_password_message),
-          password => ContinueInWorkerThread(() =>
-          {
-            if (_database.TryPasswordOfOtherVersion(password, copy, AdoptMasterKey.Never))
-              Run(retriesLeft);
-            else
-              AskForOldMasterPassword(path, copy, retriesLeft, WrongPasswordHint);
-          }),
-          UiStringKey.old_master_password_discard,
-          () => ContinueInWorkerThread(() =>
-          {
-            File.Delete(path);
-            Run(retriesLeft);
-          }),
-          () => ContinueInWorkerThread(() =>
-          {
-            //asks again the next time
-            _keepUnmergedCopy = true;
-            Run(retriesLeft);
-          }));
-    }
-
-    private void AskForChangedMasterPassword(byte[] remoteData, AdoptMasterKey adopt, int retriesLeft, string hint)
-    {
-      _app.AskPassword(UiStringKey.master_password_changed_title,
-          hint + _app.GetResourceString(UiStringKey.master_password_changed_message),
-          password => ContinueInWorkerThread(() =>
-          {
-            if (_database.TryPasswordOfOtherVersion(password, remoteData, adopt))
-              Run(retriesLeft);
-            else
-              AskForChangedMasterPassword(remoteData, adopt, retriesLeft, WrongPasswordHint);
-          }),
-          null, null,
-          () => ContinueInWorkerThread(() =>
-          {
-            _database.SynchronizationRunning = false;
-            Finish(false, _app.GetResourceString(UiStringKey.master_password_changed_not_synchronized));
-          }));
-    }
-
-    private string WrongPasswordHint => _app.GetResourceString(UiStringKey.other_master_password_wrong) + "\n\n";
-
-    /// <summary>
-    /// Continues after the user answered. The database may have been closed in the meantime.
-    /// </summary>
-    private void ContinueInWorkerThread(Action action)
-    {
-      RunInWorkerThread(() =>
+      new Handler(Looper.MainLooper).Post(() =>
       {
-        if (_app.OpenDatabases.Contains(_database))
-        {
-          action();
-          return;
-        }
-        _database.SynchronizationRunning = false;
-        Finish(false);
+        _database.UpdateGlobals();
+        _app.MarkAllGroupsAsDirty();
       });
+      return true;
     }
 
     private static MemoryStream GetRemoteDataAndHash(CachingFileStorage cachingFileStorage, IOConnectionInfo ioc, out string hash)
@@ -369,6 +306,13 @@ namespace keepass2android
 
     private void AskToRestoreRemoteFile(CachingFileStorage cachingFileStorage, IOConnectionInfo ioc, int retriesLeft)
     {
+      if (!_app.OpenDatabases.Any(db => db.Ioc.IsSameFileAs(ioc)))
+      {
+        //locked in the meantime
+        _database.SynchronizationRunning = false;
+        Finish(false, _app.GetResourceString(UiStringKey.source_file_missing_not_restored));
+        return;
+      }
       _app.AskYesNoCancel(UiStringKey.source_file_missing_title, UiStringKey.source_file_missing_message,
           UiStringKey.source_file_missing_restore,
           UiStringKey.no,
@@ -389,12 +333,13 @@ namespace keepass2android
             _database.LastSyncTime = DateTime.Now;
             Finish(true, _app.GetResourceString(UiStringKey.SynchronizedDatabaseSuccessfully));
           }),
+          null,
+          //also called if the app is locked before the user answers
           (sender, args) =>
           {
             _database.SynchronizationRunning = false;
             Finish(false, _app.GetResourceString(UiStringKey.source_file_missing_not_restored));
-          },
-          null);
+          });
     }
 
     private void RunInWorkerThread(Action action)

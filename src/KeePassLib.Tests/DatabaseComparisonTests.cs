@@ -115,6 +115,25 @@ namespace KeePassLibTests
       return result;
     }
 
+    [Theory]
+    [InlineData(-1, false)]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    public void MasterKeyWhichWasSetLastIsKept(int minutes, bool isTakenOver)
+    {
+      PwDatabase desktop = Copy(_phone);
+      desktop.MasterKey = MasterKeyUtil.WithPassword(_phone.MasterKey, "new");
+      // The same moment in another kind of time
+      DateTime utc = new DateTime(2026, 7, 1, 12, 0, 0, DateTimeKind.Utc);
+      _phone.MasterKeyChanged = utc;
+      desktop.MasterKeyChanged = utc.AddMinutes(minutes).ToLocalTime();
+      CompositeKey own = _phone.MasterKey;
+
+      MasterKeyUtil.Merge(_phone, desktop);
+      Assert.Same(isTakenOver ? desktop.MasterKey : own, _phone.MasterKey);
+      Assert.Equal(utc.AddMinutes(isTakenOver ? minutes : 0), _phone.MasterKeyChanged.ToUniversalTime());
+    }
+
     [Fact]
     public void SameVersionIsContained()
     {

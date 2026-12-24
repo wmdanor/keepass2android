@@ -366,10 +366,11 @@
     <string name="source_file_missing_not_restored">Not synchronized: the database is not on the server.</string>
     <string name="source_file_keeps_changing">Another device keeps changing the database. Your changes are saved on this device. Synchronize again to upload them.</string>
     <string name="master_password_changed_title">Different master password</string>
-    <string name="master_password_changed_message">The master password of this database was changed on another device. Enter the master password used there to synchronize. The newer of the two passwords is kept.</string>
-    <string name="master_password_changed_not_synchronized">Not synchronized: the master password was changed on another device.</string>
+    <string name="master_password_changed_message">The database on the server has another master password. It was probably changed on another device. Enter that password to synchronize. The password that was set last is kept.</string>
+    <string name="master_password_changed_wrong">This password does not open the database on the server. If the key file or hardware key was changed too, cancel, set the same master key in this app, and synchronize again.</string>
+    <string name="master_password_changed_not_synchronized">Not synchronized: the database on the server has another master password.</string>
     <string name="old_master_password_title">Changes with the old password</string>
-    <string name="old_master_password_message">This device has a copy of the database with the old master password, which may contain changes that are missing in the new version. Enter the old password to add them.</string>
-    <string name="old_master_password_discard">Delete the copy</string>
-    <string name="other_master_password_wrong">This password is not correct. Try again.</string>
+    <string name="old_master_password_message">This device has a copy of the database with the old master password. It may contain changes that are missing in the new version. Enter the old password to add them.</string>
+    <string name="old_master_password_wrong">This password does not open the copy. If it needs another key file or hardware key, or if it is damaged, it cannot be added. You can keep it or delete it.</string>
+    <string name="old_master_password_delete">Delete the copy</string>
 </resources>

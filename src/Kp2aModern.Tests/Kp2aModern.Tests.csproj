@@ -23,6 +23,7 @@
     <Compile Include="..\Kp2aBusinessLogic\Io\IFileStorage.cs" Link="Sync\IFileStorage.cs" />
     <Compile Include="..\Kp2aBusinessLogic\Io\OfflineSwitchableFileStorage.cs" Link="Sync\OfflineSwitchableFileStorage.cs" />
     <Compile Include="..\Kp2aBusinessLogic\UiStringKey.cs" Link="Sync\UiStringKey.cs" />
+    <Compile Include="..\Kp2aBusinessLogic\database\OtherVersionState.cs" Link="Sync\OtherVersionState.cs" />
     <Compile Include="..\Kp2aBusinessLogic\database\SynchronizeCachedDatabase.cs" Link="Sync\SynchronizeCachedDatabase.cs" />
     <Compile Include="..\Kp2aBusinessLogic\database\edit\LoadDB.cs" Link="Sync\LoadDB.cs" />
     <Compile Include="..\Kp2aBusinessLogic\database\edit\OperationWithFinishHandler.cs" Link="Sync\OperationWithFinishHandler.cs" />

@@ -13,20 +13,12 @@
 //   You should have received a copy of the GNU General Public License
 //   along with Keepass2Android.  If not, see <http://www.gnu.org/licenses/>.
 
+using KeePassLib;
 using KeePassLib.Keys;
+using KeePassLib.Utility;
 
 namespace keepass2android
 {
-  /// <summary>
-  /// Whether a database gets the different master key of another version
-  /// </summary>
-  public enum AdoptMasterKey
-  {
-    Never,
-    UnlessOlder,
-    Always
-  }
-
   public static class MasterKeyUtil
   {
     /// <summary>
@@ -44,6 +36,21 @@ namespace keepass2android
           result.AddUserKey(userKey);
       }
       return result;
+    }
+
+    /// <summary>
+    /// Merges another version of a database into it. If both have different master keys, the one which was set last
+    /// is used from now on.
+    /// </summary>
+    public static void Merge(PwDatabase own, PwDatabase other)
+    {
+      own.MergeIn(other, PwMergeMethod.Synchronize, null);
+      if (other.MasterKey != own.MasterKey
+          && TimeUtil.ToUtc(other.MasterKeyChanged, true) >= TimeUtil.ToUtc(own.MasterKeyChanged, true))
+      {
+        own.MasterKey = other.MasterKey;
+        own.MasterKeyChanged = other.MasterKeyChanged;
+      }
     }
   }
 }

@@ -176,6 +176,7 @@ namespace KeePassLib.Serialization
   {
     public string Path { get; set; } = "";
     public IOConnectionInfo CloneDeep() => new IOConnectionInfo { Path = Path };
+    public bool IsSameFileAs(IOConnectionInfo other) => Path == other.Path;
   }
 }
 
@@ -229,8 +230,7 @@ namespace keepass2android
     Database LoadDatabase(IOConnectionInfo ioc, MemoryStream data, CompositeKey key, IKp2aStatusLogger logger,
       IDatabaseFormat format, bool makeCurrent, IDatabaseModificationWatcher watcher);
 
-    void AskPassword(UiStringKey titleKey, string message, Action<string> passwordHandler,
-      UiStringKey? discardString, Action? discardHandler, Action cancelHandler);
+    void CloseDatabase(Database database);
 
     void AskYesNoCancel(UiStringKey titleKey, UiStringKey messageKey, UiStringKey yesString, UiStringKey noString,
       EventHandler<Android.Content.DialogClickEventArgs> yesHandler,
@@ -346,7 +346,7 @@ namespace keepass2android
     public SortedSet<string> Lines { get; set; } = new SortedSet<string>();
     public Database KpDatabase => this;
     public CompositeKey MasterKey { get; set; } = new CompositeKey("");
-    public CompositeKey? OtherMasterKey { get; set; }
+    public OtherVersionState OtherVersion { get; set; } = new OtherVersionState();
     public int MasterKeyChanged { get; set; }
     public bool SynchronizationRunning { get; set; }
     public bool UseFileTransaction { get; set; } = true;
@@ -388,46 +388,27 @@ namespace keepass2android
       {
         return Open(new MemoryStream(data.ToArray()), MasterKey);
       }
-      catch (InvalidCompositeKeyException) when (OtherMasterKey != null)
+      catch (InvalidCompositeKeyException) when (OtherVersion.MasterKey != null)
       {
-        return Open(new MemoryStream(data.ToArray()), OtherMasterKey);
+        return Open(new MemoryStream(data.ToArray()), OtherVersion.MasterKey);
       }
     }
 
-    public bool IsContainedIn(Stream otherVersion)
+    public bool NeedsMergeWith(Stream otherVersion, bool hasOwnVersion)
     {
       var other = OpenOtherVersion(otherVersion);
-      return other.MasterKey == MasterKey && other.Lines.IsSupersetOf(Lines);
+      return other.MasterKey != MasterKey || (hasOwnVersion && !other.Lines.IsSupersetOf(Lines));
     }
 
-    public bool MergeOtherVersion(Stream otherVersion)
+    public void MergeOtherVersion(Stream otherVersion)
     {
-      int before = Lines.Count;
-      Lines.UnionWith(OpenOtherVersion(otherVersion).Lines);
-      return Lines.Count > before;
-    }
-
-    public bool TryPasswordOfOtherVersion(string password, byte[] otherVersion, AdoptMasterKey adopt)
-    {
-      var otherKey = new CompositeKey(password);
-      Database other;
-      try
-      {
-        other = Open(new MemoryStream(otherVersion), otherKey);
-      }
-      catch (InvalidCompositeKeyException)
-      {
-        return false;
-      }
-      OtherMasterKey = otherKey;
-      if (adopt == AdoptMasterKey.Always
-          || (adopt == AdoptMasterKey.UnlessOlder && other.MasterKeyChanged >= MasterKeyChanged))
-      {
-        OtherMasterKey = MasterKey;
-        MasterKey = otherKey;
-        MasterKeyChanged = other.MasterKeyChanged;
-      }
-      return true;
+      var other = OpenOtherVersion(otherVersion);
+      Lines.UnionWith(other.Lines);
+      if (other.MasterKey == MasterKey || other.MasterKeyChanged < MasterKeyChanged)
+        return;
+      OtherVersion.MasterKey = MasterKey;
+      MasterKey = other.MasterKey;
+      MasterKeyChanged = other.MasterKeyChanged;
     }
 
     public void SaveData(IFileStorage storage)
@@ -437,14 +418,6 @@ namespace keepass2android
       transaction.OpenFile().Write(Encoding.UTF8.GetBytes(header + string.Join('\n', Lines)));
       transaction.CommitWrite();
     }
-  }
-
-  // As in MasterKeyUtil.cs
-  public enum AdoptMasterKey
-  {
-    Never,
-    UnlessOlder,
-    Always
   }
 
   public class SaveDb : OperationWithFinishHandler

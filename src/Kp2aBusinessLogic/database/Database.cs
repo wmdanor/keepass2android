@@ -236,12 +236,12 @@ namespace keepass2android
 
 
     /// <summary>
-    /// The master key which other versions of this database may still have after the key was changed
+    /// What is known about versions of this database with another master key
     /// </summary>
-    public CompositeKey OtherMasterKey { get; set; }
+    public OtherVersionState OtherVersion { get; set; } = new OtherVersionState();
 
     /// <summary>
-    /// Opens another version of this database, using the same master key or OtherMasterKey
+    /// Opens another version of this database, using the same master key or OtherVersion.MasterKey
     /// </summary>
     public PwDatabase OpenOtherVersion(Stream stream)
     {
@@ -251,9 +251,9 @@ namespace keepass2android
       {
         return OpenOtherVersion(data.ToArray(), KpDatabase.MasterKey);
       }
-      catch (InvalidCompositeKeyException) when (OtherMasterKey != null)
+      catch (InvalidCompositeKeyException) when (OtherVersion.MasterKey != null)
       {
-        return OpenOtherVersion(data.ToArray(), OtherMasterKey);
+        return OpenOtherVersion(data.ToArray(), OtherVersion.MasterKey);
       }
     }
 
@@ -268,53 +268,25 @@ namespace keepass2android
     }
 
     /// <summary>
-    /// Tries to open another version of this database with another master password. If that works, OpenOtherVersion
-    /// can open it from now on.
+    /// False if another version of this database can simply be used instead of this one
     /// </summary>
-    /// <returns>false if the password is wrong</returns>
-    public bool TryPasswordOfOtherVersion(string password, byte[] otherVersion, AdoptMasterKey adopt)
+    /// <param name="hasOwnVersion">True if this device wrote a version which the other one may not contain</param>
+    public bool NeedsMergeWith(Stream otherVersion, bool hasOwnVersion)
     {
-      CompositeKey otherKey = MasterKeyUtil.WithPassword(KpDatabase.MasterKey, password);
-      PwDatabase other;
-      try
-      {
-        other = OpenOtherVersion(otherVersion, otherKey);
-      }
-      catch (InvalidCompositeKeyException)
-      {
-        return false;
-      }
-      OtherMasterKey = otherKey;
-      if (adopt == AdoptMasterKey.Always
-          || (adopt == AdoptMasterKey.UnlessOlder && other.MasterKeyChanged >= KpDatabase.MasterKeyChanged))
-      {
-        OtherMasterKey = KpDatabase.MasterKey;
-        KpDatabase.MasterKey = otherKey;
-        KpDatabase.MasterKeyChanged = other.MasterKeyChanged;
-      }
-      return true;
+      PwDatabase other = OpenOtherVersion(otherVersion);
+      return other.MasterKey != KpDatabase.MasterKey
+             || (hasOwnVersion && !DatabaseComparison.ContainsAllChanges(other, KpDatabase));
     }
 
     /// <summary>
-    /// True if another version of this database has all changes of this one, so that nothing is lost by using it instead
+    /// Merges another version of this database into this one, and takes over its master key if that was changed later
     /// </summary>
-    public bool IsContainedIn(Stream otherVersion)
+    public void MergeOtherVersion(Stream otherVersion)
     {
-      PwDatabase other = OpenOtherVersion(otherVersion);
-      return other.MasterKey == KpDatabase.MasterKey && DatabaseComparison.ContainsAllChanges(other, KpDatabase);
-    }
-
-    /// <summary>
-    /// Merges another version of this database into this one
-    /// </summary>
-    /// <returns>false if this database already has all changes of the other version</returns>
-    public bool MergeOtherVersion(Stream otherVersion)
-    {
-      PwDatabase other = OpenOtherVersion(otherVersion);
-      if (DatabaseComparison.ContainsAllChanges(KpDatabase, other))
-        return false;
-      KpDatabase.MergeIn(other, PwMergeMethod.Synchronize, null);
-      return true;
+      CompositeKey ownKey = KpDatabase.MasterKey;
+      MasterKeyUtil.Merge(KpDatabase, OpenOtherVersion(otherVersion));
+      if (KpDatabase.MasterKey != ownKey)
+        OtherVersion.MasterKey = ownKey;
     }
 
     public void SaveData(IFileStorage fileStorage)

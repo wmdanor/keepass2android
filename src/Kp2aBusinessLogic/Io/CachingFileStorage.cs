@@ -122,6 +122,7 @@ namespace keepass2android.Io
         File.Delete(OwnVersionFilePath(ioc));
         while (GetUnmergedCopy(ioc) is { } unmergedCopy)
           File.Delete(unmergedCopy);
+        File.Delete(TemporaryCopyFilePath(ioc));
       }
 
       _cachedStorage.Delete(ioc);
@@ -203,9 +204,14 @@ namespace keepass2android.Io
       return CachedFilePath(ioc) + ".unmerged" + number;
     }
 
+    private string TemporaryCopyFilePath(IOConnectionInfo ioc)
+    {
+      return CachedFilePath(ioc) + ".copying";
+    }
+
     /// <summary>
     /// Path of a version of this device which still has to be merged, or null. See ReplaceCacheAndKeepOwnVersion.
-    /// The caller deletes the file after merging it.
+    /// The file has to be deleted after merging it.
     /// </summary>
     public string GetUnmergedCopy(IOConnectionInfo ioc)
     {
@@ -224,7 +230,10 @@ namespace keepass2android.Io
         int number = 0;
         while (File.Exists(UnmergedCopyFilePath(ioc, number)))
           number++;
-        File.Copy(CachedFilePath(ioc), UnmergedCopyFilePath(ioc, number));
+        //rename at the end, so that there is never an incomplete copy
+        string temporaryPath = TemporaryCopyFilePath(ioc);
+        File.Copy(CachedFilePath(ioc), temporaryPath, true);
+        File.Move(temporaryPath, UnmergedCopyFilePath(ioc, number));
       }
       SeedLocalCache(ioc, kdbxBytes);
     }

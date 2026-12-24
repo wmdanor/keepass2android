@@ -346,8 +346,7 @@ namespace keepass2android
       stream.Position = 0;
       _origFileHash = CalculateHash(stream);
 
-      PwDatabase pwImp = _db.OpenOtherVersion(stream);
-      _db.KpDatabase.MergeIn(pwImp, PwMergeMethod.Synchronize, null);
+      _db.MergeOtherVersion(stream);
 
     }
 

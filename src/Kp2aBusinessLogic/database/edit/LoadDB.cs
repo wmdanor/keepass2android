@@ -253,7 +253,15 @@ namespace keepass2android
         Database newDb =
             _app.LoadDatabase(_ioc, workingCopy, _compositeKey, StatusLogger, _format, _makeCurrent, _modificationWatcher);
         Kp2aLog.Log("LoadDB OK");
-        beforeFinish?.Invoke();
+        try
+        {
+          beforeFinish?.Invoke();
+        }
+        catch (Exception)
+        {
+          _app.CloseDatabase(newDb);
+          throw;
+        }
 
         Finish(true, _format.SuccessMessage);
         return newDb;

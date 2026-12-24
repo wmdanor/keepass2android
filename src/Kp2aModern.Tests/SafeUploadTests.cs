@@ -290,17 +290,26 @@ namespace Kp2aModern.Tests
       Assert.True(unlocked.RequiresSync);
       Assert.Equal(new[] { "from desktop", "from phone", "shared" }, _app.Database.Lines);
 
-      _app.Passwords.Enqueue("old?");
-      _app.Passwords.Enqueue("");
-      _server.BeforeReplace = () => Assert.Fail("Nothing to upload");
-      Assert.True(Sync().Success);
-      Assert.Empty(_app.Passwords);
+      // The own version is always merged, because it may differ only by a deletion
+      EnterPasswordAndSync("old?");
+      Assert.Equal(UnreadableVersion.UnmergedCopy, _app.Database.OtherVersion.Unreadable);
+      EnterPasswordAndSync("");
+      Assert.Equal(UnreadableVersion.None, _app.Database.OtherVersion.Unreadable);
       Assert.Null(_app.Storage().GetUnmergedCopy(_app.Database.Ioc));
+      Assert.Equal(new[] { "#5new", "from desktop", "from phone", "shared" }, OnServer);
 
-      // From now on, only the new password works, and nobody asks again
+      // From now on, only the new password works
       Assert.False(Unlock("").Success);
       Assert.True(Unlock("new").Success);
       Assert.True(Sync().Success);
+      Assert.Equal(UnreadableVersion.None, _app.Database.OtherVersion.Unreadable);
+    }
+
+    // What OtherPasswordDialog does
+    private (bool Success, string Message) EnterPasswordAndSync(string password)
+    {
+      _app.Database.OtherVersion.MasterKey = new CompositeKey(password);
+      return Sync();
     }
 
     [Fact]
@@ -310,27 +319,60 @@ namespace Kp2aModern.Tests
       Assert.True(Unlock("new").Success);
       Assert.DoesNotContain("from phone", _app.Database.Lines);
 
-      // Not now: everything else is synchronized, and the changes stay on the phone
-      _app.Passwords.Enqueue(null);
+      // Without the old password, everything else is synchronized, and the changes stay on the phone
       Assert.True(Sync().Success);
       _app.Database.Lines.Add("later");
       _app.Database.SaveData(_app.Storage());
-
-      _app.Passwords.Enqueue("");
+      _server.Content = Text("#5new", "from desktop", "later", "more", "shared");
       Assert.True(Sync().Success);
-      Assert.Equal(new[] { "#5new", "from desktop", "from phone", "later", "shared" }, OnServer);
+      Assert.Contains("more", _app.Database.Lines);
+      Assert.Equal(UnreadableVersion.UnmergedCopy, _app.Database.OtherVersion.Unreadable);
+
+      Assert.True(EnterPasswordAndSync("").Success);
+      Assert.Equal(new[] { "#5new", "from desktop", "from phone", "later", "more", "shared" }, OnServer);
       Assert.Null(_app.Storage().GetUnmergedCopy(_app.Database.Ioc));
     }
 
     [Fact]
-    public void ChangesWithTheOldPasswordCanBeDeleted()
+    public void AllCopiesWithTheOldPasswordAreMerged()
     {
-      SaveOnPhoneThenChangePasswordOnDesktop("from desktop", "shared");
+      SaveOnPhoneThenChangePasswordOnDesktop("shared");
       Assert.True(Unlock("new").Success);
-      _app.Passwords.Enqueue(App.Discard);
-      Assert.True(Sync().Success);
-      Assert.Equal(new[] { "#5new", "from desktop", "shared" }, OnServer);
+      string copy = _app.Storage().GetUnmergedCopy(_app.Database.Ioc)!;
+      File.WriteAllBytes(copy[..^1] + "1", Text("second copy"));
+
+      Assert.True(EnterPasswordAndSync("").Success);
+      Assert.Equal(new[] { "#5new", "from phone", "second copy", "shared" }, OnServer);
       Assert.Null(_app.Storage().GetUnmergedCopy(_app.Database.Ioc));
+    }
+
+    [Fact]
+    public void DamagedCopyDoesNotStopTheSync()
+    {
+      SaveOnPhoneThenChangePasswordOnDesktop("shared");
+      Assert.True(Unlock("new").Success);
+      string copy = _app.Storage().GetUnmergedCopy(_app.Database.Ioc)!;
+      File.WriteAllBytes(copy, Text("#"));
+      _server.Content = Text("#5new", "from desktop", "shared");
+
+      Assert.True(EnterPasswordAndSync("").Success);
+      Assert.Equal(UnreadableVersion.UnmergedCopy, _app.Database.OtherVersion.Unreadable);
+      Assert.Contains("from desktop", _app.Database.Lines);
+      Assert.True(File.Exists(copy));
+    }
+
+    [Fact]
+    public void OnlyACompleteCopyIsUsed()
+    {
+      SaveOnPhoneThenChangePasswordOnDesktop("shared");
+      string cache = Directory.GetFiles(_folder, "*.cache", SearchOption.AllDirectories).Single();
+      File.WriteAllText(cache + ".copying", "from an interrupted attempt, longer than the database");
+      Assert.Null(_app.Storage().GetUnmergedCopy(_app.Database.Ioc));
+
+      byte[] own = File.ReadAllBytes(cache);
+      Assert.True(Unlock("new").Success);
+      Assert.Equal(own, File.ReadAllBytes(_app.Storage().GetUnmergedCopy(_app.Database.Ioc)!));
+      Assert.False(File.Exists(cache + ".copying"));
     }
 
     [Fact]
@@ -341,29 +383,65 @@ namespace Kp2aModern.Tests
       Assert.Contains("from phone", _app.Database.Lines);
 
       var serverContent = _server.Content;
-      _app.Passwords.Enqueue(null);
-      var result = Sync();
-      Assert.False(result.Success);
-      Assert.Equal(nameof(UiStringKey.master_password_changed_not_synchronized), result.Message);
-      Assert.Equal(serverContent, _server.Content);
-      Assert.False(_app.Database.SynchronizationRunning);
+      foreach (var result in new[] { Sync(), EnterPasswordAndSync("wrong") })
+      {
+        Assert.False(result.Success);
+        Assert.Equal(nameof(UiStringKey.master_password_changed_not_synchronized), result.Message);
+        Assert.Equal(UnreadableVersion.SourceFile, _app.Database.OtherVersion.Unreadable);
+        Assert.Equal(serverContent, _server.Content);
+        Assert.False(_app.Database.SynchronizationRunning);
+      }
 
-      _app.Passwords.Enqueue("wrong");
-      _app.Passwords.Enqueue("new");
-      Assert.True(Sync().Success);
+      Assert.True(EnterPasswordAndSync("new").Success);
       Assert.Equal(new[] { "#5new", "from desktop", "from phone", "shared" }, OnServer);
       Assert.True(Unlock("new").Success);
+    }
+
+    [Fact]
+    public void SettingTheSameMasterKeyOnThePhoneAlsoHelps()
+    {
+      // The way out if the key file was changed, because the app only asks for a password
+      SaveOnPhoneThenChangePasswordOnDesktop("from desktop", "shared");
+      _app.Database.OtherVersion.MasterKey = _app.Database.MasterKey;
+      _app.Database.MasterKey = new CompositeKey("new");
+      _app.Database.MasterKeyChanged = 6;
+      var storage = _app.Storage();
+      storage.IsOffline = true;
+      _app.Database.SaveData(storage);
+
+      Assert.True(Sync().Success);
+      Assert.Equal(new[] { "#6new", "from desktop", "from phone", "shared" }, OnServer);
     }
 
     [Fact]
     public void NewPasswordIsTakenOverWhenThePhoneHasNoChanges()
     {
       _server.Content = Text("#0new", "from desktop", "shared");
-      _app.Passwords.Enqueue("new");
-      _server.BeforeReplace = () => Assert.Fail("Nothing to upload");
-      Assert.True(Sync().Success);
+      Assert.False(Sync().Success);
+      Assert.True(EnterPasswordAndSync("new").Success);
       Assert.Equal(new[] { "from desktop", "shared" }, _app.Database.Lines);
       Assert.True(Unlock("new").Success);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OldCopyOfAnotherDeviceDoesNotBringBackTheOldPassword(bool afterRestart)
+    {
+      // The phone takes over the new password and has no changes. Then a third device uploads its old copy.
+      _server.Content = Text("#5new", "shared");
+      Assert.True(EnterPasswordAndSync("new").Success);
+      _server.Content = Text("from third device", "shared");
+
+      if (afterRestart)
+      {
+        Assert.True(Unlock("new").Success);
+        Assert.False(Sync().Success);
+        _app.Database.OtherVersion.MasterKey = new CompositeKey("");
+      }
+      Assert.True(Sync().Success);
+      Assert.Equal("new", _app.Database.MasterKey.Password);
+      Assert.Equal(new[] { "#5new", "from third device", "shared" }, OnServer);
     }
 
     [Fact]
@@ -373,9 +451,19 @@ namespace Kp2aModern.Tests
       _app.Database.MasterKeyChanged = 7;
       _app.Database.SaveData(_app.Storage());
       _server.Content = Text("from desktop", "shared");
-      _app.Passwords.Enqueue("");
-      Assert.True(Sync().Success);
+      Assert.True(EnterPasswordAndSync("").Success);
       Assert.Equal(new[] { "#7phone", "from desktop", "shared" }, OnServer);
+    }
+
+    [Fact]
+    public void NothingIsAskedAfterTheAppWasLocked()
+    {
+      _server.Content = null;
+      _app.Answer = true;
+      _app.IsLocked = true;
+      Assert.False(Sync().Success);
+      Assert.Equal(0, _app.Questions);
+      Assert.Null(_server.Content);
     }
 
     [Fact]
@@ -401,15 +489,12 @@ namespace Kp2aModern.Tests
         _server = server;
       }
 
-      public const string Discard = "discard";
-
       public Database Database { get; private set; } =
         new Database { Ioc = new IOConnectionInfo { Path = "sftp://server/db" } };
 
-      /// <summary>Answers to AskPassword. Null is Cancel.</summary>
-      public Queue<string?> Passwords { get; } = new();
+      public bool IsLocked { get; set; }
       public bool SyncInBackgroundPreference { get; set; }
-      public IEnumerable<Database> OpenDatabases => new[] { Database };
+      public IEnumerable<Database> OpenDatabases => IsLocked ? [] : [Database];
 
       public void StoreOpenedFileAsRecent(IOConnectionInfo ioc, string keyfile, bool updateTimestamp)
       {
@@ -425,17 +510,7 @@ namespace Kp2aModern.Tests
         };
       }
 
-      public void AskPassword(UiStringKey titleKey, string message, Action<string> passwordHandler,
-        UiStringKey? discardString, Action? discardHandler, Action cancelHandler)
-      {
-        string? answer = Passwords.Dequeue();
-        if (answer == null)
-          cancelHandler();
-        else if (answer == Discard)
-          discardHandler!();
-        else
-          passwordHandler(answer);
-      }
+      public void CloseDatabase(Database database) => IsLocked = true;
 
       public int Warnings { get; private set; }
       public int Questions { get; private set; }
@@ -454,12 +529,12 @@ namespace Kp2aModern.Tests
 
       public void AskYesNoCancel(UiStringKey titleKey, UiStringKey messageKey, UiStringKey yesString,
         UiStringKey noString, EventHandler<DialogClickEventArgs> yesHandler,
-        EventHandler<DialogClickEventArgs> noHandler, EventHandler<DialogClickEventArgs>? cancelHandler,
+        EventHandler<DialogClickEventArgs>? noHandler, EventHandler<DialogClickEventArgs>? cancelHandler,
         string messageSuffix = "")
       {
         Questions++;
         BeforeAnswer();
-        (Answer ? yesHandler : noHandler)(this, new DialogClickEventArgs());
+        (Answer ? yesHandler : noHandler ?? cancelHandler)!(this, new DialogClickEventArgs());
       }
 
       public void CouldntSaveToRemote(IOConnectionInfo ioc, Exception ex) => Warnings += ex is OfflineModeException ? 0 : 1;

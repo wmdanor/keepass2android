@@ -125,12 +125,6 @@ namespace keepass2android
                         EventHandler<DialogClickEventArgs> cancelHandler,
                         string messageSuffix = "");
 
-    /// <summary>
-    /// Asks the user for a password. There is a third button if discardString is not null.
-    /// </summary>
-    void AskPassword(UiStringKey titleKey, string message, Action<string> passwordHandler,
-                     UiStringKey? discardString, Action discardHandler, Action cancelHandler);
-
     void ShowMessage(Context ctx, int resourceId, MessageSeverity severity);
     void ShowMessage(Context ctx, string text, MessageSeverity severity);
 

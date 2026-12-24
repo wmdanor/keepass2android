@@ -45,7 +45,7 @@ KeePassWM was called KP2A Modern until version `1.17-modern.<N>`. Android treats
 
 The phone and the computer share the database file, not an account. Put the file somewhere both can reach, such as your own server or a synced folder. Templates, favorites, custom field order, one-time codes and passkeys work in both apps.
 
-**Sync over SFTP.** An interrupted upload leaves the old file on the server as it was. If another device saved in the meantime, KeePassWM merges both versions before it uploads. If another device still replaces your last change without having seen it, the next sync puts it back. After you change the master password on another device, unlock with the new one. KeePassWM may ask for the old one once, to add changes that were only on this device.
+**Sync over SFTP.** An interrupted upload leaves the old file on the server as it was. If another device saved in the meantime, KeePassWM merges both versions before it uploads. If another device still replaces your last change without having seen it, the next sync puts it back. After you change the master password on another device, unlock with the new one. KeePassWM may ask for the old one once, to add changes that were only on this device. If the key file or hardware key was changed and you can't unlock with the new one, unlock with the old one, set the same new master key in the app, and sync again.
 
 Keep older versions of the database on the server, for example with file system snapshots or a regular backup. Syncing merges changes from both sides, so it also copies a wrong edit or deletion. KeePassWM doesn't set this up for you.
 
