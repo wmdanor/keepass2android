@@ -152,6 +152,73 @@ namespace Kp2aModern.Tests
       Assert.False(_app.Database.SynchronizationRunning);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OverwrittenUploadIsMergedBack(bool afterRestart)
+    {
+      _app.Database.Lines.Add("from phone");
+      _app.Database.SaveData(_app.Storage());
+      Assert.Contains("from phone", OnServer);
+      // Another device replaces the file without having seen the last version
+      _server.Content = Text("shared", "from desktop");
+
+      if (afterRestart)
+      {
+        var storage = _app.Storage();
+        _app.Database.Lines = Database.Parse(storage.OpenFileForRead(_app.Database.Ioc));
+        Assert.Contains("from phone", _app.Database.Lines);
+        Assert.True(storage.CacheDiffersFromRemoteAfterLastRead);
+      }
+
+      Assert.True(Sync().Success);
+      Assert.Equal(new[] { "from desktop", "from phone", "shared" }, OnServer);
+      Assert.Equal(OnServer, _app.Database.Lines);
+      Assert.Equal(0, _app.Questions);
+
+      // It can happen again
+      _server.Content = Text("shared", "from desktop", "from laptop");
+      Assert.True(Sync().Success);
+      Assert.Equal(new[] { "from desktop", "from laptop", "from phone", "shared" }, OnServer);
+    }
+
+    [Fact]
+    public void VersionMadeWithOurChangesIsJustLoaded()
+    {
+      _app.Database.Lines.Add("from phone");
+      _app.Database.SaveData(_app.Storage());
+      _server.Content = Text("shared", "from phone", "from desktop");
+      _server.BeforeReplace = () => Assert.Fail("Nothing to upload");
+
+      Assert.True(Sync().Success);
+      Assert.Equal(new[] { "from desktop", "from phone", "shared" }, _app.Database.Lines);
+
+      // The phone has nothing of its own anymore, so removing a line elsewhere is not undone
+      Assert.False(_app.Storage().HasOwnVersion(_app.Database.Ioc));
+      _server.Content = Text("shared", "from desktop");
+      Assert.True(Sync().Success);
+      Assert.Equal(new[] { "from desktop", "shared" }, _app.Database.Lines);
+    }
+
+    [Fact]
+    public void LoadedVersionIsTheBaseForTheNextSave()
+    {
+      _server.Content = Text("shared", "from desktop");
+      Assert.True(Sync().Success);
+      _app.Database.Lines.Add("from phone");
+      var storage = _app.Storage();
+      _app.Database.SaveData(storage);
+      Assert.False(storage.SourceFileChangedBeforeWrite);
+      Assert.Equal(new[] { "from desktop", "from phone", "shared" }, OnServer);
+    }
+
+    [Fact]
+    public void SaveIsSafeWithFileTransactionsTurnedOff()
+    {
+      _app.Database.UseFileTransaction = false;
+      SaveDoesNotOverwriteChangeOfAnotherDevice();
+    }
+
     [Fact]
     public void FileMissingForAMomentIsMergedNotOverwritten()
     {

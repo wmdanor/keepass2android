@@ -98,6 +98,7 @@ Choose in this order:
 ## Architecture & Module Map
 
 - **`src/Kp2aModern.Core/`**: Platform-independent C# core logic shared across tests and Android (`ModernTemplateSchema`, `ModernVaultFilterEngine`, `PasswordHealthEvaluator`, `PassphraseGeneratorEngine`, `OtpUriHelper`, KDBX template & custom-field compatibility).
+- **`src/KeePassLib.Tests/`**: xUnit tests of database code which need the real KeePassLib classes, such as comparing and merging versions.
 - **`src/Kp2aModern.Tests/`**: xUnit regression suite for Modern Core, search syntax, template parsing, password/passphrase health, and KDBX compatibility.
 - **`src/keepass2android-app/modern/`**:
   - `ModernVaultActivity.cs`, `ModernVaultAdapters.cs`: 3-tab (`Items | Browse | Tools`) 1Password-style shell, quick filter chips, search IME handling, animated top-bar sync indicator (`ModernSyncStatusTracker.cs`), and tablet 2-pane layout.
@@ -127,6 +128,6 @@ Choose in this order:
 - [ ] Nothing hand-written duplicates a built-in or already-used library (see [Use Built-In and Proven Code First](#use-built-in-and-proven-code-first)); any exception or new dependency is justified in the PR description.
 - [ ] Changes are on a PR branch targeting protected `modern-ui` (never direct push).
 - [ ] `./scripts/dev/security-hygiene.sh --base origin/modern-ui` and `python3 scripts/dev/check-pr-security-audit.py --self-test` pass cleanly.
-- [ ] `./scripts/dev/test.sh` passes (`Kp2aAutofillParser.Tests` + `Kp2aModern.Tests`) with matching regression tests for any core/logic changes.
+- [ ] `./scripts/dev/test.sh` passes (`Kp2aAutofillParser.Tests` + `KeePassLib.Tests` + `Kp2aModern.Tests`) with matching regression tests for any core/logic changes.
 - [ ] Signed arm64 APK builds cleanly (`./scripts/dev/install.sh --net --build-only`) when Android app code or resources are modified.
 - [ ] All GitHub CI checks and a transparent PR Security Audit comment referencing the PR's current `HEAD` commit SHA (`security-audit/transparent-review`) are green.

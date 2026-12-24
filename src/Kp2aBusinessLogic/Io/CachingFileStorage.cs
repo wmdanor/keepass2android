@@ -118,6 +118,7 @@ namespace keepass2android.Io
         File.Delete(CachedFilePath(ioc));
         File.Delete(VersionFilePath(ioc));
         File.Delete(BaseVersionFilePath(ioc));
+        File.Delete(OwnVersionFilePath(ioc));
       }
 
       _cachedStorage.Delete(ioc);
@@ -176,6 +177,33 @@ namespace keepass2android.Io
       return CachedFilePath(ioc) + ".baseversion";
     }
 
+    /// <summary>
+    /// Exists while the cache holds a version which was written by this device, even if it was uploaded: another
+    /// device may have replaced it on the server without having seen it. It disappears as soon as the cache is
+    /// filled from the source file again.
+    /// </summary>
+    private string OwnVersionFilePath(IOConnectionInfo ioc)
+    {
+      return CachedFilePath(ioc) + ".ownversion";
+    }
+
+    /// <summary>
+    /// True if the cache holds changes of this device which a changed source file does not necessarily contain
+    /// </summary>
+    public bool HasOwnVersion(IOConnectionInfo ioc)
+    {
+      return IsCached(ioc) && File.Exists(OwnVersionFilePath(ioc));
+    }
+
+    /// <summary>
+    /// If true, a source file which was replaced by another device does not simply replace a version written by this
+    /// device when reading. The caller has to synchronize, see CacheDiffersFromRemoteAfterLastRead.
+    /// </summary>
+    protected virtual bool KeepOwnVersionUntilSynchronized => true;
+
+    /// <summary>
+    /// Fills the cache with data which was read from the source file
+    /// </summary>
     public void SeedLocalCache(IOConnectionInfo ioc, byte[] kdbxBytes)
     {
       if (ioc == null)
@@ -193,6 +221,7 @@ namespace keepass2android.Io
 
       File.WriteAllText(VersionFilePath(ioc), hash);
       File.WriteAllText(BaseVersionFilePath(ioc), hash);
+      File.Delete(OwnVersionFilePath(ioc));
     }
 
     public Stream OpenFileForRead(IOConnectionInfo ioc)
@@ -318,6 +347,12 @@ namespace keepass2android.Io
 
     private Stream OpenFileForReadWhenNoLocalChanges(IOConnectionInfo ioc, string cachedFilePath)
     {
+      if (KeepOwnVersionUntilSynchronized && HasOwnVersion(ioc) && CalculateHash(ioc) != GetBaseVersionHash(ioc))
+      {
+        Kp2aLog.Log("CFS: Source file changed after own upload");
+        CacheDiffersFromRemoteAfterLastRead = true;
+        return File.OpenRead(cachedFilePath);
+      }
 
       //remember current hash
       string previousHash = null;
@@ -372,6 +407,7 @@ namespace keepass2android.Io
       //save hash in cache files:
       File.WriteAllText(VersionFilePath(ioc), fileHash);
       File.WriteAllText(BaseVersionFilePath(ioc), fileHash);
+      File.Delete(OwnVersionFilePath(ioc));
       return fileHash;
     }
 
@@ -433,7 +469,7 @@ namespace keepass2android.Io
     protected void UpdateRemoteFile(Stream cachedData, IOConnectionInfo ioc, bool useFileTransaction, string hash, string expectedRemoteHash = null)
     {
       SourceFileChangedBeforeWrite = false;
-      if (useFileTransaction && expectedRemoteHash != null && _cachedStorage.SupportsConditionalReplace)
+      if (expectedRemoteHash != null && _cachedStorage.SupportsConditionalReplace)
       {
         MemoryStream data = new MemoryStream();
         cachedData.CopyTo(data);
@@ -518,6 +554,8 @@ namespace keepass2android.Io
         //(note: this might overwrite local changes. It's assumed that a sync operation or check was performed before
 
         byte[] output = _memoryStream.ToArray();
+
+        File.WriteAllText(_cachingFileStorage.OwnVersionFilePath(_ioc), "");
 
         string hash;
         using (var hashingStream = new HashingStreamEx(File.Create(_cachingFileStorage.CachedFilePath(_ioc)), true, new SHA256Managed()))

@@ -234,6 +234,7 @@ namespace keepass2android
     public Database KpDatabase => this;
     public object? MasterKey => null;
     public bool SynchronizationRunning { get; set; }
+    public bool UseFileTransaction { get; set; } = true;
 
     public DateTime LastSyncTime
     {
@@ -244,6 +245,8 @@ namespace keepass2android
     {
     }
 
+    public bool IsContainedIn(Stream otherVersion) => Parse(otherVersion).IsSupersetOf(Lines);
+
     public static SortedSet<string> Parse(Stream stream)
     {
       using var reader = new StreamReader(stream, Encoding.UTF8);
@@ -252,7 +255,7 @@ namespace keepass2android
 
     public void SaveData(IFileStorage storage)
     {
-      using var transaction = storage.OpenWriteTransaction(Ioc, true);
+      using var transaction = storage.OpenWriteTransaction(Ioc, UseFileTransaction);
       transaction.OpenFile().Write(Encoding.UTF8.GetBytes(string.Join('\n', Lines)));
       transaction.CommitWrite();
     }

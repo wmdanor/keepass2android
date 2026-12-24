@@ -50,6 +50,9 @@ namespace keepass2android.addons.OtpKeyProv
       _cacheSupervisor = cacheSupervisor;
     }
 
+    //these files are never synchronized later, so always use the source file
+    protected override bool KeepOwnVersionUntilSynchronized => false;
+
     protected override Stream OpenFileForReadWithConflict(IOConnectionInfo ioc, string cachedFilePath)
     {
       OtpInfo remoteOtpInfo, localOtpInfo;

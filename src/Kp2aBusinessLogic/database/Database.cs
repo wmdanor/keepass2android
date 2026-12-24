@@ -235,6 +235,27 @@ namespace keepass2android
     }
 
 
+    /// <summary>
+    /// Opens another version of this database, using the same master key
+    /// </summary>
+    public PwDatabase OpenOtherVersion(Stream stream)
+    {
+      PwDatabase other = new PwDatabase();
+      other.New(new IOConnectionInfo(), KpDatabase.MasterKey, _app.GetFileStorage(Ioc).GetFilenameWithoutPathAndExt(Ioc));
+      other.MemoryProtection = KpDatabase.MemoryProtection.CloneDeep();
+      other.MasterKey = KpDatabase.MasterKey;
+      DatabaseFormat.PopulateDatabaseFromStream(other, stream, null);
+      return other;
+    }
+
+    /// <summary>
+    /// True if another version of this database has all changes of this one, so that nothing is lost by using it instead
+    /// </summary>
+    public bool IsContainedIn(Stream otherVersion)
+    {
+      return DatabaseComparison.ContainsAllChanges(OpenOtherVersion(otherVersion), KpDatabase);
+    }
+
     public void SaveData(IFileStorage fileStorage)
     {
 

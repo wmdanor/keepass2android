@@ -124,6 +124,8 @@ namespace keepass2android
               s.CopyTo(databaseStream);
               databaseStream.Seek(0, SeekOrigin.Begin);
             }
+            if (fileStorage is CachingFileStorage { CacheDiffersFromRemoteAfterLastRead: true })
+              RequiresSubsequentSync = true;
           }
 
           if (!StatusLogger.ContinueWork())

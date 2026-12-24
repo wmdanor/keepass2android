@@ -171,7 +171,8 @@ namespace keepass2android
             if (_streamForOrigFile is MemoryStream origFile)
               _origFileHash = CalculateHash(origFile);
 
-            bool alwaysMerge = (PreferenceManager.GetDefaultSharedPreferences(Application.Context)
+            //A synchronization always merges. It may run in the background, and overwriting would lose the other changes.
+            bool alwaysMerge = hasStreamForOrigFile || (PreferenceManager.GetDefaultSharedPreferences(Application.Context)
                 .GetBoolean("AlwaysMergeOnConflict", false));
 
             if (alwaysMerge)
@@ -337,11 +338,6 @@ namespace keepass2android
     {
       StatusLogger.UpdateSubMessage(_app.GetResourceString(UiStringKey.SynchronizingDatabase));
 
-      PwDatabase pwImp = new PwDatabase();
-      PwDatabase pwDatabase = _db.KpDatabase;
-      pwImp.New(new IOConnectionInfo(), pwDatabase.MasterKey, _app.GetFileStorage(ioc).GetFilenameWithoutPathAndExt(ioc));
-      pwImp.MemoryProtection = pwDatabase.MemoryProtection.CloneDeep();
-      pwImp.MasterKey = pwDatabase.MasterKey;
       var stream = new MemoryStream();
       using (var origFile = GetStreamForBaseFile(fileStorage, ioc))
       {
@@ -350,10 +346,8 @@ namespace keepass2android
       stream.Position = 0;
       _origFileHash = CalculateHash(stream);
 
-      _db.DatabaseFormat.PopulateDatabaseFromStream(pwImp, stream, null);
-
-
-      pwDatabase.MergeIn(pwImp, PwMergeMethod.Synchronize, null);
+      PwDatabase pwImp = _db.OpenOtherVersion(stream);
+      _db.KpDatabase.MergeIn(pwImp, PwMergeMethod.Synchronize, null);
 
     }
 

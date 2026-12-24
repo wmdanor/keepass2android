@@ -239,18 +239,8 @@ public class SftpStorage extends JavaFileStorageBase {
 	@Override
 	public void uploadFile(String path, byte[] data, boolean writeTransactional)
 			throws Exception {
-		if (writeTransactional) {
-			replaceFile(path, data, null);
-			return;
-		}
-
-		ConnectionInfo cInfo = splitStringToConnectionInfo(path);
-		ChannelSftp c = init(cInfo);
-		try {
-			c.put(new ByteArrayInputStream(data), cInfo.localPath);
-		} finally {
-			tryDisconnect(c);
-		}
+		// Writing directly to the file could leave an incomplete one, so do not offer it, whatever the settings say
+		replaceFile(path, data, null);
 	}
 
 	/**

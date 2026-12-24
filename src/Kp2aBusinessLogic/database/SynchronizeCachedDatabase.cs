@@ -90,9 +90,11 @@ namespace keepass2android
         if (baseVersionHash != hash)
         {
           //remote file is modified
-          if (cachingFileStorage.HasLocalChanges(ioc))
+          if (cachingFileStorage.HasLocalChanges(ioc)
+              || (cachingFileStorage.HasOwnVersion(ioc) && !ContainsOwnVersion(remoteData)))
           {
             //conflict! need to merge
+            //This includes that another device replaced our last upload without having seen it.
             SaveDb _saveDb = null;
             _saveDb = new SaveDb(_app, new ActionOnOperationFinished(_app,
                 (success, result, activity) =>
@@ -123,6 +125,8 @@ namespace keepass2android
           else
           {
             //only the remote file was modified -> reload database.
+            byte[] remoteBytes = remoteData.ToArray();
+            string localHash = cachingFileStorage.GetLocalVersionHash(ioc);
             var onFinished = new ActionOnOperationFinished(_app, (success, result, activity) =>
             {
               if (!success)
@@ -132,6 +136,9 @@ namespace keepass2android
               }
               else
               {
+                //keep the cache if something was saved in the meantime. The next synchronization merges it.
+                if (cachingFileStorage.GetLocalVersionHash(ioc) == localHash)
+                  cachingFileStorage.SeedLocalCache(ioc, remoteBytes);
                 new Handler(Looper.MainLooper).Post(() =>
                             {
                               _database.UpdateGlobals();
@@ -202,6 +209,22 @@ namespace keepass2android
         Finish(false, ExceptionUtil.GetErrorMessage(e));
       }
 
+    }
+
+    private bool ContainsOwnVersion(MemoryStream remoteData)
+    {
+      try
+      {
+        bool result = _database.IsContainedIn(new MemoryStream(remoteData.ToArray()));
+        Kp2aLog.Log("Source file contains the version of this device: " + result);
+        return result;
+      }
+      catch (Exception e)
+      {
+        //e.g. another master key. Loading the file fails as well then and tells the user, and the cache stays as it is.
+        Kp2aLog.Log("Could not compare the source file: " + e.Message);
+        return true;
+      }
     }
 
     private static MemoryStream GetRemoteDataAndHash(CachingFileStorage cachingFileStorage, IOConnectionInfo ioc, out string hash)
