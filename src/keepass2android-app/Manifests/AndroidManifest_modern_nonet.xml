@@ -74,6 +74,12 @@
       <category android:name="android.intent.category.BROWSABLE" />
       <data android:scheme="https" />
     </intent>
+
+    <!-- Apps with a launcher icon, see ModernAppPicker (link an app to an entry) -->
+    <intent>
+      <action android:name="android.intent.action.MAIN" />
+      <category android:name="android.intent.category.LAUNCHER" />
+    </intent>
   </queries>
   <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="36" />
 

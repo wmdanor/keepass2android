@@ -42,6 +42,7 @@
     <Compile Include="..\keepass2android-app\modern\Core\SettingsAccessPolicy.cs" Link="Core\SettingsAccessPolicy.cs" />
     <Compile Include="..\keepass2android-app\modern\Core\ClipboardClearPolicy.cs" Link="Core\ClipboardClearPolicy.cs" />
     <Compile Include="..\keepass2android-app\modern\Core\EntryLinkFields.cs" Link="Core\EntryLinkFields.cs" />
+    <Compile Include="..\keepass2android-app\modern\Core\AppPickerFilter.cs" Link="Core\AppPickerFilter.cs" />
     <Compile Include="..\keepass2android-app\modern\Core\EntryUrlPolicy.cs" Link="Core\EntryUrlPolicy.cs" />
     <Compile Include="..\keepass2android-app\modern\Core\TaskRemovalDetector.cs" Link="Core\TaskRemovalDetector.cs" />
     <Compile Include="..\keepass2android-app\modern\Core\LockExitPolicy.cs" Link="Core\LockExitPolicy.cs" />

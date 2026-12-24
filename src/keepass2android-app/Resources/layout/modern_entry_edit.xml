@@ -652,6 +652,16 @@
                     android:minHeight="40dp"
                     android:text="@string/modern_add_link"
                     android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/btn_add_app"
+                    style="@style/Widget.Kp2a.ModernOutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:layout_marginTop="8dp"
+                    android:minHeight="40dp"
+                    android:text="@string/modern_add_app"
+                    android:textSize="12sp" />
             </LinearLayout>
 
             <!-- Custom Fields Card -->

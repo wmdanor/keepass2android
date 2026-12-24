@@ -81,6 +81,7 @@ namespace keepass2android.modern
     private readonly List<CustomFieldRow> _customRows = new List<CustomFieldRow>();
     private readonly List<LinkRow> _links = new List<LinkRow>();
     private bool _linksChanged;
+    private Dialog? _appPicker;
     private readonly Dictionary<string, ProtectedBinary> _binaries = new Dictionary<string, ProtectedBinary>(StringComparer.Ordinal);
 
     private string _totpUriValue = string.Empty;
@@ -299,6 +300,7 @@ namespace keepass2android.modern
 
     protected override void OnDestroy()
     {
+      _appPicker?.Dismiss();
       base.OnDestroy();
       if (_holdsReadLock)
       {
@@ -393,6 +395,12 @@ namespace keepass2android.modern
         _modified = true;
         RebuildLinkRows();
         _links[_links.Count - 1].ValueEdit?.RequestFocus();
+      };
+
+      FindViewById<Button>(Resource.Id.btn_add_app)!.Click += (s, e) =>
+      {
+        if (_appPicker?.IsShowing != true)
+          _appPicker = ModernAppPicker.Show(this, AddAppLink);
       };
 
       FindViewById<Button>(Resource.Id.btn_modern_attach_file)!.Click += (s, e) => LaunchAttachFilePicker();
@@ -1280,6 +1288,18 @@ namespace keepass2android.modern
       }
     }
 
+    private void AddAppLink(string packageName)
+    {
+      SyncLinksFromUi();
+      if (_links.Any(r => r.Link.IsApp && r.Link.Value == packageName))
+        return;
+
+      _links.Add(new LinkRow(new EntryLink { Value = packageName, IsApp = true }));
+      _linksChanged = true;
+      _modified = true;
+      RebuildLinkRows();
+    }
+
     private void RebuildLinkRows()
     {
       _linksContainer.RemoveAllViews();
@@ -1291,7 +1311,7 @@ namespace keepass2android.modern
         int pad = Dp(10);
         card.SetPadding(pad, pad, pad, pad);
 
-        if (link.Key != null)
+        if (link.Key != null || link.IsApp)
         {
           var label = new TextView(this)
           {
@@ -1311,9 +1331,7 @@ namespace keepass2android.modern
         if (link.IsApp)
         {
           // A package name is no text to correct by hand. To link another app, this one can be removed.
-          var value = new TextView(this) { Text = link.Value, TextSize = 14f };
-          value.SetTextColor(ColorToken(Resource.Color.modern_text_primary));
-          valueRow.AddView(value, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+          valueRow.AddView(ModernAppPicker.CreateAppRow(this, link.Value), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
         }
         else
         {

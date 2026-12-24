@@ -114,7 +114,7 @@
     <string name="modern_link_website">Website</string>
     <string name="modern_link_app">Android app</string>
     <string name="modern_link_app_verified">Android app · verified for passkeys</string>
-    <string name="modern_link_hint">https://example.com or androidapp://com.example.app</string>
+    <string name="modern_link_hint">https://example.com</string>
     <string name="modern_link_remove">Remove website or app</string>
     <string name="modern_link_invalid">\"%1$s\" is not a valid website address.</string>
     <string name="modern_links_explanation">This login is also suggested on these websites and in these apps.</string>
@@ -169,7 +169,13 @@
     <string name="modern_scan_qr_code">Scan QR Code</string>
     <string name="modern_totp_input_hint">Base32 secret or otpauth://totp/ URI</string>
     <string name="modern_add_custom_field">+ Add Custom Field</string>
-    <string name="modern_add_link">+ Add Website or App</string>
+    <string name="modern_add_link">+ Add Website</string>
+    <string name="modern_add_app">+ Add App</string>
+    <string name="modern_open_app">Open App</string>
+    <string name="modern_app_picker_title">Add App</string>
+    <string name="modern_app_picker_search">Search by name, or enter a package name</string>
+    <string name="modern_app_picker_loading">Loading apps…</string>
+    <string name="modern_app_picker_none">No app found. For an app which is not on this device, enter its full package name, for example com.example.app.</string>
     <string name="modern_attach_file">+ Attach File</string>
     <string name="modern_expires_label">Item expires</string>
     <string name="modern_save_label">Save</string>
