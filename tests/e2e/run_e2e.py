@@ -492,18 +492,19 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
     def _check_message_can_be_closed_and_swiped_away(self) -> None:
         """Runs on the editor without a title, where each tap on Save shows a message."""
 
-        def is_dismissed_by(action: Callable[[UiNode], None]) -> bool:
-            # The message also disappears by itself after 2.75 seconds, so it has to be gone earlier
+        def show_message() -> UiNode:
             self.device.wait_until_gone(short_id="snackbar_text", timeout=10.0)
             self.device.tap(short_id="btn_edit_save", timeout=8.0, settle_s=0, description="Save without title")
-            message = self.device.wait_for(short_id="snackbar_text", timeout=6.0, poll_interval=0.1)
-            seen_at = time.monotonic()
-            action(message)
-            while find_nodes(self.device.dump_nodes(), short_id="snackbar_text"):
+            return self.device.wait_for(short_id="snackbar_text", timeout=6.0, poll_interval=0.1)
+
+        def is_dismissed_by(action: Callable[[UiNode], None]) -> bool:
+            action(show_message())
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                if not find_nodes(self.device.dump_nodes(), short_id="snackbar_text"):
+                    return True
                 time.sleep(0.1)
-            elapsed = time.monotonic() - seen_at
-            print(f"  message was gone after {elapsed:.2f}s", flush=True)
-            return elapsed < 2.3
+            return False
 
         def swipe_to(end_x: int) -> Callable[[UiNode], None]:
             def swipe(message: UiNode) -> None:
@@ -517,10 +518,22 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
             self.assertTrue(buttons, "Message has no close button")
             self.device.tap_node(buttons[0])
 
-        width, _ = self.device.screen_size()
-        self.assertTrue(is_dismissed_by(swipe_to(1)), "Message cannot be swiped away to the left")
-        self.assertTrue(is_dismissed_by(swipe_to(width - 1)), "Message cannot be swiped away to the right")
-        self.assertTrue(is_dismissed_by(close), "Message cannot be closed with its button")
+        # Reading the screen takes seconds here, so keep messages open long enough to see what closes them
+        setting = ("secure", "accessibility_interactive_ui_timeout_ms")
+        self.device.shell("settings", "put", *setting, "60000")
+        try:
+            show_message()
+            time.sleep(5)
+            message = find_nodes(self.device.dump_nodes(), short_id="snackbar_text")
+            self.assertTrue(message, "Message did not stay open")
+            close(message[0])
+
+            width, _ = self.device.screen_size()
+            self.assertTrue(is_dismissed_by(swipe_to(1)), "Message cannot be swiped away to the left")
+            self.assertTrue(is_dismissed_by(swipe_to(width - 1)), "Message cannot be swiped away to the right")
+            self.assertTrue(is_dismissed_by(close), "Message cannot be closed with its button")
+        finally:
+            self.device.shell("settings", "delete", *setting)
 
     # ------------------------------------------------------------------
     # Test 06: Browse tab drill-downs & Tools tab generator/health
