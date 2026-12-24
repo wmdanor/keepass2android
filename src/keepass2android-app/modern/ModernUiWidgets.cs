@@ -183,6 +183,31 @@ namespace keepass2android.modern
       CompoundButtonCompat.SetButtonTintList(cb, ColorStateList.ValueOf(ColorToken(context, Resource.Color.modern_accent_primary)));
     }
 
+    public static CheckBox CreateCheckBox(Context context, string text, bool isChecked = false)
+    {
+      var cb = new CheckBox(context)
+      {
+        Text = text,
+        Checked = isChecked,
+        TextSize = 14f
+      };
+      StyleCheckBox(context, cb);
+      return cb;
+    }
+
+    public static RadioButton CreateRadioButton(Context context, string text, bool isChecked = false)
+    {
+      var rb = new RadioButton(context)
+      {
+        Text = text,
+        Checked = isChecked,
+        TextSize = 14f
+      };
+      rb.SetTextColor(ColorToken(context, Resource.Color.modern_text_primary));
+      CompoundButtonCompat.SetButtonTintList(rb, ColorStateList.ValueOf(ColorToken(context, Resource.Color.modern_accent_primary)));
+      return rb;
+    }
+
     public static TextView CreateFilterChip(Context context, string label, bool active, Action onClick)
     {
       var chip = new TextView(context)

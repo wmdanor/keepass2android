@@ -14,3 +14,8 @@ if [[ -f "src/Kp2aModern.Tests/Kp2aModern.Tests.csproj" ]]; then
     echo "=== Running Kp2aModern.Tests ==="
     dotnet test src/Kp2aModern.Tests/Kp2aModern.Tests.csproj
 fi
+
+if [[ -f "src/Kp2aSimpleLogin.Tests/Kp2aSimpleLogin.Tests.csproj" ]]; then
+    echo "=== Running Kp2aSimpleLogin.Tests ==="
+    dotnet test src/Kp2aSimpleLogin.Tests/Kp2aSimpleLogin.Tests.csproj
+fi

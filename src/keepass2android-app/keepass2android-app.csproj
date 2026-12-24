@@ -806,6 +806,7 @@
     <ProjectReference Include="..\KeePassLib2Android\KeePassLib2Android.csproj" />
     <ProjectReference Include="..\Kp2aBusinessLogic\Kp2aBusinessLogic.csproj" />
     <ProjectReference Include="..\Kp2aPasskey.Core\Kp2aPasskey.Core.csproj" />
+    <ProjectReference Include="..\Kp2aSimpleLogin\Kp2aSimpleLogin.csproj" Condition="'$(Flavor)'!='NoNet'" />
 
   </ItemGroup>
   <ItemGroup>

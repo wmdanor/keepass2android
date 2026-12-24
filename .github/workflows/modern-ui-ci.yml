@@ -64,7 +64,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.nuget/packages
-          key: ${{ runner.os }}-nuget-tests-${{ hashFiles('src/Kp2aModern.Core/*.csproj', 'src/Kp2aModern.Tests/*.csproj', 'src/Kp2aAutofillParser/*.csproj', 'src/Kp2aAutofillParser.Tests/*.csproj') }}
+          key: ${{ runner.os }}-nuget-tests-${{ hashFiles('src/Kp2aModern.Tests/*.csproj', 'src/Kp2aAutofillParser/*.csproj', 'src/Kp2aAutofillParser.Tests/*.csproj', 'src/Kp2aSimpleLogin/*.csproj', 'src/Kp2aSimpleLogin.Tests/*.csproj') }}
           restore-keys: |
             ${{ runner.os }}-nuget-tests-
 
