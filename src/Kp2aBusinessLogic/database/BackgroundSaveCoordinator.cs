@@ -38,6 +38,7 @@ namespace keepass2android
     public bool HasFailedSave { get; init; }
     public bool ChangesLost { get; init; }
     public string? ErrorMessage { get; init; }
+    public string? LostChangesError { get; init; }
     public long LatestRevision { get; init; }
     public long LastPersistedRevision { get; init; }
   }
@@ -99,6 +100,7 @@ namespace keepass2android
       public bool NeedsSubsequentSync { get; set; }
       public bool HasFailedSave { get; set; }
       public bool ChangesLost { get; set; }
+      public string? LostChangesError { get; set; }
       public string? LastError { get; set; }
       public Database? FailedSnapshot { get; set; }
       public long FailedSourceSessionId { get; set; }
@@ -219,7 +221,7 @@ namespace keepass2android
           return new DatabaseSaveStatus { State = BackgroundSaveState.Idle };
 
         bool isSaving = IsSlotActiveLocked(slot);
-        BackgroundSaveState state = slot.HasFailedSave
+        BackgroundSaveState state = (slot.HasFailedSave || slot.ChangesLost)
             ? BackgroundSaveState.Failed
             : (isSaving ? BackgroundSaveState.Saving : BackgroundSaveState.Idle);
 
@@ -229,7 +231,8 @@ namespace keepass2android
           IsSaving = isSaving,
           HasFailedSave = slot.HasFailedSave,
           ChangesLost = slot.ChangesLost,
-          ErrorMessage = slot.LastError,
+          ErrorMessage = slot.HasFailedSave ? slot.LastError : slot.LostChangesError,
+          LostChangesError = slot.LostChangesError,
           LatestRevision = slot.LatestRevision,
           LastPersistedRevision = slot.LastPersistedRevision
         };
@@ -336,10 +339,8 @@ namespace keepass2android
           }
           else
           {
-            closedSlot.HasFailedSave = true;
             closedSlot.ChangesLost = true;
-            closedSlot.FailedRevision = Math.Max(closedSlot.FailedRevision, closedRevision);
-            closedSlot.LastError = snapError ?? "Unsaved changes could not be captured before locking.";
+            closedSlot.LostChangesError = snapError ?? "Unsaved changes could not be captured before locking.";
           }
 
           Monitor.PulseAll(_lock);
@@ -465,31 +466,36 @@ namespace keepass2android
         if (sessionToken.IsClosed)
           return false;
 
-        if (_slots.TryGetValue(key, out var slot) && slot.HasFailedSave)
+        if (_slots.TryGetValue(key, out var slot))
         {
-          if (slot.ChangesLost)
-            return false;
-
-          if (slot.FailedSnapshot != null && slot.FailedSourceSessionId != sessionId)
+          if (slot.HasFailedSave)
           {
-            snapshotToUse = slot.FailedSnapshot;
-            slot.FailedSnapshot = null;
-            supersededSnapshot = slot.PendingSnapshot;
-            slot.LatestRevision++;
-            slot.PendingSnapshot = snapshotToUse;
-            slot.PendingSnapshotIsPreMade = true;
-            slot.HasPendingEdit = false;
-            slot.PendingSourceLiveDb = null;
-            slot.PendingSourceSessionId = slot.FailedSourceSessionId;
-            EnsureSlotWorkerRunningLocked(slot);
-            Monitor.PulseAll(_lock);
-            activeTransition = ConsumeActiveTransitionLocked();
+            if (slot.FailedSnapshot != null && slot.FailedSourceSessionId != sessionId)
+            {
+              snapshotToUse = slot.FailedSnapshot;
+              slot.FailedSnapshot = null;
+              supersededSnapshot = slot.PendingSnapshot;
+              slot.LatestRevision++;
+              slot.PendingSnapshot = snapshotToUse;
+              slot.PendingSnapshotIsPreMade = true;
+              slot.HasPendingEdit = false;
+              slot.PendingSourceLiveDb = null;
+              slot.PendingSourceSessionId = slot.FailedSourceSessionId;
+              EnsureSlotWorkerRunningLocked(slot);
+              Monitor.PulseAll(_lock);
+              activeTransition = ConsumeActiveTransitionLocked();
+            }
+            else
+            {
+              // Explicit user Retry on the currently open database authorizes this session's retry
+              // to resolve the unresolved failure once it succeeds.
+              slot.FailedSourceSessionId = sessionId;
+            }
           }
-          else
+          else if (slot.ChangesLost)
           {
-            // Explicit user Retry on the currently open database authorizes this session's retry
-            // to resolve the unresolved failure once it succeeds.
-            slot.FailedSourceSessionId = sessionId;
+            // Only a lost-changes notice remains from a closed session; nothing failed to retry.
+            return false;
           }
         }
       }
@@ -511,7 +517,8 @@ namespace keepass2android
     }
 
     /// <summary>
-    /// Clears a post-lock lost-changes notice once the user has dismissed it.
+    /// Clears a post-lock lost-changes notice once the user has dismissed it without touching any
+    /// active failed save or failed snapshot from the open session.
     /// </summary>
     public void AcknowledgeLostChanges(IOConnectionInfo? ioc)
     {
@@ -525,9 +532,7 @@ namespace keepass2android
         if (_slots.TryGetValue(key, out var slot) && slot.ChangesLost)
         {
           slot.ChangesLost = false;
-          slot.HasFailedSave = false;
-          slot.LastError = null;
-          slot.FailedSourceSessionId = 0;
+          slot.LostChangesError = null;
           changed = true;
         }
       }
@@ -573,7 +578,7 @@ namespace keepass2android
         slot.NeedsSubsequentSync = false;
 
         bool needLockSnapshot = (slot.HasPendingEdit && slot.PendingSnapshot == null)
-            || (slot.HasFailedSave && !slot.ChangesLost && !slot.IsRunning && !slot.IsCapturingLockSnapshot
+            || (slot.HasFailedSave && !slot.IsRunning && !slot.IsCapturingLockSnapshot
                 && slot.PendingSnapshot == null && slot.FailedSnapshot == null && slot.LiveDb != null);
 
         if (needLockSnapshot)
@@ -588,9 +593,11 @@ namespace keepass2android
           else
           {
             slot.HasPendingEdit = false;
-            slot.HasFailedSave = true;
+            slot.HasFailedSave = false;
+            slot.LastError = null;
+            slot.FailedSourceSessionId = 0;
             slot.ChangesLost = true;
-            slot.LastError = "Unsaved changes could not be captured before locking.";
+            slot.LostChangesError = "Unsaved changes could not be captured before locking.";
             slot.LiveDb = null;
             slot.PendingSourceLiveDb = null;
             snapshotToClose = slot.FailedSnapshot;
@@ -607,7 +614,6 @@ namespace keepass2android
           slot.PendingSourceLiveDb = null;
 
           if (slot.HasFailedSave
-              && !slot.ChangesLost
               && !slot.IsRunning
               && !slot.IsCapturingLockSnapshot
               && slot.PendingSnapshot == null
@@ -671,9 +677,11 @@ namespace keepass2android
             }
             else
             {
-              slot.HasFailedSave = true;
+              slot.HasFailedSave = false;
+              slot.LastError = null;
+              slot.FailedSourceSessionId = 0;
               slot.ChangesLost = true;
-              slot.LastError = snapshotError ?? "Unsaved changes could not be captured before locking.";
+              slot.LostChangesError = snapshotError ?? "Unsaved changes could not be captured before locking.";
               snapshotToClose = slot.FailedSnapshot;
               slot.FailedSnapshot = null;
             }
@@ -726,7 +734,7 @@ namespace keepass2android
           if (lastFileVersion != null)
             slot.LastWrittenFileVersion = lastFileVersion;
 
-          if (slot.HasFailedSave && !slot.ChangesLost && slot.FailedSourceSessionId == sessionId)
+          if (slot.HasFailedSave && slot.FailedSourceSessionId == sessionId)
           {
             slot.HasFailedSave = false;
             slot.LastError = null;
@@ -932,28 +940,8 @@ namespace keepass2android
       // Drop local reference to live database as soon as the save returns so Full Lock can GC it.
       liveToSnapshot = null;
 
-      bool needPreserveOnLockFailure = false;
-      lock (_lock)
-      {
-        if (!result.Success
-            && slot.PendingSnapshot == null
-            && !slot.HasPendingEdit
-            && slot.WasClosed
-            && snapshot != null
-            && _preserveSnapshotOnLockFailure != null)
-        {
-          // Keep slot.IsRunning = true while writing the encrypted unmerged copy so any
-          // subsequent LoadDb WaitForPendingSaves(ioc) sees the copy once it finishes.
-          needPreserveOnLockFailure = true;
-        }
-      }
-
       bool preservedAfterLock = false;
-      if (needPreserveOnLockFailure)
-      {
-        preservedAfterLock = PreserveSnapshotSafe(snapshot!);
-      }
-
+      bool preserveAttempted = false;
       Database? snapshotToClose = null;
       Database? extraSnapshotToClose = null;
       Database? syncDb = null;
@@ -961,134 +949,158 @@ namespace keepass2android
       string? failedError = null;
       bool? activeTransition;
 
-      lock (_lock)
+      while (true)
       {
-        slot.IsRunning = false;
-
-        if (result.Success)
+        bool needPreserveOnLockFailure = false;
+        lock (_lock)
         {
-          slot.LastPersistedRevision = Math.Max(slot.LastPersistedRevision, revision);
-          if (!slot.WasClosed && sourceSessionId == slot.LiveSessionId)
+          if (!result.Success
+              && !preserveAttempted
+              && slot.PendingSnapshot == null
+              && !slot.HasPendingEdit
+              && slot.WasClosed
+              && snapshot != null
+              && _preserveSnapshotOnLockFailure != null)
           {
-            if (result.MergedOtherVersion)
-            {
-              // This save merged external/remote changes that any already-captured pre-merge
-              // snapshot does not contain. Clear stored hash/version so pre-merge snapshots
-              // detect the conflict and merge rather than silently overwriting remote changes.
-              slot.LastWrittenHashOfFileOnDisk = null;
-              slot.LastWrittenFileVersion = null;
-            }
-            else
-            {
-              if (result.WrittenHashOfFileOnDisk != null)
-                slot.LastWrittenHashOfFileOnDisk = (byte[])result.WrittenHashOfFileOnDisk.Clone();
-              if (result.WrittenFileVersion != null)
-                slot.LastWrittenFileVersion = result.WrittenFileVersion;
-            }
-          }
-
-          if (result.RequiresSubsequentSync && !result.SavedAfterLock)
-            slot.NeedsSubsequentSync = true;
-
-          // Only clear an unresolved failure when this save covers the failed revision from the
-          // same database session (never hide lost post-lock changes).
-          bool resolvesPriorFailure = slot.HasFailedSave
-              && !slot.ChangesLost
-              && revision >= slot.FailedRevision
-              && sourceSessionId == slot.FailedSourceSessionId;
-
-          if (resolvesPriorFailure)
-          {
-            slot.HasFailedSave = false;
-            slot.LastError = null;
-            if (slot.FailedSnapshot != null && !ReferenceEquals(slot.FailedSnapshot, snapshot))
-              extraSnapshotToClose = slot.FailedSnapshot;
-            slot.FailedSnapshot = null;
-            slot.FailedSourceSessionId = 0;
-          }
-
-          snapshotToClose = snapshot;
-
-          if (slot.PendingSnapshot == null && !slot.HasPendingEdit)
-          {
-            if (slot.NeedsSubsequentSync && !slot.WasClosed && !result.SavedAfterLock && slot.LiveDb != null)
-            {
-              slot.NeedsSubsequentSync = false;
-              syncDb = slot.LiveDb;
-            }
-            else if (slot.WasClosed || result.SavedAfterLock)
-            {
-              slot.NeedsSubsequentSync = false;
-              slot.LiveDb = null;
-              if (slot.FailedSnapshot != null && !ReferenceEquals(slot.FailedSnapshot, snapshot))
-              {
-                extraSnapshotToClose = slot.FailedSnapshot;
-                slot.FailedSnapshot = null;
-              }
-            }
-          }
-        }
-        else
-        {
-          string errorMsg = string.IsNullOrWhiteSpace(result.ErrorMessage)
-              ? "Failed to save database."
-              : result.ErrorMessage;
-
-          if (slot.PendingSnapshot != null || slot.HasPendingEdit)
-          {
-            slot.HasFailedSave = true;
-            slot.FailedRevision = Math.Max(slot.FailedRevision, revision);
-            slot.LastError = errorMsg;
-            slot.FailedSourceSessionId = sourceSessionId;
-            snapshotToClose = snapshot;
-          }
-          else if (slot.WasClosed)
-          {
-            // Never retain a decrypted PwDatabase snapshot or MasterKey in RAM across Full Lock.
-            snapshotToClose = snapshot;
-            if (slot.FailedSnapshot != null && !ReferenceEquals(slot.FailedSnapshot, snapshot))
-              extraSnapshotToClose = slot.FailedSnapshot;
-            slot.FailedSnapshot = null;
-            slot.LiveDb = null;
-
-            if (preservedAfterLock)
-            {
-              // Safely written as an encrypted unmerged copy in internal storage; next unlock merges it.
-              slot.HasFailedSave = false;
-              slot.ChangesLost = false;
-              slot.LastError = null;
-              slot.FailedSourceSessionId = 0;
-            }
-            else
-            {
-              slot.HasFailedSave = true;
-              slot.ChangesLost = true;
-              slot.FailedRevision = Math.Max(slot.FailedRevision, revision);
-              slot.LastError = errorMsg;
-              slot.FailedSourceSessionId = sourceSessionId;
-            }
+            // Keep slot.IsRunning = true while writing the encrypted unmerged copy so any
+            // subsequent LoadDb WaitForPendingSaves(ioc) sees the copy once it finishes.
+            needPreserveOnLockFailure = true;
           }
           else
           {
-            slot.HasFailedSave = true;
-            slot.FailedRevision = Math.Max(slot.FailedRevision, revision);
-            slot.LastError = errorMsg;
-            slot.FailedSourceSessionId = sourceSessionId;
-            // Preserve the failed snapshot while unlocked so locking can attempt one rescue save.
-            if (slot.FailedSnapshot != null && !ReferenceEquals(slot.FailedSnapshot, snapshot))
-              extraSnapshotToClose = slot.FailedSnapshot;
-            slot.FailedSnapshot = snapshot;
-          }
+            slot.IsRunning = false;
 
-          if (!slot.WasClosed && sourceLiveDb != null)
-          {
-            failedDb = sourceLiveDb;
-            failedError = slot.LastError;
+            if (result.Success)
+            {
+              slot.LastPersistedRevision = Math.Max(slot.LastPersistedRevision, revision);
+              if (!slot.WasClosed && sourceSessionId == slot.LiveSessionId)
+              {
+                if (result.MergedOtherVersion)
+                {
+                  // This save merged external/remote changes that any already-captured pre-merge
+                  // snapshot does not contain. Clear stored hash/version so pre-merge snapshots
+                  // detect the conflict and merge rather than silently overwriting remote changes.
+                  slot.LastWrittenHashOfFileOnDisk = null;
+                  slot.LastWrittenFileVersion = null;
+                }
+                else
+                {
+                  if (result.WrittenHashOfFileOnDisk != null)
+                    slot.LastWrittenHashOfFileOnDisk = (byte[])result.WrittenHashOfFileOnDisk.Clone();
+                  if (result.WrittenFileVersion != null)
+                    slot.LastWrittenFileVersion = result.WrittenFileVersion;
+                }
+              }
+
+              if (result.RequiresSubsequentSync && !result.SavedAfterLock)
+                slot.NeedsSubsequentSync = true;
+
+              // Only clear an unresolved failure when this save covers the failed revision from the
+              // same database session (never hide lost post-lock changes).
+              bool resolvesPriorFailure = slot.HasFailedSave
+                  && revision >= slot.FailedRevision
+                  && sourceSessionId == slot.FailedSourceSessionId;
+
+              if (resolvesPriorFailure)
+              {
+                slot.HasFailedSave = false;
+                slot.LastError = null;
+                if (slot.FailedSnapshot != null && !ReferenceEquals(slot.FailedSnapshot, snapshot))
+                  extraSnapshotToClose = slot.FailedSnapshot;
+                slot.FailedSnapshot = null;
+                slot.FailedSourceSessionId = 0;
+              }
+
+              snapshotToClose = snapshot;
+
+              if (slot.PendingSnapshot == null && !slot.HasPendingEdit)
+              {
+                if (slot.NeedsSubsequentSync && !slot.WasClosed && !result.SavedAfterLock && slot.LiveDb != null)
+                {
+                  slot.NeedsSubsequentSync = false;
+                  syncDb = slot.LiveDb;
+                }
+                else if (slot.WasClosed || result.SavedAfterLock)
+                {
+                  slot.NeedsSubsequentSync = false;
+                  slot.LiveDb = null;
+                  if (slot.FailedSnapshot != null && !ReferenceEquals(slot.FailedSnapshot, snapshot))
+                  {
+                    extraSnapshotToClose = slot.FailedSnapshot;
+                    slot.FailedSnapshot = null;
+                  }
+                }
+              }
+            }
+            else
+            {
+              string errorMsg = string.IsNullOrWhiteSpace(result.ErrorMessage)
+                  ? "Failed to save database."
+                  : result.ErrorMessage;
+
+              if (slot.PendingSnapshot != null || slot.HasPendingEdit)
+              {
+                slot.HasFailedSave = true;
+                slot.FailedRevision = Math.Max(slot.FailedRevision, revision);
+                slot.LastError = errorMsg;
+                slot.FailedSourceSessionId = sourceSessionId;
+                snapshotToClose = snapshot;
+              }
+              else if (slot.WasClosed)
+              {
+                // Never retain a decrypted PwDatabase snapshot or MasterKey in RAM across Full Lock.
+                snapshotToClose = snapshot;
+                if (slot.FailedSnapshot != null && !ReferenceEquals(slot.FailedSnapshot, snapshot))
+                  extraSnapshotToClose = slot.FailedSnapshot;
+                slot.FailedSnapshot = null;
+                slot.LiveDb = null;
+
+                if (preservedAfterLock)
+                {
+                  // Safely written as an encrypted unmerged copy in internal storage; next unlock merges it.
+                  slot.HasFailedSave = false;
+                  slot.LastError = null;
+                  slot.FailedSourceSessionId = 0;
+                }
+                else
+                {
+                  slot.HasFailedSave = false;
+                  slot.LastError = null;
+                  slot.FailedSourceSessionId = 0;
+                  slot.ChangesLost = true;
+                  slot.LostChangesError = errorMsg;
+                }
+              }
+              else
+              {
+                slot.HasFailedSave = true;
+                slot.FailedRevision = Math.Max(slot.FailedRevision, revision);
+                slot.LastError = errorMsg;
+                slot.FailedSourceSessionId = sourceSessionId;
+                // Preserve the failed snapshot while unlocked so locking can attempt one rescue save.
+                if (slot.FailedSnapshot != null && !ReferenceEquals(slot.FailedSnapshot, snapshot))
+                  extraSnapshotToClose = slot.FailedSnapshot;
+                slot.FailedSnapshot = snapshot;
+              }
+
+              if (!slot.WasClosed && sourceLiveDb != null)
+              {
+                failedDb = sourceLiveDb;
+                failedError = slot.LastError;
+              }
+            }
+
+            activeTransition = ConsumeActiveTransitionLocked();
+            Monitor.PulseAll(_lock);
+            break;
           }
         }
 
-        activeTransition = ConsumeActiveTransitionLocked();
-        Monitor.PulseAll(_lock);
+        if (needPreserveOnLockFailure)
+        {
+          preserveAttempted = true;
+          preservedAfterLock = PreserveSnapshotSafe(snapshot!);
+        }
       }
 
       // Release local reference before notifications.

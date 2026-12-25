@@ -40,6 +40,7 @@ namespace keepass2android.modern
     public bool IsSaving { get; init; }
     public bool SaveFailed { get; init; }
     public bool SaveChangesLost { get; init; }
+    public string? LostChangesMessage { get; init; }
   }
 
   /// <summary>
@@ -156,15 +157,16 @@ namespace keepass2android.modern
         return new ModernSyncSnapshot { State = ModernSyncState.Idle };
 
       var saveStatus = App.Kp2a.SaveCoordinator.GetStatus(db.Ioc);
-      if (saveStatus.HasFailedSave)
+      if (saveStatus.HasFailedSave || saveStatus.ChangesLost)
       {
         return new ModernSyncSnapshot
         {
           State = ModernSyncState.Error,
           LastMessage = saveStatus.ErrorMessage,
-          HasLocalChanges = !saveStatus.ChangesLost,
+          LostChangesMessage = saveStatus.LostChangesError,
+          HasLocalChanges = saveStatus.HasFailedSave,
           IsSaving = saveStatus.IsSaving,
-          SaveFailed = true,
+          SaveFailed = saveStatus.HasFailedSave,
           SaveChangesLost = saveStatus.ChangesLost
         };
       }

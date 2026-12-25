@@ -1665,37 +1665,9 @@ namespace keepass2android
     private PreloadedDatabaseData PreloadDbFile()
     {
       Kp2aLog.Log("Pre-loading database file starting");
-      var fileStorage = App.Kp2a.GetFileStorage(_ioConnection);
-
-      //Preloading happens before the user even entered their password, so don't report problems with
-      //the source file here: if it couldn't be read or written, we report RequiresSubsequentSync
-      //below and the synchronization which is then started reports the error with proper context.
-      if (fileStorage is IOfflineSwitchable switchable)
-      {
-        switchable.TriggerWarningWhenFallingBackToCache = false;
-        switchable.WarnWhenSaveToRemoteFails = false;
-      }
-
-      //With "synchronize offline cache in background", the database should open immediately from the
-      //cache instead of waiting for the source file.
-      if (App.Kp2a.SyncInBackgroundPreference
-          && fileStorage is CachingFileStorage cachingFileStorageForPreload
-          && cachingFileStorageForPreload.IsCached(_ioConnection))
-      {
-        cachingFileStorageForPreload.IsOffline = true;
-      }
-
-      var stream = fileStorage.OpenFileForRead(_ioConnection);
-
-      var memoryStream = Util.StreamToMemoryStream(stream);
-
-      //If cache and source file may differ, we need to synchronize. Nothing else would notice that,
-      //so remember it and let LoadDb trigger a sync once the database is open.
-      bool requiresSubsequentSync = (fileStorage as CachingFileStorage)?.CacheDiffersFromRemoteAfterLastRead == true;
-
-      Kp2aLog.Log("Pre-loading database file completed, requiresSubsequentSync=" + requiresSubsequentSync);
-
-      return new PreloadedDatabaseData { Data = memoryStream, RequiresSubsequentSync = requiresSubsequentSync };
+      PreloadedDatabaseData result = LoadDb.PreloadDatabaseFile(App.Kp2a, _ioConnection);
+      Kp2aLog.Log("Pre-loading database file completed, requiresSubsequentSync=" + result.RequiresSubsequentSync);
+      return result;
     }
 
     protected override void OnSaveInstanceState(Bundle outState)

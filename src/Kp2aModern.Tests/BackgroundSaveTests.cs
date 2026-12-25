@@ -653,8 +653,11 @@ namespace Kp2aModern.Tests
       Assert.Equal(2, attempts);
       Assert.Equal(1, closedSnapshots);
       var status = coordinator.GetStatus(ioc);
-      Assert.True(status.HasFailedSave);
+      Assert.Equal(BackgroundSaveState.Failed, status.State);
+      Assert.False(status.HasFailedSave);
       Assert.True(status.ChangesLost); // No preserver provided -> truthfully marked lost
+      Assert.Equal("Read-only media", status.LostChangesError);
+      Assert.Equal("Read-only media", status.ErrorMessage);
       Assert.False(liveWeak.TryGetTarget(out _));
       Assert.False(snapWeak.TryGetTarget(out _));
 
@@ -668,8 +671,10 @@ namespace Kp2aModern.Tests
       Assert.True(coordinator.GetStatus(ioc).ChangesLost);
 
       coordinator.AcknowledgeLostChanges(ioc);
+      Assert.Equal(BackgroundSaveState.Idle, coordinator.GetStatus(ioc).State);
       Assert.False(coordinator.HasFailedSave(ioc));
       Assert.False(coordinator.GetStatus(ioc).ChangesLost);
+      Assert.Null(coordinator.GetStatus(ioc).LostChangesError);
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
@@ -1140,6 +1145,171 @@ namespace Kp2aModern.Tests
       Assert.False(coordinator.RetrySave(db, CloneStubDb));
 
       return new WeakReference<Database>(db);
+    }
+
+    [Fact]
+    public async Task PreloadDuringPendingSaveWaitsAndDoesNotLoseEdit()
+    {
+      var server = SafeUploadTests.Server.Create();
+      server.Content = Text("shared");
+      var app = new CoordinatorTestApp(_folder, server);
+      app.Storage().OpenFileForRead(app.Database.Ioc).Dispose();
+      app.Database.Lines = new SortedSet<string> { "shared" };
+
+      using var saveStarted = new ManualResetEventSlim(false);
+      using var allowWrite = new ManualResetEventSlim(false);
+
+      var coordinator = new BackgroundSaveCoordinator(req =>
+      {
+        saveStarted.Set();
+        Assert.True(allowWrite.Wait(TimeSpan.FromSeconds(5)));
+        var storage = app.Storage();
+        storage.IsOffline = true;
+        storage.WarnWhenSaveToRemoteFails = false;
+        req.Snapshot.SaveData(storage);
+        return new BackgroundSaveResult { Success = true, RequiresSubsequentSync = true };
+      });
+      app.Coordinator = coordinator;
+
+      // Save edit-1 asynchronously and lock while it is still encrypting/writing.
+      app.Database.Lines.Add("edit-1");
+      coordinator.EnqueueSave(app.Database, CloneStubDb(app.Database));
+      Assert.True(saveStarted.Wait(TimeSpan.FromSeconds(5)));
+
+      app.IsLocked = true;
+      coordinator.OnDatabaseClosed(app.Database.Ioc);
+
+      // Simulate PasswordActivity.PreloadDbFile starting immediately on the lock screen
+      // before the in-flight save has finished writing to the cache.
+      Task<PreloadedDatabaseData> preloadTask = Task.Run(() =>
+          LoadDb.PreloadDatabaseFile(app, app.Database.Ioc));
+
+      await Task.Delay(50);
+      Assert.False(preloadTask.IsCompleted); // Preload must wait for the pending save!
+
+      allowWrite.Set();
+      PreloadedDatabaseData preloaded = await preloadTask;
+      Assert.NotNull(preloaded.Data);
+
+      // Unlock using the preloaded data, sync, then make edit-2 and sync again.
+      app.IsLocked = false;
+      bool loadedOk = false;
+      var load = new LoadDb(app, app.Database.Ioc, Task.FromResult(preloaded), new CompositeKey(""), "",
+          new ActionOnOperationFinished(app, (ok, _, _) => loadedOk = ok), true, true);
+      load.Run();
+      Assert.True(loadedOk);
+      Assert.Contains("edit-1", app.Database.Lines);
+
+      bool sync1Ok = false;
+      new SynchronizeCachedDatabase(app, app.Database,
+          new ActionOnOperationFinished(app, (ok, _, _) => sync1Ok = ok),
+          new BackgroundDatabaseModificationLocker(app)).Run();
+      Assert.True(sync1Ok);
+
+      app.Database.Lines.Add("edit-2");
+      var offlineStorage = app.Storage();
+      offlineStorage.IsOffline = true;
+      offlineStorage.WarnWhenSaveToRemoteFails = false;
+      app.Database.SaveData(offlineStorage);
+
+      bool sync2Ok = false;
+      new SynchronizeCachedDatabase(app, app.Database,
+          new ActionOnOperationFinished(app, (ok, _, _) => sync2Ok = ok),
+          new BackgroundDatabaseModificationLocker(app)).Run();
+      Assert.True(sync2Ok);
+
+      string[] onServer = Encoding.UTF8.GetString(server.Content!).Split('\n');
+      Assert.Contains("edit-1", onServer);
+      Assert.Contains("edit-2", onServer);
+      Assert.Contains("shared", onServer);
+    }
+
+    [Fact]
+    public void DismissingLostChangesNoticeDoesNotHideOrLoseNewerFailedSave()
+    {
+      bool failSaves = true;
+      bool preserveEnabled = false;
+      string[]? preservedLines = null;
+      int preserveAttempts = 0;
+
+      var coordinator = new BackgroundSaveCoordinator(
+          req => failSaves
+              ? new BackgroundSaveResult { Success = false, ErrorMessage = "Disk full" }
+              : new BackgroundSaveResult { Success = true },
+          preserveSnapshotOnLockFailure: snap =>
+          {
+            Interlocked.Increment(ref preserveAttempts);
+            if (!preserveEnabled)
+              return false;
+            preservedLines = snap.Lines.ToArray();
+            return true;
+          });
+
+      var ioc = new IOConnectionInfo { Path = "file:///storage/lost-then-fail.kdbx" };
+      var firstSession = new Database { Ioc = ioc, Lines = new SortedSet<string> { "lost-edit" } };
+      coordinator.EnqueueSave(firstSession, CloneStubDb(firstSession));
+      Assert.True(coordinator.WaitForPendingSaves(ioc, TimeSpan.FromSeconds(5)));
+
+      // Lock while storage is full and unmerged copy fails -> ChangesLost notice raised.
+      coordinator.OnDatabaseClosed(ioc);
+      Assert.True(coordinator.WaitForPendingSaves(ioc, TimeSpan.FromSeconds(5)));
+      Assert.Equal(1, preserveAttempts);
+      Assert.True(coordinator.GetStatus(ioc).ChangesLost);
+      Assert.False(coordinator.GetStatus(ioc).HasFailedSave);
+
+      // Reopen database and make a new edit that also fails while unlocked.
+      var reopened = new Database { Ioc = ioc, Lines = new SortedSet<string> { "new-edit" } };
+      coordinator.EnqueueSave(reopened, CloneStubDb(reopened));
+      Assert.True(coordinator.WaitForPendingSaves(ioc, TimeSpan.FromSeconds(5)));
+
+      DatabaseSaveStatus both = coordinator.GetStatus(ioc);
+      Assert.Equal(BackgroundSaveState.Failed, both.State);
+      Assert.True(both.ChangesLost);
+      Assert.True(both.HasFailedSave);
+      Assert.Equal("Disk full", both.ErrorMessage);
+      Assert.Equal("Disk full", both.LostChangesError);
+      Assert.True(coordinator.HasPendingOrFailedSave(ioc));
+
+      // Dismissing the old lost-changes notice must NOT clear the active failed save.
+      coordinator.AcknowledgeLostChanges(ioc);
+      DatabaseSaveStatus afterDismiss = coordinator.GetStatus(ioc);
+      Assert.Equal(BackgroundSaveState.Failed, afterDismiss.State);
+      Assert.False(afterDismiss.ChangesLost);
+      Assert.Null(afterDismiss.LostChangesError);
+      Assert.True(afterDismiss.HasFailedSave);
+      Assert.True(coordinator.HasPendingOrFailedSave(ioc));
+
+      // Retry must work (even if ChangesLost were still set; test retry on a second lost+fail cycle too).
+      preserveEnabled = true;
+      coordinator.OnDatabaseClosed(ioc);
+      Assert.True(coordinator.WaitForPendingSaves(ioc, TimeSpan.FromSeconds(5)));
+      Assert.True(preserveAttempts >= 2);
+      Assert.NotNull(preservedLines);
+      Assert.Contains("new-edit", preservedLines!);
+      Assert.False(coordinator.HasFailedSave(ioc));
+
+      // Verify RetrySave also succeeds while ChangesLost and HasFailedSave are simultaneously true,
+      // and preserving a newer post-lock failure does not silently clear an earlier unacknowledged loss.
+      preserveEnabled = false;
+      var session3 = new Database { Ioc = ioc, Lines = new SortedSet<string> { "lost-again" } };
+      coordinator.EnqueueSave(session3, CloneStubDb(session3));
+      Assert.True(coordinator.WaitForPendingSaves(ioc, TimeSpan.FromSeconds(5)));
+      coordinator.OnDatabaseClosed(ioc);
+      Assert.True(coordinator.WaitForPendingSaves(ioc, TimeSpan.FromSeconds(5)));
+      Assert.True(coordinator.GetStatus(ioc).ChangesLost);
+
+      var session4 = new Database { Ioc = ioc, Lines = new SortedSet<string> { "retry-me" } };
+      coordinator.EnqueueSave(session4, CloneStubDb(session4));
+      Assert.True(coordinator.WaitForPendingSaves(ioc, TimeSpan.FromSeconds(5)));
+      Assert.True(coordinator.GetStatus(ioc).ChangesLost);
+      Assert.True(coordinator.GetStatus(ioc).HasFailedSave);
+
+      failSaves = false;
+      Assert.True(coordinator.RetrySave(session4, CloneStubDb));
+      Assert.True(coordinator.WaitForPendingSaves(ioc, TimeSpan.FromSeconds(5)));
+      Assert.False(coordinator.GetStatus(ioc).HasFailedSave);
+      Assert.True(coordinator.GetStatus(ioc).ChangesLost);
+      Assert.Equal(BackgroundSaveState.Failed, coordinator.GetStatus(ioc).State);
     }
 
     private sealed class CoordinatorTestApp : IKp2aApp, ICacheSupervisor

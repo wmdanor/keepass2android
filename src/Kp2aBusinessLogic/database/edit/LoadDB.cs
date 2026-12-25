@@ -216,6 +216,49 @@ namespace keepass2android
     public Exception Exception { get; set; }
 
     /// <summary>
+    /// Preloads database bytes before password entry, waiting for any pending background save
+    /// so a quick lock-and-unlock never reads a stale cache/file version.
+    /// </summary>
+    public static PreloadedDatabaseData PreloadDatabaseFile(IKp2aApp app, IOConnectionInfo ioc)
+    {
+      app.WaitForPendingSaves(ioc);
+
+      var fileStorage = app.GetFileStorage(ioc);
+
+      //Preloading happens before the user even entered their password, so don't report problems with
+      //the source file here: if it couldn't be read or written, we report RequiresSubsequentSync
+      //below and the synchronization which is then started reports the error with proper context.
+      if (fileStorage is IOfflineSwitchable switchable)
+      {
+        switchable.TriggerWarningWhenFallingBackToCache = false;
+        switchable.WarnWhenSaveToRemoteFails = false;
+      }
+
+      //With "synchronize offline cache in background", the database should open immediately from the
+      //cache instead of waiting for the source file.
+      if (app.SyncInBackgroundPreference
+          && fileStorage is CachingFileStorage cachingFileStorageForPreload
+          && cachingFileStorageForPreload.IsCached(ioc))
+      {
+        cachingFileStorageForPreload.IsOffline = true;
+      }
+
+      MemoryStream memoryStream;
+      using (Stream stream = fileStorage.OpenFileForRead(ioc))
+      {
+        memoryStream = new MemoryStream();
+        stream.CopyTo(memoryStream);
+        memoryStream.Seek(0, SeekOrigin.Begin);
+      }
+
+      //If cache and source file may differ, we need to synchronize. Nothing else would notice that,
+      //so remember it and let LoadDb trigger a sync once the database is open.
+      bool requiresSubsequentSync = (fileStorage as CachingFileStorage)?.CacheDiffersFromRemoteAfterLastRead == true;
+
+      return new PreloadedDatabaseData { Data = memoryStream, RequiresSubsequentSync = requiresSubsequentSync };
+    }
+
+    /// <summary>
     /// Loads the source file instead of the cached version, which could not be opened with the entered key.
     /// </summary>
     /// <returns>false if the source file cannot be read or does not differ</returns>

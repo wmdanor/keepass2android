@@ -1973,6 +1973,34 @@ namespace keepass2android
 
       try
       {
+        // Guard against overwriting an external change made after the file was opened/preloaded.
+        byte[] expectedHash = db.KpDatabase.HashOfFileOnDisk;
+        if (expectedHash != null)
+        {
+          byte[] remoteBytes;
+          using (Stream remoteStream = fileStorage.OpenFileForRead(db.Ioc))
+          using (var ms = new MemoryStream())
+          {
+            remoteStream.CopyTo(ms);
+            remoteBytes = ms.ToArray();
+          }
+          if (!System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                  System.Security.Cryptography.SHA256.HashData(remoteBytes), expectedHash))
+          {
+            DatabasesBackgroundModificationLock.EnterWriteLock();
+            try
+            {
+              db.MergeOtherVersion(new MemoryStream(remoteBytes));
+              db.UpdateGlobals();
+            }
+            finally
+            {
+              DatabasesBackgroundModificationLock.ExitWriteLock();
+            }
+            MarkAllGroupsAsDirty();
+          }
+        }
+
         db.SaveData(fileStorage);
         db.LastFileVersion = fileStorage.GetCurrentFileVersionFast(db.Ioc);
         MarkExternalSaveSucceeded(db);
@@ -2025,7 +2053,8 @@ namespace keepass2android
       if (db == null || !DatabaseIsUnlocked || QuickLocked || !OpenDatabases.Contains(db))
         return;
 
-      if (SaveCoordinator.GetStatus(db.Ioc).ChangesLost)
+      var saveStatus = SaveCoordinator.GetStatus(db.Ioc);
+      if (saveStatus.ChangesLost && !saveStatus.HasFailedSave)
         return;
 
       if (!db.CanSaveInBackground)
@@ -2297,7 +2326,26 @@ namespace keepass2android
     {
       try
       {
-        foreach (var db in OpenDatabases)
+        if (element == null)
+          return null;
+
+        Database[] openDatabases = OpenDatabases.ToArray();
+        // Prefer exact object identity so edits succeed when two open databases contain copies
+        // sharing the same UUID (e.g., vault and backup copy open simultaneously).
+        foreach (var db in openDatabases)
+        {
+          if ((element is PwEntry entry && entry.Uuid != null
+                  && db.EntriesById.TryGetValue(entry.Uuid, out PwEntry liveEntry)
+                  && ReferenceEquals(liveEntry, entry))
+              || (element is PwGroup group && group.Uuid != null
+                  && db.GroupsById.TryGetValue(group.Uuid, out PwGroup liveGroup)
+                  && ReferenceEquals(liveGroup, group)))
+          {
+            return db;
+          }
+        }
+
+        foreach (var db in openDatabases)
         {
           //we compare UUIDs and not by reference. this is more robust and works with history items as well
           if (db.Elements.Any(e => e.Uuid?.Equals(element.Uuid) == true))
