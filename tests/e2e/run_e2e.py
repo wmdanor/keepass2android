@@ -218,10 +218,15 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         nodes = self.device.dump_nodes()
         self.assertFalse(find_nodes(nodes, text=unexpected))
         if not find_nodes(nodes, short_id="password_edit"):
+            # FileSelectActivity may still be redirecting automatically to PasswordActivity
+            time.sleep(0.8)
+            nodes = self.device.dump_nodes()
+            self.assertFalse(find_nodes(nodes, text=unexpected))
+        if not find_nodes(nodes, short_id="password_edit"):
             recent = find_nodes(nodes, text_contains="e2e_test_vault.kdbx")
             if recent:
                 self.device.tap_node(recent[0])
-            else:
+            elif find_nodes(nodes, short_id="start_open_file"):
                 self._open_fixture_via_system_file_picker()
         self._unlock_on_password_screen(password, clear_first=True)
 
