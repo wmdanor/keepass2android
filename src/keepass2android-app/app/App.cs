@@ -1969,7 +1969,7 @@ namespace keepass2android
       catch (Exception ex)
       {
         Kp2aLog.LogUnexpectedError(ex);
-        OnBackgroundSaveFailed(db, ExceptionUtil.GetErrorMessage(ex));
+        OnBackgroundSaveFailed(db, Util.GetErrorMessage(ex));
       }
     }
 
