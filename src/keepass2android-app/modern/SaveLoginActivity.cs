@@ -197,25 +197,48 @@ namespace keepass2android.modern
         return;
 
       // The vault may have been reloaded or locked while the dialog was open
-      var db = App.Kp2a.DatabaseIsUnlocked ? App.Kp2a.TryGetDatabase(candidate.Ioc) : null;
-      if (db == null || !db.EntriesById.TryGetValue(candidate.Uuid, out PwEntry? entry))
+      Database? db;
+      PwEntry? entry;
+      PwEntry initialEntry;
+      App.Kp2a.DatabasesBackgroundModificationLock.EnterReadLock();
+      try
+      {
+        lock (App.Kp2a.LiveDatabaseEditLock)
+        {
+          db = App.Kp2a.DatabaseIsUnlocked ? App.Kp2a.TryGetDatabase(candidate.Ioc) : null;
+          if (db == null || !db.EntriesById.TryGetValue(candidate.Uuid, out entry))
+          {
+            db = null;
+            entry = null;
+            initialEntry = null!;
+          }
+          else
+          {
+            // UpdateEntry resolves the owning database by entry reference
+            App.Kp2a.CurrentDb = db;
+            _ioc = db.Ioc;
+
+            initialEntry = entry.CloneDeep();
+            entry.History = entry.History.CloneDeep();
+            entry.CreateBackup(null);
+            entry.Strings.Set(PwDefs.PasswordField, new ProtectedString(true, task.GetField(PwDefs.PasswordField)));
+            entry.Touch(true, false);
+            entry.MaintainBackups(db.KpDatabase);
+          }
+        }
+      }
+      finally
+      {
+        App.Kp2a.DatabasesBackgroundModificationLock.ExitReadLock();
+      }
+
+      if (db == null || entry == null)
       {
         _dialog = null;
         if (App.Kp2a.DatabaseIsUnlocked)
           CheckLogin(task);
         return;
       }
-
-      // UpdateEntry saves the current database
-      App.Kp2a.CurrentDb = db;
-      _ioc = db.Ioc;
-
-      PwEntry initialEntry = entry.CloneDeep();
-      entry.History = entry.History.CloneDeep();
-      entry.CreateBackup(null);
-      entry.Strings.Set(PwDefs.PasswordField, new ProtectedString(true, task.GetField(PwDefs.PasswordField)));
-      entry.Touch(true, false);
-      entry.MaintainBackups(db.KpDatabase);
 
       _isSaving = true;
       var onFinished = new ActionInContextInstanceOnOperationFinished(ContextInstanceId, App.Kp2a, (success, message, context) =>

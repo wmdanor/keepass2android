@@ -51,12 +51,42 @@ namespace keepass2android
     }
 
 
-    public override bool RunsSaveInBackground => true;
+    private Database ResolveTargetDatabase(IKp2aApp app)
+    {
+      if (Group == null)
+        return null;
+
+      Database db = app.TryFindDatabaseForElement(Group);
+      if (db == null)
+        return null;
+
+      if (!db.GroupsById.TryGetValue(Group.Uuid, out PwGroup liveGroup) || !ReferenceEquals(liveGroup, Group))
+        return null;
+
+      return db;
+    }
+
+    public override System.Collections.Generic.IEnumerable<KeePassLib.Serialization.IOConnectionInfo> TargetDatabaseIocs
+    {
+      get
+      {
+        Database db = ResolveTargetDatabase(_app);
+        return db?.Ioc != null ? [db.Ioc] : System.Array.Empty<KeePassLib.Serialization.IOConnectionInfo>();
+      }
+    }
+
+    public override bool RunsSaveInBackground => ResolveTargetDatabase(_app)?.CanSaveInBackground == true;
 
     public override void RunInBackgroundSave(IKp2aApp app)
     {
-      Database db = Db;
-      if (db == null || !db.CanWrite)
+      Database db = ResolveTargetDatabase(app);
+      if (db == null)
+      {
+        Finish(false, "Cannot save changes. Database was closed or reloaded.");
+        return;
+      }
+
+      if (!db.CanWrite)
       {
         Finish(false, "Cannot save changes. File is read-only!");
         return;
@@ -73,6 +103,13 @@ namespace keepass2android
 
     public override void Run()
     {
+      Database db = ResolveTargetDatabase(_app);
+      if (db == null)
+      {
+        Finish(false, "Cannot save changes. Database was closed or reloaded.");
+        return;
+      }
+
       // modify group:
       Group.Name = _name;
       Group.IconId = _iconId;
@@ -80,7 +117,7 @@ namespace keepass2android
       Group.Touch(true);
 
       // Commit to disk
-      SaveDb save = new SaveDb(_app, Db, operationFinishedHandler);
+      SaveDb save = new SaveDb(_app, db, operationFinishedHandler);
       save.SetStatusLogger(StatusLogger);
       save.Run();
     }

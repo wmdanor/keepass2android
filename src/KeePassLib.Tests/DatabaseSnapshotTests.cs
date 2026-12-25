@@ -167,5 +167,29 @@ namespace KeePassLib.Tests
       Assert.Equal(41u, reopened.RootGroup.Entries.UCount);
       Assert.Equal("Initial Entry", reopened.RootGroup.Entries.GetAt(0).Strings.ReadSafe(PwDefs.TitleField));
     }
+
+    private sealed class FakeSeedBasedKey : IUserKey, ISeedBasedUserKey
+    {
+      public ProtectedBinary KeyData => new ProtectedBinary(true, new byte[32]);
+      public uint GetMinKdbxVersion() => KdbxFile.FileVersion32_4;
+      public void SetParams(byte[] masterSeed, byte[] kdfSeed) { }
+    }
+
+    [Fact]
+    public void CanSaveInBackground_ReturnsFalseForSeedBasedOrNullMasterKey()
+    {
+      PwDatabase passwordDb = CreateSampleDatabase();
+      Assert.True(passwordDb.CanSaveInBackground);
+
+      var seedKey = new CompositeKey();
+      seedKey.AddUserKey(new KcpPassword("pass"));
+      seedKey.AddUserKey(new FakeSeedBasedKey());
+      var hardwareDb = new PwDatabase();
+      hardwareDb.New(new IOConnectionInfo { Path = "memory://hw.kdbx" }, seedKey, "HardwareVault");
+      Assert.False(hardwareDb.CanSaveInBackground);
+
+      var keylessDb = new PwDatabase();
+      Assert.False(keylessDb.CanSaveInBackground);
+    }
   }
 }

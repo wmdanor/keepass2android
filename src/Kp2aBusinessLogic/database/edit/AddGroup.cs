@@ -61,12 +61,42 @@ namespace keepass2android
     }
 
 
-    public override bool RunsSaveInBackground => !DontSave;
+    private Database ResolveTargetDatabase(IKp2aApp app)
+    {
+      if (Parent == null)
+        return null;
+
+      Database db = app.TryFindDatabaseForElement(Parent);
+      if (db == null)
+        return null;
+
+      if (!db.GroupsById.TryGetValue(Parent.Uuid, out PwGroup liveParent) || !ReferenceEquals(liveParent, Parent))
+        return null;
+
+      return db;
+    }
+
+    public override System.Collections.Generic.IEnumerable<KeePassLib.Serialization.IOConnectionInfo> TargetDatabaseIocs
+    {
+      get
+      {
+        Database db = ResolveTargetDatabase(_app);
+        return db?.Ioc != null ? [db.Ioc] : System.Array.Empty<KeePassLib.Serialization.IOConnectionInfo>();
+      }
+    }
+
+    public override bool RunsSaveInBackground => !DontSave && ResolveTargetDatabase(_app)?.CanSaveInBackground == true;
 
     public override void RunInBackgroundSave(IKp2aApp app)
     {
-      Database db = app.CurrentDb;
-      if (db == null || !db.CanWrite)
+      Database db = ResolveTargetDatabase(app);
+      if (db == null)
+      {
+        Finish(false, "Cannot save changes. Database was closed or reloaded.");
+        return;
+      }
+
+      if (!db.CanWrite)
       {
         Finish(false, "Cannot save changes. File is read-only!");
         return;
@@ -87,6 +117,13 @@ namespace keepass2android
 
     public override void Run()
     {
+      Database db = ResolveTargetDatabase(_app);
+      if (db == null)
+      {
+        Finish(false, "Cannot save changes. Database was closed or reloaded.");
+        return;
+      }
+
       StatusLogger.UpdateMessage(UiStringKey.AddingGroup);
       // Generate new group
       Group = new PwGroup(true, true, _name, (PwIcon)_iconId);
@@ -95,11 +132,11 @@ namespace keepass2android
         Group.CustomIconUuid = _groupCustomIconId;
       }
       Parent.AddGroup(Group, true);
-      _app.CurrentDb.GroupsById[Group.Uuid] = Group;
-      _app.CurrentDb.Elements.Add(Group);
+      db.GroupsById[Group.Uuid] = Group;
+      db.Elements.Add(Group);
 
       // Commit to disk
-      SaveDb save = new SaveDb(_app, _app.CurrentDb, operationFinishedHandler, DontSave, null);
+      SaveDb save = new SaveDb(_app, db, operationFinishedHandler, DontSave, null);
       save.SyncInBackground = _app.SyncInBackgroundPreference;
       save.SetStatusLogger(StatusLogger);
       save.Run();

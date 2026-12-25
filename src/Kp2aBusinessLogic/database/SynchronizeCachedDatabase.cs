@@ -137,8 +137,7 @@ namespace keepass2android
         _app.WaitForPendingSaves(ioc, interruptible: true);
 
         _database.OtherVersion.Unreadable = UnreadableVersion.None;
-        foreach (string unmergedCopy in cachingFileStorage.GetUnmergedCopies(ioc))
-          MergeUnmergedCopy(unmergedCopy, ioc);
+        MergeUnmergedCopies(cachingFileStorage, ioc);
 
         //download file from remote location and calculate hash:
         StatusLogger.UpdateSubMessage(_app.GetResourceString(UiStringKey.DownloadingRemoteFile));
@@ -198,6 +197,7 @@ namespace keepass2android
                   }
                   else
                   {
+                    _app.MarkExternalSaveSucceeded(_database);
                     Finish(true, _app.GetResourceString(UiStringKey.SynchronizedDatabaseSuccessfully));
                   }
                 }), _database, false, remoteData, new ModificationWatcher(_modificationWatcher, OnInterrupted));
@@ -330,35 +330,56 @@ namespace keepass2android
     }
 
     /// <summary>
-    /// Adds the changes of this device which were set aside when the database was opened with a master password that
-    /// was changed on another device, or when the app was locked before they were saved. If that needs the old
-    /// password, everything else is still synchronized.
+    /// Merges all readable copies of this device which were set aside when the database was opened
+    /// with a master password changed on another device, or when the app was locked before they
+    /// were saved, then saves once to cache and deletes only the merged copies after saving succeeds.
+    /// Any copy that cannot be opened is kept and flagged without blocking the others.
     /// </summary>
-    private void MergeUnmergedCopy(string path, IOConnectionInfo ioc)
+    private void MergeUnmergedCopies(CachingFileStorage cachingFileStorage, IOConnectionInfo ioc)
     {
+      string[] unmergedCopies = cachingFileStorage.GetUnmergedCopies(ioc);
+      if (unmergedCopies.Length == 0)
+        return;
+
+      var mergedPaths = new List<string>();
       _modificationWatcher?.BeforeModifyDatabases();
       try
       {
-        _database.MergeOtherVersion(new MemoryStream(File.ReadAllBytes(path)), true);
-      }
-      catch (Exception e)
-      {
-        Kp2aLog.Log("Could not open the unmerged copy: " + e.Message);
-        _database.OtherVersion.Unreadable = UnreadableVersion.UnmergedCopy;
-        return;
+        foreach (string path in unmergedCopies)
+        {
+          try
+          {
+            _database.MergeOtherVersion(new MemoryStream(File.ReadAllBytes(path)), true);
+            mergedPaths.Add(path);
+          }
+          catch (Exception e)
+          {
+            Kp2aLog.Log("Could not open the unmerged copy: " + e.Message);
+            _database.OtherVersion.Unreadable = UnreadableVersion.UnmergedCopy;
+          }
+        }
       }
       finally
       {
         _modificationWatcher?.AfterModifyDatabases();
       }
 
-      //only to the cache, like a change which was made offline. The synchronization uploads or merges it.
+      if (mergedPaths.Count == 0)
+        return;
+
+      // Only to the cache, like a change which was made offline. The synchronization uploads or merges it.
       var offlineStorage = (CachingFileStorage)_app.GetFileStorage(ioc);
       offlineStorage.IsOffline = true;
       offlineStorage.WarnWhenSaveToRemoteFails = false;
       _database.SaveData(offlineStorage);
-      File.Delete(path);
-      //an entered password was right, even if another copy needs a different one
+      _app.MarkExternalSaveSucceeded(_database);
+
+      foreach (string path in mergedPaths)
+      {
+        File.Delete(path);
+      }
+
+      // An entered password was right for at least one copy, even if another copy needs a different one.
       _database.OtherVersion.Answered = null;
       new Handler(Looper.MainLooper).Post(() =>
       {

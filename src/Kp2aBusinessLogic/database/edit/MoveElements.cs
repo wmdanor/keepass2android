@@ -38,7 +38,60 @@ namespace keepass2android.database.edit
       _app = app;
     }
 
-    public override bool RunsSaveInBackground => true;
+    private List<Database> ResolveInvolvedDatabases(IKp2aApp app, out string error)
+    {
+      error = null;
+      var dbs = new List<Database>();
+      Database addDatabase = _targetGroup != null ? app.TryFindDatabaseForElement(_targetGroup) : null;
+      if (addDatabase == null
+          || !addDatabase.GroupsById.TryGetValue(_targetGroup.Uuid, out PwGroup liveTarget)
+          || !ReferenceEquals(liveTarget, _targetGroup))
+      {
+        error = "Did not find target database. Did you lock it?";
+        return null;
+      }
+      dbs.Add(addDatabase);
+
+      foreach (var elementToMove in _elementsToMove)
+      {
+        PwGroup pgParent = elementToMove.ParentGroup;
+        if (pgParent != _targetGroup && pgParent != null)
+        {
+          var dbRem = app.TryFindDatabaseForElement(elementToMove);
+          bool isCurrent = dbRem != null && (
+              (elementToMove is PwEntry e && dbRem.EntriesById.TryGetValue(e.Uuid, out PwEntry liveEntry) && ReferenceEquals(liveEntry, e))
+              || (elementToMove is PwGroup g && dbRem.GroupsById.TryGetValue(g.Uuid, out PwGroup liveGroup) && ReferenceEquals(liveGroup, g)));
+          if (!isCurrent)
+          {
+            error = "Did not find source database. Did you lock it?";
+            return null;
+          }
+          if (!dbs.Contains(dbRem))
+            dbs.Add(dbRem);
+        }
+      }
+      return dbs;
+    }
+
+    public override IEnumerable<KeePassLib.Serialization.IOConnectionInfo> TargetDatabaseIocs
+    {
+      get
+      {
+        var dbs = ResolveInvolvedDatabases(_app, out _);
+        return dbs != null
+            ? dbs.Where(d => d?.Ioc != null).Select(d => d.Ioc).ToList()
+            : Array.Empty<KeePassLib.Serialization.IOConnectionInfo>();
+      }
+    }
+
+    public override bool RunsSaveInBackground
+    {
+      get
+      {
+        var dbs = ResolveInvolvedDatabases(_app, out _);
+        return dbs != null && dbs.All(d => d.CanSaveInBackground);
+      }
+    }
 
     public override void RunInBackgroundSave(IKp2aApp app)
     {
@@ -119,12 +172,11 @@ namespace keepass2android.database.edit
       }
 
       HashSet<Database> removeDatabases = new HashSet<Database>();
-      Database addDatabase = _app.FindDatabaseForElement(_targetGroup);
-      if (addDatabase == null)
-      {
-        error = "Did not find target database. Did you lock it?";
+      List<Database> involved = ResolveInvolvedDatabases(_app, out error);
+      if (involved == null)
         return false;
-      }
+
+      Database addDatabase = involved[0];
       if (!addDatabase.CanWrite)
       {
         error = "Cannot save changes. File is read-only!";
@@ -132,22 +184,12 @@ namespace keepass2android.database.edit
       }
 
       // Pre-validate source databases before mutating any structure.
-      foreach (var elementToMove in _elementsToMove)
+      foreach (var dbRem in involved)
       {
-        PwGroup pgParent = elementToMove.ParentGroup;
-        if (pgParent != _targetGroup && pgParent != null)
+        if (!dbRem.CanWrite)
         {
-          var dbRem = _app.FindDatabaseForElement(elementToMove);
-          if (dbRem == null)
-          {
-            error = "Did not find source database. Did you lock it?";
-            return false;
-          }
-          if (!dbRem.CanWrite)
-          {
-            error = "Cannot save changes. File is read-only!";
-            return false;
-          }
+          error = "Cannot save changes. File is read-only!";
+          return false;
         }
       }
 

@@ -345,9 +345,56 @@ namespace Kp2aModern.Tests
       string copy = _app.Storage().GetUnmergedCopies(_app.Database.Ioc).Single();
       File.WriteAllBytes(copy[..^1] + "1", Text("second copy"));
 
+      int savesBefore = _app.Database.SaveCount;
       Assert.True(EnterPasswordAndSync("").Success);
       Assert.Equal(new[] { "#5new", "from phone", "second copy", "shared" }, OnServer);
       Assert.Empty(_app.Storage().GetUnmergedCopies(_app.Database.Ioc));
+      // Both merged copies are saved in a single cache write, then uploaded without another SaveDb.
+      Assert.Equal(1, _app.Database.SaveCount - savesBefore);
+    }
+
+    [Fact]
+    public void SeveralUnmergedCopiesAreMergedWithOneCacheSaveAndUnreadableCopyIsKept()
+    {
+      _app.Storage().OpenFileForRead(_app.Database.Ioc).Dispose();
+      string cacheBase = Directory.GetFiles(_folder, "*.cache", SearchOption.AllDirectories).Single();
+      File.WriteAllBytes(cacheBase + ".unmerged0", Text("copy-a", "shared"));
+      File.WriteAllBytes(cacheBase + ".unmerged1", Text("copy-b", "shared"));
+      File.WriteAllBytes(cacheBase + ".unmerged2", Text("copy-c", "shared"));
+      File.WriteAllBytes(cacheBase + ".unmerged3", Text("#9wrong-key", "unreachable"));
+
+      int savesBefore = _app.Database.SaveCount;
+      Assert.True(Sync().Success);
+      // Only 1 save writes all 3 readable copies; remote matches baseVersion so no second SaveDb runs.
+      Assert.Equal(1, _app.Database.SaveCount - savesBefore);
+      Assert.Equal(new[] { "copy-a", "copy-b", "copy-c", "shared" }, OnServer);
+      Assert.Equal(new[] { cacheBase + ".unmerged3" }, _app.Storage().GetUnmergedCopies(_app.Database.Ioc));
+      Assert.Equal(UnreadableVersion.UnmergedCopy, _app.Database.OtherVersion.Unreadable);
+    }
+
+    [Fact]
+    public void FailedCacheSaveDuringUnmergedCopyMergeKeepsAllCopiesOnDisk()
+    {
+      _app.Storage().OpenFileForRead(_app.Database.Ioc).Dispose();
+      string cacheBase = Directory.GetFiles(_folder, "*.cache", SearchOption.AllDirectories).Single();
+      string copy0 = cacheBase + ".unmerged0";
+      string copy1 = cacheBase + ".unmerged1";
+      File.WriteAllBytes(copy0, Text("copy-0", "shared"));
+      File.WriteAllBytes(copy1, Text("copy-1", "shared"));
+
+      _app.Database.UseFileTransaction = false;
+      // Lock the cache path by turning the temp writing path into a directory so SaveData throws.
+      string writingDir = cacheBase + ".writing";
+      Directory.CreateDirectory(writingDir);
+      try
+      {
+        Assert.False(Sync().Success);
+        Assert.Equal(new[] { copy0, copy1 }, _app.Storage().GetUnmergedCopies(_app.Database.Ioc));
+      }
+      finally
+      {
+        Directory.Delete(writingDir);
+      }
     }
 
     [Fact]
@@ -981,10 +1028,12 @@ namespace Kp2aModern.Tests
       public Action AfterCacheWriteBeforeReplacingDatabase { get; set; } = () => { };
       public ReaderWriterLockSlim DatabasesBackgroundModificationLock { get; } =
         new ReaderWriterLockSlim(LockRecursionPolicy.SupportsRecursion);
+      public object LiveDatabaseEditLock { get; } = new object();
 
       public void CloseDatabase(Database database) => IsLocked = true;
       public bool HasPendingOrFailedSave(IOConnectionInfo ioc) => false;
       public void WaitForPendingSaves(IOConnectionInfo? ioc = null, bool interruptible = false) { }
+      public void MarkExternalSaveSucceeded(Database db) { }
 
       public int Warnings { get; private set; }
       public int Questions { get; private set; }

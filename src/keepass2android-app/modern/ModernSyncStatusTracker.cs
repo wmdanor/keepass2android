@@ -39,6 +39,7 @@ namespace keepass2android.modern
     public bool HasLocalChanges { get; init; }
     public bool IsSaving { get; init; }
     public bool SaveFailed { get; init; }
+    public bool SaveChangesLost { get; init; }
   }
 
   /// <summary>
@@ -161,9 +162,10 @@ namespace keepass2android.modern
         {
           State = ModernSyncState.Error,
           LastMessage = saveStatus.ErrorMessage,
-          HasLocalChanges = true,
+          HasLocalChanges = !saveStatus.ChangesLost,
           IsSaving = saveStatus.IsSaving,
-          SaveFailed = true
+          SaveFailed = true,
+          SaveChangesLost = saveStatus.ChangesLost
         };
       }
 

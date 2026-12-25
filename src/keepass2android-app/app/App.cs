@@ -245,7 +245,7 @@ namespace keepass2android
           foreach (Database closingDb in closingDatabases)
           {
             if (closingDb?.Ioc != null)
-              _saveCoordinator?.OnDatabaseClosed(closingDb.Ioc);
+              _saveCoordinator?.OnDatabaseClosed(closingDb.Ioc, CreateSaveSnapshotSafe);
           }
 
           LastOpenedEntry = null;
@@ -423,6 +423,11 @@ namespace keepass2android
             .Commit();
       }
 
+      if (!replaceOnly && !(GetFileStorage(ioConnectionInfo) is CachingFileStorage))
+      {
+        MergeUnmergedCopiesForNonCachedDatabase(newDb, GetFileStorage(ioConnectionInfo));
+      }
+
       TimeoutHelper.ResumingApp();
 
       UpdateOngoingNotification();
@@ -463,7 +468,7 @@ namespace keepass2android
       }
 
       if (db?.Ioc != null)
-        _saveCoordinator?.OnDatabaseClosed(db.Ioc);
+        _saveCoordinator?.OnDatabaseClosed(db.Ioc, CreateSaveSnapshotSafe);
 
       UpdateOngoingNotification();
       //TODO broadcast event so affected activities can close/update? 
@@ -1740,8 +1745,21 @@ namespace keepass2android
       }
     }
 
+    private readonly object _backgroundSyncServiceLock = new object();
+    private bool _backgroundSyncStartPending;
+    private bool _backgroundSyncStopRequested;
+    private BackgroundSyncService? _runningBackgroundSyncService;
+
     public void StartBackgroundSyncService()
     {
+      lock (_backgroundSyncServiceLock)
+      {
+        _backgroundSyncStopRequested = false;
+        if (_backgroundSyncStartPending || _runningBackgroundSyncService != null)
+          return;
+        _backgroundSyncStartPending = true;
+      }
+
       try
       {
         Intent intent = new Intent(App.Context, typeof(BackgroundSyncService));
@@ -1750,16 +1768,39 @@ namespace keepass2android
       }
       catch (Exception e)
       {
+        lock (_backgroundSyncServiceLock)
+        {
+          _backgroundSyncStartPending = false;
+          _backgroundSyncStopRequested = false;
+        }
         Kp2aLog.LogUnexpectedError(e);
       }
     }
 
     public void StopBackgroundSyncServiceIfIdle()
     {
-      if (OperationRunner.Instance.HasActiveWork || HasActiveBackgroundSaves)
+      RequestStopBackgroundSyncService(onlyIfIdle: true);
+    }
+
+    internal void RequestStopBackgroundSyncService(bool onlyIfIdle)
+    {
+      if (onlyIfIdle && (OperationRunner.Instance.HasActiveWork || HasActiveBackgroundSaves))
         return;
 
-      if (_activeContext is BackgroundSyncService)
+      bool shouldCallStopService;
+      lock (_backgroundSyncServiceLock)
+      {
+        if (_backgroundSyncStartPending)
+        {
+          // Wait until OnStartCommand finishes StartForeground() before stopping, otherwise
+          // Android can terminate the app with ForegroundServiceDidNotStartInTimeException.
+          _backgroundSyncStopRequested = true;
+          return;
+        }
+        shouldCallStopService = _runningBackgroundSyncService != null || _activeContext is BackgroundSyncService;
+      }
+
+      if (shouldCallStopService)
       {
         try
         {
@@ -1769,6 +1810,37 @@ namespace keepass2android
         {
           Kp2aLog.LogUnexpectedError(e);
         }
+      }
+    }
+
+    internal bool OnBackgroundSyncServiceForegroundStarted(BackgroundSyncService service)
+    {
+      bool stopRequested;
+      lock (_backgroundSyncServiceLock)
+      {
+        _backgroundSyncStartPending = false;
+        _runningBackgroundSyncService = service;
+        stopRequested = _backgroundSyncStopRequested;
+        _backgroundSyncStopRequested = false;
+      }
+      return stopRequested || (!OperationRunner.Instance.HasActiveWork && !HasActiveBackgroundSaves);
+    }
+
+    internal void OnBackgroundSyncServiceStartFailed()
+    {
+      lock (_backgroundSyncServiceLock)
+      {
+        _backgroundSyncStartPending = false;
+        _backgroundSyncStopRequested = false;
+      }
+    }
+
+    internal void OnBackgroundSyncServiceStopped(BackgroundSyncService service)
+    {
+      lock (_backgroundSyncServiceLock)
+      {
+        if (ReferenceEquals(_runningBackgroundSyncService, service))
+          _runningBackgroundSyncService = null;
       }
     }
 
@@ -1789,7 +1861,9 @@ namespace keepass2android
             var coordinator = new BackgroundSaveCoordinator(
                 ExecuteBackgroundSave,
                 snapshot => snapshot.CloseSnapshot(),
-                (snapshot, hash, fileVersion) => snapshot.ApplyLastWrittenFileState(hash, fileVersion));
+                (snapshot, hash, fileVersion) => snapshot.ApplyLastWrittenFileState(hash, fileVersion),
+                CreateSaveSnapshotSafe,
+                PreserveSnapshotOnLockFailure);
             coordinator.StatusChanged += (_, _) =>
                 keepass2android.modern.ModernSyncStatusTracker.NotifySaveStateChanged();
             coordinator.SaveFailed += OnBackgroundSaveFailed;
@@ -1799,6 +1873,103 @@ namespace keepass2android
           }
           return _saveCoordinator;
         }
+      }
+    }
+
+    private CachingFileStorage GetUnmergedCopyStorage()
+    {
+      return new CachingFileStorage(new LocalFileStorage(this), LocaleManager.LocalizedAppContext, this);
+    }
+
+    private bool PreserveSnapshotOnLockFailure(Database snapshot)
+    {
+      if (snapshot?.Ioc == null || snapshot.KpDatabase == null || snapshot.DatabaseFormat == null)
+        return false;
+
+      try
+      {
+        GetUnmergedCopyStorage().KeepUnmergedCopy(
+            snapshot.Ioc,
+            stream => snapshot.DatabaseFormat.Save(snapshot.KpDatabase, stream));
+        Kp2aLog.Log("Saved encrypted unmerged copy after post-lock save failure.");
+        return true;
+      }
+      catch (Exception ex)
+      {
+        Kp2aLog.LogUnexpectedError(ex);
+        return false;
+      }
+    }
+
+    private void MergeUnmergedCopiesForNonCachedDatabase(Database db, IFileStorage fileStorage)
+    {
+      if (db?.Ioc == null)
+        return;
+
+      string[] copies;
+      try
+      {
+        copies = GetUnmergedCopyStorage().GetUnmergedCopies(db.Ioc);
+      }
+      catch (Exception ex)
+      {
+        Kp2aLog.LogUnexpectedError(ex);
+        return;
+      }
+
+      if (copies.Length == 0)
+        return;
+
+      var mergedPaths = new List<string>();
+      DatabasesBackgroundModificationLock.EnterWriteLock();
+      try
+      {
+        foreach (string path in copies)
+        {
+          try
+          {
+            db.MergeOtherVersion(new MemoryStream(File.ReadAllBytes(path)), true);
+            mergedPaths.Add(path);
+          }
+          catch (Exception ex)
+          {
+            Kp2aLog.Log("Could not open the unmerged copy: " + ex.Message);
+            db.OtherVersion.Unreadable = UnreadableVersion.UnmergedCopy;
+          }
+        }
+      }
+      finally
+      {
+        DatabasesBackgroundModificationLock.ExitWriteLock();
+      }
+
+      if (mergedPaths.Count == 0)
+        return;
+
+      db.UpdateGlobals();
+      MarkAllGroupsAsDirty();
+
+      if (!db.CanWrite)
+      {
+        OnBackgroundSaveFailed(db, "Cannot save recovered changes. File is read-only!");
+        return;
+      }
+
+      try
+      {
+        db.SaveData(fileStorage);
+        db.LastFileVersion = fileStorage.GetCurrentFileVersionFast(db.Ioc);
+        MarkExternalSaveSucceeded(db);
+        foreach (string path in mergedPaths)
+        {
+          File.Delete(path);
+        }
+        db.OtherVersion.Answered = null;
+      }
+      catch (Exception ex)
+      {
+        Kp2aLog.LogUnexpectedError(ex);
+        OnBackgroundSaveFailed(db, ExceptionUtil.GetErrorMessage(ex));
       }
     }
 
@@ -1814,7 +1985,10 @@ namespace keepass2android
       DatabasesBackgroundModificationLock.EnterReadLock();
       try
       {
-        return db.CreateSaveSnapshot();
+        lock (LiveDatabaseEditLock)
+        {
+          return db.CreateSaveSnapshot();
+        }
       }
       finally
       {
@@ -1824,17 +1998,32 @@ namespace keepass2android
 
     public void ScheduleBackgroundSave(Database db, bool showDatabaseIocInStatus = false)
     {
-      if (db == null)
+      if (db == null || !db.CanSaveInBackground)
         return;
 
-      Database snapshot = CreateSaveSnapshotSafe(db);
-      SaveCoordinator.EnqueueSave(db, snapshot, showDatabaseIocInStatus);
+      SaveCoordinator.EnqueueSave(db, showDatabaseIocInStatus);
     }
 
     public void RetryBackgroundSave(Database db)
     {
       if (db == null || !DatabaseIsUnlocked || QuickLocked || !OpenDatabases.Contains(db))
         return;
+
+      if (SaveCoordinator.GetStatus(db.Ioc).ChangesLost)
+        return;
+
+      if (!db.CanSaveInBackground)
+      {
+        var save = new SaveDb(this, db, new ActionOnOperationFinished(this, (ok, msg, ctx) =>
+        {
+          if (ok)
+            MarkExternalSaveSucceeded(db);
+          else
+            OnOperationFinishedHandler.DisplayMessage(ctx, msg, true);
+        }));
+        OperationRunner.Instance.Run(this, save, runBlocking: true);
+        return;
+      }
 
       SaveCoordinator.RetrySave(db, CreateSaveSnapshotSafe);
     }
@@ -2234,6 +2423,13 @@ namespace keepass2android
     /// Activities can acquire a reader lock if they want to make sure that no background operation is modifying the database while they are open.
     public ReaderWriterLockSlim DatabasesBackgroundModificationLock { get; } = new ReaderWriterLockSlim(LockRecursionPolicy.SupportsRecursion);
 
+    /// <summary>
+    /// Short-lived lock protecting in-place UI edits to live database entries/groups so the
+    /// background save worker never snapshots a half-applied mutation. Always acquire after
+    /// <see cref="DatabasesBackgroundModificationLock"/> read lock.
+    /// </summary>
+    public object LiveDatabaseEditLock { get; } = new object();
+
     public bool CancelBackgroundOperations()
     {
       if (!DatabasesBackgroundModificationLock.TryEnterReadLock(TimeSpan.FromSeconds(5)))
@@ -2410,8 +2606,7 @@ namespace keepass2android
 
     private void StopBackgroundSyncService()
     {
-      // Not StartService: Android may still regard the app as in the background here, and would then crash it
-      Context.StopService(new Intent(Context, typeof(BackgroundSyncService)));
+      Kp2a.RequestStopBackgroundSyncService(onlyIfIdle: false);
     }
 
     private void CreateNotificationChannels()

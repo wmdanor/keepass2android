@@ -87,6 +87,7 @@ namespace keepass2android
     void CloseDatabase(Database db);
 
     Database FindDatabaseForElement(IStructureItem element);
+    Database TryFindDatabaseForElement(IStructureItem element);
 
     /// <summary>
     /// Tell the app that the file from ioc was opened with keyfile.
@@ -175,6 +176,7 @@ namespace keepass2android
     void MarkExternalSaveSucceeded(Database db);
 
     ReaderWriterLockSlim DatabasesBackgroundModificationLock { get; }
+    object LiveDatabaseEditLock { get; }
     bool CancelBackgroundOperations();
 
     /// <summary>

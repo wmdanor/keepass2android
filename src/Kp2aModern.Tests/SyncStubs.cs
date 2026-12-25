@@ -238,6 +238,7 @@ namespace keepass2android
     bool SyncInBackgroundPreference { get; }
     IEnumerable<Database> OpenDatabases { get; }
     ReaderWriterLockSlim DatabasesBackgroundModificationLock { get; }
+    object LiveDatabaseEditLock { get; }
     void StoreOpenedFileAsRecent(IOConnectionInfo ioc, string keyfile, bool updateTimestamp);
 
     Database LoadDatabase(IOConnectionInfo ioc, MemoryStream data, CompositeKey key, IKp2aStatusLogger logger,
@@ -247,6 +248,7 @@ namespace keepass2android
 
     bool HasPendingOrFailedSave(IOConnectionInfo ioc);
     void WaitForPendingSaves(IOConnectionInfo? ioc = null, bool interruptible = false);
+    void MarkExternalSaveSucceeded(Database db);
 
     void AskYesNoCancel(UiStringKey titleKey, UiStringKey messageKey, UiStringKey yesString, UiStringKey noString,
       EventHandler<Android.Content.DialogClickEventArgs> yesHandler,
@@ -416,8 +418,11 @@ namespace keepass2android
       MasterKeyChanged = other.MasterKeyChanged;
     }
 
+    public int SaveCount { get; private set; }
+
     public void SaveData(IFileStorage storage)
     {
+      SaveCount++;
       using var transaction = storage.OpenWriteTransaction(Ioc, UseFileTransaction);
       string header = MasterKey.Password == "" ? "" : "#" + MasterKeyChanged + MasterKey.Password + "\n";
       transaction.OpenFile().Write(Encoding.UTF8.GetBytes(header + string.Join('\n', Lines)));

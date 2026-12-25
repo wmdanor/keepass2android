@@ -487,18 +487,36 @@ namespace keepass2android.modern
 
       if (_existingTemplateEntry != null)
       {
-        PwEntry initial = _existingTemplateEntry.CloneDeep();
-        _existingTemplateEntry.History = _existingTemplateEntry.History.CloneDeep();
-        _existingTemplateEntry.CreateBackup(null);
-
-        if (!ModernTemplateDbAdapter.WriteTemplateEntry(db, _existingTemplateEntry, edit, out string? error))
+        PwEntry initial;
+        string? error = null;
+        bool writeOk;
+        App.Kp2a.DatabasesBackgroundModificationLock.EnterReadLock();
+        try
         {
-          _existingTemplateEntry.RestoreFromBackup(0, db.KpDatabase);
+          lock (App.Kp2a.LiveDatabaseEditLock)
+          {
+            initial = _existingTemplateEntry.CloneDeep();
+            _existingTemplateEntry.History = _existingTemplateEntry.History.CloneDeep();
+            _existingTemplateEntry.CreateBackup(null);
+
+            writeOk = ModernTemplateDbAdapter.WriteTemplateEntry(db, _existingTemplateEntry, edit, out error);
+            if (!writeOk)
+              _existingTemplateEntry.RestoreFromBackup(0, db.KpDatabase);
+            else
+              _existingTemplateEntry.MaintainBackups(db.KpDatabase);
+          }
+        }
+        finally
+        {
+          App.Kp2a.DatabasesBackgroundModificationLock.ExitReadLock();
+        }
+
+        if (!writeOk)
+        {
           App.Kp2a.ShowMessage(this, error ?? "Invalid template definition", MessageSeverity.Error);
           return;
         }
 
-        _existingTemplateEntry.MaintainBackups(db.KpDatabase);
         var update = new UpdateEntry(App.Kp2a, initial, _existingTemplateEntry, doneHandler);
         new BlockingOperationStarter(App.Kp2a, update).Run();
       }
@@ -511,7 +529,19 @@ namespace keepass2android.modern
           return;
         }
 
-        var templatesGroup = ModernTemplateDbAdapter.EnsureTemplatesGroup(db, App.Kp2a);
+        PwGroup templatesGroup;
+        App.Kp2a.DatabasesBackgroundModificationLock.EnterReadLock();
+        try
+        {
+          lock (App.Kp2a.LiveDatabaseEditLock)
+          {
+            templatesGroup = ModernTemplateDbAdapter.EnsureTemplatesGroup(db, App.Kp2a);
+          }
+        }
+        finally
+        {
+          App.Kp2a.DatabasesBackgroundModificationLock.ExitReadLock();
+        }
         var addTask = AddEntry.GetInstance(App.Kp2a, newEntry, templatesGroup, doneHandler, db);
         new BlockingOperationStarter(App.Kp2a, addTask).Run();
       }

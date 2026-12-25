@@ -16,7 +16,9 @@ This file is part of Keepass2Android, Copyright 2013 Philipp Crocoll. This file 
   */
 
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using Android.App;
 using Android.Content;
@@ -143,7 +145,12 @@ namespace keepass2android
 
     public bool ShowDatabaseIocInStatus { get; set; }
 
-    public override bool RunsSaveInBackground => !_dontSave && _streamForOrigFile == null;
+    private bool _mergedIntoLiveDb;
+
+    public override IEnumerable<IOConnectionInfo> TargetDatabaseIocs =>
+        _db?.Ioc != null ? [_db.Ioc] : Array.Empty<IOConnectionInfo>();
+
+    public override bool RunsSaveInBackground => !_dontSave && _streamForOrigFile == null && _db?.CanSaveInBackground == true;
 
     public override void RunInBackgroundSave(IKp2aApp app)
     {
@@ -153,7 +160,13 @@ namespace keepass2android
         return;
       }
 
-      if (_db == null || !_db.CanWrite)
+      if (_db == null || !app.OpenDatabases.Contains(_db))
+      {
+        Finish(false, "Cannot save changes. Database is no longer open.");
+        return;
+      }
+
+      if (!_db.CanWrite)
       {
         Finish(false, "Cannot save changes. File is read-only!");
         return;
@@ -444,11 +457,11 @@ namespace keepass2android
       // the still-open live database so subsequent edits include them and the UI stays current.
       if (_liveDb != null && !ReferenceEquals(_liveDb, _db) && _app.OpenDatabases.Contains(_liveDb))
       {
-        MergeIntoLiveDatabase(_liveDb, remoteBytes);
+        _mergedIntoLiveDb = MergeIntoLiveDatabase(_liveDb, remoteBytes);
       }
     }
 
-    private void MergeIntoLiveDatabase(Database liveDb, byte[] remoteBytes)
+    private bool MergeIntoLiveDatabase(Database liveDb, byte[] remoteBytes)
     {
       bool writeLockAcquired = false;
       while (_app.OpenDatabases.Contains(liveDb))
@@ -461,12 +474,12 @@ namespace keepass2android
       }
 
       if (!writeLockAcquired)
-        return;
+        return false;
 
       try
       {
         if (!_app.OpenDatabases.Contains(liveDb))
-          return;
+          return false;
         liveDb.MergeOtherVersion(new MemoryStream(remoteBytes));
       }
       finally
@@ -482,6 +495,7 @@ namespace keepass2android
           _app.MarkAllGroupsAsDirty();
         }
       });
+      return true;
     }
 
     private Stream GetStreamForBaseFile(IFileStorage fileStorage, IOConnectionInfo ioc)
@@ -525,7 +539,7 @@ namespace keepass2android
       _db.SaveData(fileStorage);
       OrigFileChangedDuringSave = cachingFileStorage?.SourceFileChangedBeforeWrite == true;
       _db.LastFileVersion = fileStorage.GetCurrentFileVersionFast(ioc);
-      if (_liveDb != null && !ReferenceEquals(_liveDb, _db))
+      if (_liveDb != null && !ReferenceEquals(_liveDb, _db) && (!MergedOtherVersion || _mergedIntoLiveDb))
       {
         _liveDb.ApplySavedStateFrom(_db);
       }

@@ -142,9 +142,13 @@ public class OperationRunner
                         if (IsRunningBlocking(currentOperation))
                           TrySetupProgressDialog();
                       });
-          // Let any in-flight non-blocking local save finish writing to storage before
-          // blocking operations (e.g. SetPassword, LoadDb, ExportDb) touch the database/files.
-          app.WaitForPendingSaves();
+          // Let any in-flight non-blocking local save finish writing on the affected database(s)
+          // before blocking operations touch them, without stalling on an unrelated database prompt.
+          foreach (var targetIoc in currentOperation.TargetDatabaseIocs)
+          {
+            if (targetIoc != null)
+              app.WaitForPendingSaves(targetIoc);
+          }
         }
         else
         {

@@ -375,7 +375,9 @@
     <string name="old_master_password_delete">Delete the copy</string>
     <string name="modern_sync_state_saving">Saving changes…</string>
     <string name="modern_sync_state_save_failed">Save failed (changes kept in memory)</string>
+    <string name="modern_sync_state_save_lost">Save failed after locking (unsaved changes were lost)</string>
     <string name="modern_save_retry">Retry Save</string>
+    <string name="modern_save_lost_dismiss">Dismiss</string>
     <string name="modern_save_failed_banner">Could not save changes: %1$s</string>
     <string name="saving_database_cancelled">Saving was cancelled. Your changes are still kept in memory.</string>
 </resources>

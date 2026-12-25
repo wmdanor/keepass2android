@@ -652,9 +652,24 @@ namespace Kp2aModern.Tests
 
       Assert.Equal(2, attempts);
       Assert.Equal(1, closedSnapshots);
-      Assert.True(coordinator.HasFailedSave(ioc)); // Non-secret failure status metadata remains visible
+      var status = coordinator.GetStatus(ioc);
+      Assert.True(status.HasFailedSave);
+      Assert.True(status.ChangesLost); // No preserver provided -> truthfully marked lost
       Assert.False(liveWeak.TryGetTarget(out _));
       Assert.False(snapWeak.TryGetTarget(out _));
+
+      // Reopening and calling RetrySave must NOT clear lost-changes warning without the edit.
+      var reopened = new Database
+      {
+        Ioc = ioc,
+        Lines = new SortedSet<string> { "shared" }
+      };
+      Assert.False(coordinator.RetrySave(reopened, CloneStubDb));
+      Assert.True(coordinator.GetStatus(ioc).ChangesLost);
+
+      coordinator.AcknowledgeLostChanges(ioc);
+      Assert.False(coordinator.HasFailedSave(ioc));
+      Assert.False(coordinator.GetStatus(ioc).ChangesLost);
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
@@ -680,6 +695,396 @@ namespace Kp2aModern.Tests
       return (new WeakReference<Database>(live), new WeakReference<Database>(snap));
     }
 
+    [Fact]
+    public void PostLockSaveFailurePreservesEncryptedSnapshotAndClearsError()
+    {
+      using var saveStarted = new ManualResetEventSlim(false);
+      using var allowFail = new ManualResetEventSlim(false);
+      using var becameIdle = new ManualResetEventSlim(false);
+      string[]? preservedLines = null;
+      int closedSnapshots = 0;
+
+      var coordinator = new BackgroundSaveCoordinator(
+          req =>
+          {
+            saveStarted.Set();
+            Assert.True(allowFail.Wait(TimeSpan.FromSeconds(5)));
+            return new BackgroundSaveResult { Success = false, ErrorMessage = "content:// write failed" };
+          },
+          closeSnapshot: _ => Interlocked.Increment(ref closedSnapshots),
+          preserveSnapshotOnLockFailure: snap =>
+          {
+            preservedLines = snap.Lines.ToArray();
+            return true;
+          });
+      coordinator.ActiveSavesChanged += active =>
+      {
+        if (!active)
+          becameIdle.Set();
+      };
+
+      var ioc = new IOConnectionInfo { Path = "content://provider/vault.kdbx" };
+      var (liveWeak, snapWeak) = EnqueueLockAndPreserveForGcTest(coordinator, ioc, saveStarted, allowFail, becameIdle);
+
+      for (int i = 0; i < 4; i++)
+      {
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+        GC.WaitForPendingFinalizers();
+      }
+
+      Assert.NotNull(preservedLines);
+      Assert.Contains("new-password", preservedLines!);
+      Assert.Equal(1, closedSnapshots);
+      Assert.False(coordinator.HasFailedSave(ioc));
+      Assert.False(coordinator.GetStatus(ioc).ChangesLost);
+      Assert.False(liveWeak.TryGetTarget(out _));
+      Assert.False(snapWeak.TryGetTarget(out _));
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static (WeakReference<Database> liveRef, WeakReference<Database> snapRef) EnqueueLockAndPreserveForGcTest(
+        BackgroundSaveCoordinator coordinator,
+        IOConnectionInfo ioc,
+        ManualResetEventSlim saveStarted,
+        ManualResetEventSlim allowFail,
+        ManualResetEventSlim becameIdle)
+    {
+      var live = new Database
+      {
+        Ioc = ioc,
+        Lines = new SortedSet<string> { "shared", "new-password" }
+      };
+      var snap = CloneStubDb(live);
+      coordinator.EnqueueSave(live, snap);
+      Assert.True(saveStarted.Wait(TimeSpan.FromSeconds(5)));
+
+      coordinator.OnDatabaseClosed(ioc);
+      allowFail.Set();
+      Assert.True(becameIdle.Wait(TimeSpan.FromSeconds(5)));
+      Assert.True(coordinator.WaitForPendingSaves(ioc, TimeSpan.FromSeconds(5)));
+
+      return (new WeakReference<Database>(live), new WeakReference<Database>(snap));
+    }
+
+    [Fact]
+    public void StuckSaveOnOneDatabaseDoesNotBlockAnotherDatabase()
+    {
+      using var dbAStarted = new ManualResetEventSlim(false);
+      using var releaseDbA = new ManualResetEventSlim(false);
+      bool dbBSaved = false;
+
+      var coordinator = new BackgroundSaveCoordinator(req =>
+      {
+        if (req.Ioc.Path.EndsWith("a.kdbx", StringComparison.Ordinal))
+        {
+          dbAStarted.Set();
+          Assert.True(releaseDbA.Wait(TimeSpan.FromSeconds(5)));
+          return new BackgroundSaveResult { Success = true };
+        }
+        dbBSaved = true;
+        return new BackgroundSaveResult { Success = true };
+      });
+
+      var dbA = new Database
+      {
+        Ioc = new IOConnectionInfo { Path = "file:///storage/a.kdbx" },
+        Lines = new SortedSet<string> { "a-edit" }
+      };
+      var dbB = new Database
+      {
+        Ioc = new IOConnectionInfo { Path = "file:///storage/b.kdbx" },
+        Lines = new SortedSet<string> { "b-edit" }
+      };
+
+      coordinator.EnqueueSave(dbA, CloneStubDb(dbA));
+      Assert.True(dbAStarted.Wait(TimeSpan.FromSeconds(5)));
+
+      // Database B must finish immediately even while database A waits on an unanswered prompt.
+      coordinator.EnqueueSave(dbB, CloneStubDb(dbB));
+      Assert.True(coordinator.WaitForPendingSaves(dbB.Ioc, TimeSpan.FromSeconds(2)));
+      Assert.True(dbBSaved);
+
+      releaseDbA.Set();
+      Assert.True(coordinator.WaitForPendingSaves(dbA.Ioc, TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public void MarkExternalSaveSucceededUpdatesHashAndClearsResolvedFailure()
+    {
+      byte[] initialHash = SHA256.HashData(Text("initial"));
+      byte[] syncHash = SHA256.HashData(Text("after-sync"));
+      byte[]? observedHash = null;
+      string? observedVersion = null;
+      int call = 0;
+
+      var coordinator = new BackgroundSaveCoordinator(
+          req =>
+          {
+            if (Interlocked.Increment(ref call) == 1)
+            {
+              return new BackgroundSaveResult
+              {
+                Success = false,
+                ErrorMessage = "Transient error",
+                WrittenHashOfFileOnDisk = initialHash,
+                WrittenFileVersion = "v1"
+              };
+            }
+            return new BackgroundSaveResult { Success = true };
+          },
+          applyLastWrittenFileState: (_, hash, ver) =>
+          {
+            observedHash = hash;
+            observedVersion = ver;
+          });
+
+      var db = new Database
+      {
+        Ioc = new IOConnectionInfo { Path = "sftp://server/synced.kdbx" },
+        Lines = new SortedSet<string> { "shared", "edit-1" }
+      };
+
+      coordinator.EnqueueSave(db, CloneStubDb(db));
+      Assert.True(coordinator.WaitForPendingSaves(db.Ioc, TimeSpan.FromSeconds(5)));
+      Assert.True(coordinator.HasFailedSave(db.Ioc));
+
+      coordinator.MarkExternalSaveSucceeded(db, syncHash, "v2-after-sync");
+      Assert.False(coordinator.HasFailedSave(db.Ioc));
+
+      coordinator.EnqueueSave(db, CloneStubDb(db));
+      Assert.True(coordinator.WaitForPendingSaves(db.Ioc, TimeSpan.FromSeconds(5)));
+      Assert.Equal(syncHash, observedHash);
+      Assert.Equal("v2-after-sync", observedVersion);
+    }
+
+    [Fact]
+    public void ManyQuickEditsDuringSlowSaveCreateOneFollowUpSnapshotAndSave()
+    {
+      using var firstSaveStarted = new ManualResetEventSlim(false);
+      using var allowFirstSaveFinish = new ManualResetEventSlim(false);
+      var written = new ConcurrentQueue<string[]>();
+      var liveLock = new object();
+      int snapshotsCreated = 0;
+      int saveCount = 0;
+      int syncRequests = 0;
+      using var syncRequested = new ManualResetEventSlim(false);
+
+      var coordinator = new BackgroundSaveCoordinator(
+          req =>
+          {
+            if (Interlocked.Increment(ref saveCount) == 1)
+            {
+              firstSaveStarted.Set();
+              Assert.True(allowFirstSaveFinish.Wait(TimeSpan.FromSeconds(5)));
+            }
+            written.Enqueue(req.Snapshot.Lines.ToArray());
+            return new BackgroundSaveResult { Success = true, RequiresSubsequentSync = true };
+          },
+          createSnapshot: live =>
+          {
+            Interlocked.Increment(ref snapshotsCreated);
+            lock (liveLock)
+              return CloneStubDb(live);
+          });
+      coordinator.SubsequentSyncRequested += _ =>
+      {
+        Interlocked.Increment(ref syncRequests);
+        syncRequested.Set();
+      };
+
+      var db = new Database
+      {
+        Ioc = new IOConnectionInfo { Path = "sftp://server/deferred.kdbx" },
+        Lines = new SortedSet<string> { "shared", "edit-1" }
+      };
+
+      coordinator.EnqueueSave(db);
+      Assert.True(firstSaveStarted.Wait(TimeSpan.FromSeconds(5)));
+
+      for (int i = 2; i <= 6; i++)
+      {
+        lock (liveLock)
+          db.Lines.Add($"edit-{i}");
+        coordinator.EnqueueSave(db);
+      }
+
+      allowFirstSaveFinish.Set();
+      Assert.True(coordinator.WaitForPendingSaves(db.Ioc, TimeSpan.FromSeconds(5)));
+      Assert.True(syncRequested.Wait(TimeSpan.FromSeconds(5)));
+
+      Assert.Equal(2, snapshotsCreated);
+      Assert.Equal(2, saveCount);
+      Assert.Equal(1, syncRequests);
+      Assert.True(written.TryDequeue(out var first));
+      Assert.True(written.TryDequeue(out var second));
+      Assert.Equal(new[] { "edit-1", "shared" }, first);
+      Assert.Equal(new[] { "edit-1", "edit-2", "edit-3", "edit-4", "edit-5", "edit-6", "shared" }, second);
+    }
+
+    [Fact]
+    public void MergeWhileEditsWaitUsesLiveDatabaseAndAvoidsSecondConflict()
+    {
+      using var firstSaveStarted = new ManualResetEventSlim(false);
+      using var allowFirstSaveFinish = new ManualResetEventSlim(false);
+      var liveLock = new object();
+      var diskLines = new SortedSet<string> { "shared", "remote-change" };
+      var liveVersions = new Dictionary<Database, string>();
+      var snapshotVersions = new Dictionary<Database, string>();
+      int questions = 0;
+      int appliedStaleHash = 0;
+      int saveCount = 0;
+
+      var coordinator = new BackgroundSaveCoordinator(
+          req =>
+          {
+            int n = Interlocked.Increment(ref saveCount);
+            if (n == 1)
+            {
+              firstSaveStarted.Set();
+              Assert.True(allowFirstSaveFinish.Wait(TimeSpan.FromSeconds(5)));
+            }
+
+            string diskVer = string.Join('|', diskLines);
+            string snapVer = snapshotVersions.GetValueOrDefault(req.Snapshot, string.Empty);
+            if (snapVer != diskVer)
+            {
+              questions++;
+              req.Snapshot.Lines.UnionWith(diskLines);
+              lock (liveLock)
+              {
+                req.LiveDatabase!.Lines.UnionWith(diskLines);
+                liveVersions[req.LiveDatabase] = string.Join('|', req.Snapshot.Lines);
+              }
+              diskLines = new SortedSet<string>(req.Snapshot.Lines);
+              return new BackgroundSaveResult
+              {
+                Success = true,
+                MergedOtherVersion = true,
+                WrittenHashOfFileOnDisk = SHA256.HashData(Text(diskLines.ToArray())),
+                WrittenFileVersion = string.Join('|', diskLines)
+              };
+            }
+
+            diskLines = new SortedSet<string>(req.Snapshot.Lines);
+            lock (liveLock)
+              liveVersions[req.LiveDatabase!] = string.Join('|', diskLines);
+            return new BackgroundSaveResult
+            {
+              Success = true,
+              WrittenHashOfFileOnDisk = SHA256.HashData(Text(diskLines.ToArray())),
+              WrittenFileVersion = string.Join('|', diskLines)
+            };
+          },
+          applyLastWrittenFileState: (_, _, _) => Interlocked.Increment(ref appliedStaleHash),
+          createSnapshot: live =>
+          {
+            lock (liveLock)
+            {
+              var snap = CloneStubDb(live);
+              snapshotVersions[snap] = liveVersions.GetValueOrDefault(live, "shared");
+              return snap;
+            }
+          });
+
+      var db = new Database
+      {
+        Ioc = new IOConnectionInfo { Path = "file:///storage/one-merge.kdbx" },
+        Lines = new SortedSet<string> { "shared", "edit-1" }
+      };
+      liveVersions[db] = "shared";
+
+      coordinator.EnqueueSave(db);
+      Assert.True(firstSaveStarted.Wait(TimeSpan.FromSeconds(5)));
+
+      // Edits 2 and 3 arrive before Save 1 finishes its remote merge.
+      lock (liveLock)
+      {
+        db.Lines.Add("edit-2");
+        db.Lines.Add("edit-3");
+      }
+      coordinator.EnqueueSave(db);
+      coordinator.EnqueueSave(db);
+
+      allowFirstSaveFinish.Set();
+      Assert.True(coordinator.WaitForPendingSaves(db.Ioc, TimeSpan.FromSeconds(5)));
+
+      Assert.Equal(2, saveCount);
+      Assert.Equal(1, questions);
+      Assert.Equal(0, appliedStaleHash);
+      Assert.Equal(new[] { "edit-1", "edit-2", "edit-3", "remote-change", "shared" }, diskLines.ToArray());
+    }
+
+    [Fact]
+    public void LockWithPendingDeferredEditSnapshotsBeforeClosingAndKeepsLastEdit()
+    {
+      using var firstSaveStarted = new ManualResetEventSlim(false);
+      using var allowFirstSaveFinish = new ManualResetEventSlim(false);
+      var written = new ConcurrentQueue<string[]>();
+      var liveLock = new object();
+
+      var coordinator = new BackgroundSaveCoordinator(
+          req =>
+          {
+            if (req.Revision == 1)
+            {
+              firstSaveStarted.Set();
+              Assert.True(allowFirstSaveFinish.Wait(TimeSpan.FromSeconds(5)));
+            }
+            written.Enqueue(req.Snapshot.Lines.ToArray());
+            return new BackgroundSaveResult { Success = true };
+          },
+          createSnapshot: live =>
+          {
+            lock (liveLock)
+              return CloneStubDb(live);
+          });
+
+      var ioc = new IOConnectionInfo { Path = "file:///storage/lock-pending.kdbx" };
+      WeakReference<Database> liveWeak = EnqueueDeferredAndLockForGcTest(
+          coordinator, ioc, liveLock, firstSaveStarted, allowFirstSaveFinish);
+
+      for (int i = 0; i < 4; i++)
+      {
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+        GC.WaitForPendingFinalizers();
+      }
+
+      var all = written.ToArray();
+      Assert.Equal(2, all.Length);
+      Assert.Contains("last-edit-before-lock", all[^1]);
+      Assert.False(coordinator.HasFailedSave(ioc));
+      Assert.False(liveWeak.TryGetTarget(out _));
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference<Database> EnqueueDeferredAndLockForGcTest(
+        BackgroundSaveCoordinator coordinator,
+        IOConnectionInfo ioc,
+        object liveLock,
+        ManualResetEventSlim firstSaveStarted,
+        ManualResetEventSlim allowFirstSaveFinish)
+    {
+      var db = new Database
+      {
+        Ioc = ioc,
+        Lines = new SortedSet<string> { "shared", "edit-1" }
+      };
+
+      coordinator.EnqueueSave(db);
+      Assert.True(firstSaveStarted.Wait(TimeSpan.FromSeconds(5)));
+
+      // Second edit is only marked dirty (no snapshot yet when Full Lock runs).
+      lock (liveLock)
+        db.Lines.Add("last-edit-before-lock");
+      coordinator.EnqueueSave(db);
+
+      coordinator.OnDatabaseClosed(ioc);
+      allowFirstSaveFinish.Set();
+      Assert.True(coordinator.WaitForPendingSaves(ioc, TimeSpan.FromSeconds(5)));
+
+      return new WeakReference<Database>(db);
+    }
+
     private sealed class CoordinatorTestApp : IKp2aApp, ICacheSupervisor
     {
       private readonly Context _context;
@@ -699,6 +1104,7 @@ namespace Kp2aModern.Tests
       public IEnumerable<Database> OpenDatabases => IsLocked ? [] : [Database];
       public ReaderWriterLockSlim DatabasesBackgroundModificationLock { get; } =
         new ReaderWriterLockSlim(LockRecursionPolicy.SupportsRecursion);
+      public object LiveDatabaseEditLock { get; } = new object();
       public int Questions { get; private set; }
 
       public CachingFileStorage Storage() => new CachingFileStorage((IFileStorage)(object)_server, _context, this);
@@ -708,6 +1114,7 @@ namespace Kp2aModern.Tests
       public void MarkAllGroupsAsDirty() { }
       public void StoreOpenedFileAsRecent(IOConnectionInfo ioc, string keyfile, bool updateTimestamp) { }
       public void CloseDatabase(Database database) => IsLocked = true;
+      public void MarkExternalSaveSucceeded(Database db) => Coordinator?.MarkExternalSaveSucceeded(db);
 
       public bool HasPendingOrFailedSave(IOConnectionInfo ioc) =>
         Coordinator?.HasPendingOrFailedSave(ioc) == true;

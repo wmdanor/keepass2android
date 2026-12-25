@@ -311,12 +311,21 @@ namespace keepass2android
       get { return "KP2A_TemplateId"; }
     }
 
-    public override bool RunsSaveInBackground => true;
+    public override IEnumerable<KeePassLib.Serialization.IOConnectionInfo> TargetDatabaseIocs =>
+        _app.CurrentDb?.Ioc != null ? [_app.CurrentDb.Ioc] : Array.Empty<KeePassLib.Serialization.IOConnectionInfo>();
+
+    public override bool RunsSaveInBackground => _app.CurrentDb?.CanSaveInBackground == true;
 
     public override void RunInBackgroundSave(IKp2aApp app)
     {
       Database db = app.CurrentDb;
-      if (db == null || !db.CanWrite)
+      if (db == null || !app.OpenDatabases.Contains(db))
+      {
+        Finish(false, "Cannot save changes. Database was closed or reloaded.");
+        return;
+      }
+
+      if (!db.CanWrite)
       {
         Finish(false, "Cannot save changes. File is read-only!");
         return;

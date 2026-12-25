@@ -47,7 +47,10 @@ namespace keepass2android
         _app.DatabasesBackgroundModificationLock.EnterReadLock();
         try
         {
-          _task.RunInBackgroundSave(_app);
+          lock (_app.LiveDatabaseEditLock)
+          {
+            _task.RunInBackgroundSave(_app);
+          }
         }
         finally
         {

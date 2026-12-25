@@ -143,6 +143,11 @@ namespace keepass2android
     /// </summary>
     public bool CanWrite { get; set; }
 
+    /// <summary>
+    /// True when this database can be saved in the background (excludes seed-based hardware keys).
+    /// </summary>
+    public bool CanSaveInBackground => KpDatabase?.CanSaveInBackground == true;
+
     public IDatabaseFormat DatabaseFormat
     {
       get { return _databaseFormat; }

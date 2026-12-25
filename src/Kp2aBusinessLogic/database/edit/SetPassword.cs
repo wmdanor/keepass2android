@@ -41,6 +41,9 @@ namespace keepass2android
     }
 
 
+    public override System.Collections.Generic.IEnumerable<KeePassLib.Serialization.IOConnectionInfo> TargetDatabaseIocs =>
+        _db?.Ioc != null ? [_db.Ioc] : System.Array.Empty<KeePassLib.Serialization.IOConnectionInfo>();
+
     public override void Run()
     {
       StatusLogger.UpdateMessage(UiStringKey.SettingPassword);

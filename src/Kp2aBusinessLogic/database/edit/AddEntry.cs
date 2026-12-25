@@ -50,11 +50,27 @@ namespace keepass2android
     }
 
 
-    public override bool RunsSaveInBackground => true;
+    public override System.Collections.Generic.IEnumerable<KeePassLib.Serialization.IOConnectionInfo> TargetDatabaseIocs =>
+        _db?.Ioc != null ? [_db.Ioc] : System.Array.Empty<KeePassLib.Serialization.IOConnectionInfo>();
+
+    private bool IsTargetDatabaseCurrent(IKp2aApp app) =>
+        _db != null
+        && System.Linq.Enumerable.Contains(app.OpenDatabases, _db)
+        && _parentGroup != null
+        && _db.GroupsById.TryGetValue(_parentGroup.Uuid, out PwGroup liveParent)
+        && ReferenceEquals(liveParent, _parentGroup);
+
+    public override bool RunsSaveInBackground => _db?.CanSaveInBackground == true;
 
     public override void RunInBackgroundSave(IKp2aApp app)
     {
-      if (_db == null || !_db.CanWrite)
+      if (!IsTargetDatabaseCurrent(app))
+      {
+        Finish(false, "Cannot save changes. Database was closed or reloaded.");
+        return;
+      }
+
+      if (!_db.CanWrite)
       {
         Finish(false, "Cannot save changes. File is read-only!");
         return;
@@ -74,6 +90,12 @@ namespace keepass2android
 
     public override void Run()
     {
+      if (!IsTargetDatabaseCurrent(_app))
+      {
+        Finish(false, "Cannot save changes. Database was closed or reloaded.");
+        return;
+      }
+
       StatusLogger.UpdateMessage(UiStringKey.AddingEntry);
 
       //make sure we're not adding the entry if it was added before.

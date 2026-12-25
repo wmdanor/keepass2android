@@ -2473,7 +2473,8 @@ namespace keepass2android.modern
       if (db == null)
         return;
 
-      if (App.Kp2a.SaveCoordinator.HasFailedSave(db.Ioc))
+      var saveStatus = App.Kp2a.SaveCoordinator.GetStatus(db.Ioc);
+      if (saveStatus.HasFailedSave && !saveStatus.ChangesLost)
       {
         App.Kp2a.RetryBackgroundSave(db);
         UpdateSyncIndicator(animateTransitions: true);
@@ -2637,7 +2638,11 @@ namespace keepass2android.modern
 
       var snapshot = ModernSyncStatusTracker.GetEffectiveSnapshot(db);
       string stateLine;
-      if (snapshot.SaveFailed)
+      if (snapshot.SaveChangesLost)
+      {
+        stateLine = GetString(Resource.String.modern_sync_state_save_lost);
+      }
+      else if (snapshot.SaveFailed)
       {
         stateLine = GetString(Resource.String.modern_sync_state_save_failed);
       }
@@ -2679,7 +2684,15 @@ namespace keepass2android.modern
         builder.SetNeutralButton(Resource.String.modern_sftp_bootstrap_short, (s, e) => ShowSftpVaultBootstrapDialog());
       }
 
-      if (snapshot.SaveFailed)
+      if (snapshot.SaveChangesLost)
+      {
+        builder.SetPositiveButton(Resource.String.modern_save_lost_dismiss, (s, e) =>
+        {
+          App.Kp2a.SaveCoordinator.AcknowledgeLostChanges(db.Ioc);
+          UpdateSyncIndicator(animateTransitions: false);
+        });
+      }
+      else if (snapshot.SaveFailed)
       {
         builder.SetPositiveButton(Resource.String.modern_save_retry, (s, e) =>
         {

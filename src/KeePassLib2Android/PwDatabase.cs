@@ -673,9 +673,17 @@ namespace KeePassLib
     }
 
     /// <summary>
+    /// True when this database can be saved on a background worker thread without UI interaction.
+    /// Seed-based keys (such as ChallengeXCKey) hold mutable challenge state and require an active
+    /// Activity for OnActivityResult, so they must use the blocking save path.
+    /// </summary>
+    public bool CanSaveInBackground =>
+        m_pwUserKey != null && !m_pwUserKey.ContainsType(typeof(ISeedBasedUserKey));
+
+    /// <summary>
     /// Creates an isolated, consistent snapshot of the database suitable for background serialization
     /// while the live database continues to be read and edited on the UI thread. Immutable payload
-    /// containers (ProtectedString, ProtectedBinary, CompositeKey) are shared by reference.
+    /// containers (ProtectedString, ProtectedBinary) and non-seed-based CompositeKeys are shared by reference.
     /// </summary>
     public PwDatabase CreateSaveSnapshot()
     {
