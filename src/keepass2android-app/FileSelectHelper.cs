@@ -212,96 +212,140 @@ namespace keepass2android
 
       if (!defaultPath.EndsWith(_schemeSeparator))
       {
-        SftpStorage.ConnectionInfo ci = fileStorage.SplitStringToConnectionInfo(defaultPath);
-        dlgContents.FindViewById<EditText>(Resource.Id.sftp_host).Text = ci.Host;
-        dlgContents.FindViewById<EditText>(Resource.Id.sftp_port).Text = ci.Port.ToString();
-        dlgContents.FindViewById<EditText>(Resource.Id.sftp_user).Text = ci.Username;
-        dlgContents.FindViewById<EditText>(Resource.Id.sftp_password).Text = ci.Password;
-        dlgContents.FindViewById<EditText>(Resource.Id.sftp_key_name).Text = ci.KeyName;
-        dlgContents.FindViewById<EditText>(Resource.Id.sftp_key_passphrase).Text = ci.KeyPassphrase;
-        dlgContents.FindViewById<EditText>(Resource.Id.sftp_initial_dir).Text = ci.LocalPath;
-        if (ci.ConnectTimeoutSec != SftpStorage.UnsetSftpConnectTimeout)
+        try
         {
-          dlgContents.FindViewById<EditText>(Resource.Id.sftp_connect_timeout).Text = ci.ConnectTimeoutSec.ToString();
-        }
+          SftpStorage.ConnectionInfo ci = fileStorage.SplitStringToConnectionInfo(defaultPath);
+          dlgContents.FindViewById<EditText>(Resource.Id.sftp_host).Text = ci.Host;
+          dlgContents.FindViewById<EditText>(Resource.Id.sftp_port).Text = ci.Port.ToString();
+          dlgContents.FindViewById<EditText>(Resource.Id.sftp_user).Text = ci.Username;
+          dlgContents.FindViewById<EditText>(Resource.Id.sftp_password).Text = ci.Password;
+          dlgContents.FindViewById<EditText>(Resource.Id.sftp_key_name).Text = ci.KeyName;
+          dlgContents.FindViewById<EditText>(Resource.Id.sftp_key_passphrase).Text = ci.KeyPassphrase;
+          dlgContents.FindViewById<EditText>(Resource.Id.sftp_initial_dir).Text = ci.LocalPath;
+          if (ci.ConnectTimeoutSec != SftpStorage.UnsetSftpConnectTimeout)
+          {
+            dlgContents.FindViewById<EditText>(Resource.Id.sftp_connect_timeout).Text = ci.ConnectTimeoutSec.ToString();
+          }
 
-        if (ci.ConfigOpts.Contains(SftpStorage.SshCfgKex))
-        {
-          dlgContents.FindViewById<EditText>(Resource.Id.sftp_kex).Text = ci.ConfigOpts[SftpStorage.SshCfgKex].ToString();
-        }
-        if (ci.ConfigOpts.Contains(SftpStorage.SshCfgServerHostKey))
-        {
-          dlgContents.FindViewById<EditText>(Resource.Id.sftp_shk).Text = ci.ConfigOpts[SftpStorage.SshCfgServerHostKey].ToString();
-        }
+          if (ci.ConfigOpts.Contains(SftpStorage.SshCfgKex))
+          {
+            dlgContents.FindViewById<EditText>(Resource.Id.sftp_kex).Text = ci.ConfigOpts[SftpStorage.SshCfgKex].ToString();
+          }
+          if (ci.ConfigOpts.Contains(SftpStorage.SshCfgServerHostKey))
+          {
+            dlgContents.FindViewById<EditText>(Resource.Id.sftp_shk).Text = ci.ConfigOpts[SftpStorage.SshCfgServerHostKey].ToString();
+          }
 
-        if (!string.IsNullOrEmpty(ci.Password))
-        {
-          authModeSpinner.SetSelection(SftpModeSpinnerPasswd);
+          if (!string.IsNullOrEmpty(ci.Password))
+          {
+            authModeSpinner.SetSelection(SftpModeSpinnerPasswd);
+          }
+          else if (!string.IsNullOrEmpty(ci.KeyName))
+          {
+            authModeSpinner.SetSelection(SftpModeSpinnerCustomKey);
+            keySpinner.SetSelection(ResolveKeySpinnerSelection(keyNamesAdapter, ci.KeyName));
+          }
+          else
+          {
+            authModeSpinner.SetSelection(SftpModeSpinnerPubKey);
+          }
         }
-        else if (!string.IsNullOrEmpty(ci.KeyName))
+        catch (Exception ex)
         {
-          authModeSpinner.SetSelection(SftpModeSpinnerCustomKey);
-          keySpinner.SetSelection(ResolveKeySpinnerSelection(keyNamesAdapter, ci.KeyName));
+          Kp2aLog.Log("Could not prefill SFTP dialog from defaultPath: " + ex.Message);
         }
-        else
-        {
-          authModeSpinner.SetSelection(SftpModeSpinnerPubKey);
-        }
-
       }
 
       builder.SetView(dlgContents);
-      builder.SetPositiveButton(Android.Resource.String.Ok, (sender, args) =>
-      {
-        int idx = 0;
-        string host = dlgContents.FindViewById<EditText>(Resource.Id.sftp_host).Text;
-        string portText = dlgContents.FindViewById<EditText>(Resource.Id.sftp_port).Text;
-        int port = SftpStorage.DefaultSftpPort;
-        if (!string.IsNullOrEmpty(portText))
-          int.TryParse(portText, out port);
-        string user = dlgContents.FindViewById<EditText>(Resource.Id.sftp_user).Text;
-
-        string password = null;
-        string keyName = null, keyPassphrase = null;
-        switch (dlgContents.FindViewById<Spinner>(Resource.Id.sftp_auth_mode_spinner).SelectedItemPosition)
-        {
-          case SftpModeSpinnerPasswd:
-            password = dlgContents.FindViewById<EditText>(Resource.Id.sftp_password).Text;
-            break;
-          case SftpModeSpinnerPubKey:
-            break;
-          case SftpModeSpinnerCustomKey:
-            keyName = ResolveSelectedKeyName(keyNamesAdapter, keySpinner.SelectedItemPosition);
-            keyPassphrase = dlgContents.FindViewById<EditText>(Resource.Id.sftp_key_passphrase).Text;
-            break;
-        }
-
-        string initialPath = dlgContents.FindViewById<EditText>(Resource.Id.sftp_initial_dir).Text;
-        if (string.IsNullOrEmpty(initialPath))
-          initialPath = "/";
-        string connectTimeoutText = dlgContents.FindViewById<EditText>(Resource.Id.sftp_connect_timeout).Text;
-        int connectTimeout = SftpStorage.UnsetSftpConnectTimeout;
-        if (!string.IsNullOrEmpty(connectTimeoutText))
-        {
-          int.TryParse(connectTimeoutText, out connectTimeout);
-        }
-        string kexAlgorithms = dlgContents.FindViewById<EditText>(Resource.Id.sftp_kex).Text;
-        string shkAlgorithms = dlgContents.FindViewById<EditText>(Resource.Id.sftp_shk).Text;
-
-        string sftpPath = fileStorage.BuildFullPath(
-                  host, port, initialPath, user, password, connectTimeout, keyName, keyPassphrase,
-                  kexAlgorithms, shkAlgorithms);
-
-        onStartBrowse(sftpPath);
-      });
+      builder.SetPositiveButton(Android.Resource.String.Ok, (EventHandler<DialogClickEventArgs>)null);
       EventHandler<DialogClickEventArgs> evtH = new EventHandler<DialogClickEventArgs>((sender, e) => onCancel());
 
       builder.SetNegativeButton(Android.Resource.String.Cancel, evtH);
       builder.SetTitle(activity.GetString(Resource.String.enter_sftp_login_title));
       builder.SetCancelable(false);
-      Dialog dialog = builder.Create();
+      AndroidX.AppCompat.App.AlertDialog dialog = builder.Create();
 
       dialog.Show();
+
+      var positiveButton = dialog.GetButton((int)DialogButtonType.Positive);
+      if (positiveButton != null)
+      {
+        positiveButton.Click += (sender, args) =>
+        {
+          string rawHost = dlgContents.FindViewById<EditText>(Resource.Id.sftp_host).Text;
+          string portText = dlgContents.FindViewById<EditText>(Resource.Id.sftp_port).Text;
+          string rawUser = dlgContents.FindViewById<EditText>(Resource.Id.sftp_user).Text;
+
+          string password = null;
+          string keyName = null, keyPassphrase = null;
+          switch (dlgContents.FindViewById<Spinner>(Resource.Id.sftp_auth_mode_spinner).SelectedItemPosition)
+          {
+            case SftpModeSpinnerPasswd:
+              password = dlgContents.FindViewById<EditText>(Resource.Id.sftp_password).Text;
+              break;
+            case SftpModeSpinnerPubKey:
+              break;
+            case SftpModeSpinnerCustomKey:
+              keyName = ResolveSelectedKeyName(keyNamesAdapter, keySpinner.SelectedItemPosition);
+              keyPassphrase = dlgContents.FindViewById<EditText>(Resource.Id.sftp_key_passphrase).Text;
+              break;
+          }
+
+          string rawInitialPath = dlgContents.FindViewById<EditText>(Resource.Id.sftp_initial_dir).Text;
+          if (!keepass2android.modern.Core.ModernSftpVaultKeyHelper.TryValidateConnectionInput(
+                  rawHost,
+                  portText,
+                  SftpStorage.DefaultSftpPort,
+                  rawUser,
+                  password,
+                  rawInitialPath,
+                  out string host,
+                  out int port,
+                  out string user,
+                  out string initialPath,
+                  out string validationError))
+          {
+            App.Kp2a.ShowMessage(activity, validationError, MessageSeverity.Error);
+            return;
+          }
+
+          string connectTimeoutText = dlgContents.FindViewById<EditText>(Resource.Id.sftp_connect_timeout).Text;
+          int connectTimeout = SftpStorage.UnsetSftpConnectTimeout;
+          if (!string.IsNullOrWhiteSpace(connectTimeoutText))
+          {
+            if (!int.TryParse(
+                    connectTimeoutText.Trim(),
+                    System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out connectTimeout)
+                || connectTimeout < 1
+                || connectTimeout > (int.MaxValue / 1000))
+            {
+              App.Kp2a.ShowMessage(activity, "Connect timeout must be between 1 and 2147483 seconds.", MessageSeverity.Error);
+              return;
+            }
+          }
+
+          string kexAlgorithms = dlgContents.FindViewById<EditText>(Resource.Id.sftp_kex).Text;
+          string shkAlgorithms = dlgContents.FindViewById<EditText>(Resource.Id.sftp_shk).Text;
+
+          string sftpPath;
+          try
+          {
+            sftpPath = fileStorage.BuildFullPath(
+                host, port, initialPath, user, password, connectTimeout, keyName, keyPassphrase,
+                kexAlgorithms, shkAlgorithms);
+          }
+          catch (Exception ex)
+          {
+            App.Kp2a.ShowMessage(activity, Util.GetErrorMessage(ex), MessageSeverity.Error);
+            return;
+          }
+
+          dialog.Dismiss();
+          onStartBrowse(sftpPath);
+        };
+      }
 #endif
     }
 

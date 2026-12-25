@@ -108,10 +108,12 @@ namespace keepass2android.modern
           if (isRecycled || isTemplateDef)
             continue;
 
-          var attrs = ModernTemplateDbAdapter.ToAttributeDictionary(entry);
+          var attrs = ModernTemplateDbAdapter.ToUnprotectedAttributeDictionary(entry);
           var binaryKeys = entry.Binaries.Select(b => b.Key).ToList();
           var templateEntry = ModernTemplateDbAdapter.FindTemplateEntry(db, entry);
-          string? templateName = templateEntry?.Strings.ReadSafe(PwDefs.TitleField);
+          string? templateName = templateEntry != null
+              ? ModernTemplateDbAdapter.ReadUnprotectedSafe(templateEntry, PwDefs.TitleField)
+              : null;
 
           if (!ModernSshKeyHelper.IsSshKeyEntry(attrs, templateName, binaryKeys))
             continue;
@@ -128,12 +130,12 @@ namespace keepass2android.modern
           var info = new SshKeyCandidateInfo
           {
             UuidHex = uuidHex,
-            Title = entry.Strings.ReadSafe(PwDefs.TitleField),
-            Username = entry.Strings.ReadSafe(PwDefs.UserNameField),
-            Url = entry.Strings.ReadSafe(PwDefs.UrlField),
-            Notes = entry.Strings.ReadSafe(PwDefs.NotesField),
-            KeyType = entry.Strings.ReadSafe(ModernSshKeyHelper.KeyTypeField),
-            Fingerprint = entry.Strings.ReadSafe(ModernSshKeyHelper.FingerprintField),
+            Title = ModernTemplateDbAdapter.ReadUnprotectedSafe(entry, PwDefs.TitleField),
+            Username = ModernTemplateDbAdapter.ReadUnprotectedSafe(entry, PwDefs.UserNameField),
+            Url = ModernTemplateDbAdapter.ReadUnprotectedSafe(entry, PwDefs.UrlField),
+            Notes = ModernTemplateDbAdapter.ReadUnprotectedSafe(entry, PwDefs.NotesField),
+            KeyType = ModernTemplateDbAdapter.ReadUnprotectedSafe(entry, ModernSshKeyHelper.KeyTypeField),
+            Fingerprint = ModernTemplateDbAdapter.ReadUnprotectedSafe(entry, ModernSshKeyHelper.FingerprintField),
             AttachmentName = managedAttachment,
             AllowUseOfSshKey = !keeAgent.HasValidSettings || keeAgent.AllowUseOfSshKey,
             AddAtDatabaseOpen = keeAgent.HasValidSettings && keeAgent.AddAtDatabaseOpen,
@@ -236,10 +238,12 @@ namespace keepass2android.modern
           continue;
         }
 
-        var attrs = ModernTemplateDbAdapter.ToAttributeDictionary(entry);
+        var attrs = ModernTemplateDbAdapter.ToUnprotectedAttributeDictionary(entry);
         var binaryKeys = entry.Binaries.Select(b => b.Key).ToList();
         var templateEntry = ModernTemplateDbAdapter.FindTemplateEntry(db, entry);
-        string? templateName = templateEntry?.Strings.ReadSafe(PwDefs.TitleField);
+        string? templateName = templateEntry != null
+            ? ModernTemplateDbAdapter.ReadUnprotectedSafe(templateEntry, PwDefs.TitleField)
+            : null;
 
         if (!ModernSshKeyHelper.IsSshKeyEntry(attrs, templateName, binaryKeys))
           continue;
@@ -249,13 +253,13 @@ namespace keepass2android.modern
         if (string.IsNullOrEmpty(managedAttachment))
           continue;
 
-        string title = entry.Strings.ReadSafe(PwDefs.TitleField);
+        string title = ModernTemplateDbAdapter.ReadUnprotectedSafe(entry, PwDefs.TitleField);
         if (string.IsNullOrWhiteSpace(title))
           title = "(Untitled SSH Key)";
 
         string? sub = ModernSshKeyHelper.FormatSshKeySubtitle(
-            entry.Strings.ReadSafe(ModernSshKeyHelper.KeyTypeField),
-            entry.Strings.ReadSafe(ModernSshKeyHelper.FingerprintField));
+            ModernTemplateDbAdapter.ReadUnprotectedSafe(entry, ModernSshKeyHelper.KeyTypeField),
+            ModernTemplateDbAdapter.ReadUnprotectedSafe(entry, ModernSshKeyHelper.FingerprintField));
 
         items.Add(new VaultSshKeyOption
         {
@@ -318,28 +322,17 @@ namespace keepass2android.modern
         SftpBootstrapConfig config,
         out string? error)
     {
-      error = null;
-      string host = (config.Host ?? string.Empty).Trim();
-      string username = (config.Username ?? string.Empty).Trim();
-      string remotePath = (config.RemotePath ?? string.Empty).Trim();
-
-      if (string.IsNullOrEmpty(host))
+      if (!ModernSftpVaultKeyHelper.TryValidateBootstrapTarget(
+          config.Host,
+          config.Username,
+          config.RemotePath,
+          out string host,
+          out string username,
+          out string remotePath,
+          out error))
       {
-        error = "SFTP host is required.";
         return false;
       }
-      if (string.IsNullOrEmpty(username))
-      {
-        error = "SFTP username is required.";
-        return false;
-      }
-      if (string.IsNullOrEmpty(remotePath))
-      {
-        error = "Remote database path is required (e.g. /path/to/vault.kdbx).";
-        return false;
-      }
-      if (!remotePath.StartsWith("/", StringComparison.Ordinal))
-        remotePath = "/" + remotePath;
 
       int port = config.Port > 0 && config.Port <= 65535
           ? config.Port

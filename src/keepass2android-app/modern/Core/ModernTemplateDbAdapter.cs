@@ -103,6 +103,74 @@ namespace keepass2android.modern.Core
       return dict;
     }
 
+    /// <summary>
+    /// Extracts an entry's attribute metadata without decrypting any ProtectedString values into
+    /// managed strings. Protected keys remain present with an empty Value, IsProtected = true,
+    /// and HasValue = !IsEmpty so callers can inspect field presence (e.g. template/card/SSH
+    /// detection) without materializing vault secrets into managed heap memory.
+    /// When <paramref name="detectProtectedMultiline"/> is true (single-entry Save-as-Template),
+    /// protected fields are scanned for '\n' via a transient UTF-8 buffer that is zeroed immediately.
+    /// </summary>
+    public static Dictionary<string, ModernStringValue> ToUnprotectedAttributeDictionary(
+        PwEntry entry,
+        bool detectProtectedMultiline = false)
+    {
+      var dict = new Dictionary<string, ModernStringValue>(StringComparer.Ordinal);
+      foreach (var key in entry.Strings.GetKeys())
+      {
+        if (string.IsNullOrEmpty(key))
+          continue;
+
+        var ps = entry.Strings.Get(key);
+        bool isProtected = ps?.IsProtected ?? false;
+        bool hasValue = ps != null && !ps.IsEmpty;
+        string value = isProtected ? string.Empty : (ps?.ReadString() ?? string.Empty);
+        bool isMultiline = isProtected
+            ? (detectProtectedMultiline && hasValue && HasNewlineUtf8(ps))
+            : value.Contains('\n');
+
+        dict[key] = new ModernStringValue
+        {
+          Value = value,
+          IsProtected = isProtected,
+          HasValue = hasValue,
+          IsMultiline = isMultiline
+        };
+      }
+      return dict;
+    }
+
+    private static bool HasNewlineUtf8(ProtectedString? ps)
+    {
+      if (ps == null || ps.IsEmpty)
+        return false;
+
+      byte[] utf8 = ps.ReadUtf8();
+      try
+      {
+        return Array.IndexOf(utf8, (byte)'\n') >= 0;
+      }
+      finally
+      {
+        Array.Clear(utf8, 0, utf8.Length);
+      }
+    }
+
+    /// <summary>
+    /// Reads an unprotected string field without decrypting protected values.
+    /// Deliberately returns empty for standard fields (Title/UserName/URL/Notes) if the user
+    /// enabled KDBX MemoryProtection on those fields, so vault-wide lists/pickers never
+    /// materialize protected fields in managed memory (values remain visible when opening the entry).
+    /// </summary>
+    public static string ReadUnprotectedSafe(PwEntry entry, string key)
+    {
+      var ps = entry.Strings.Get(key);
+      if (ps == null || ps.IsProtected)
+        return string.Empty;
+
+      return ps.ReadString();
+    }
+
     public static bool IsTemplateEntry(Database? db, PwEntry? entry)
     {
       if (db == null || entry == null || IsRecycled(db, entry))
@@ -152,11 +220,11 @@ namespace keepass2android.modern.Core
         if (entry == null || !IsTemplateEntry(db, entry))
           continue;
 
-        string name = entry.Strings.ReadSafe(PwDefs.TitleField);
+        string name = ReadUnprotectedSafe(entry, PwDefs.TitleField);
         if (string.IsNullOrWhiteSpace(name))
           name = "Untitled template";
 
-        var attrs = ToAttributeDictionary(entry);
+        var attrs = ToUnprotectedAttributeDictionary(entry);
         var info = new ModernTemplateInfo
         {
           Id = entry.Uuid.ToHexString().ToUpperInvariant(),
@@ -213,6 +281,7 @@ namespace keepass2android.modern.Core
       if (!db.EntriesById.TryGetValue(uuid, out var entry) || entry == null || !IsTemplateEntry(db, entry))
         return null;
 
+      // Single template opened explicitly for editing: load full attributes so protected default values are preserved on save.
       var attrs = ToAttributeDictionary(entry);
       return new ModernTemplateDefinitionEdit
       {
@@ -380,13 +449,13 @@ namespace keepass2android.modern.Core
       if (IsTemplateEntry(db, entry))
         return GetTemplateEdit(db, entry.Uuid.ToHexString());
 
-      var attrs = ToAttributeDictionary(entry);
+      var attrs = ToUnprotectedAttributeDictionary(entry, detectProtectedMultiline: true);
       var templateDef = FindTemplateEntry(db, entry);
-      var schema = templateDef != null ? ModernTemplateSchema.ParseTemplateSchema(ToAttributeDictionary(templateDef)) : null;
+      var schema = templateDef != null ? ModernTemplateSchema.ParseTemplateSchema(ToUnprotectedAttributeDictionary(templateDef)) : null;
       string? customOrder = entry.CustomData.Get(ModernTemplateSchema.CustomFieldOrderKey);
 
       return ModernTemplateSchema.BuildTemplateEditFromEntry(
-          entry.Strings.ReadSafe(PwDefs.TitleField),
+          ReadUnprotectedSafe(entry, PwDefs.TitleField),
           (int)entry.IconId,
           (entry.CustomIconUuid != null && !entry.CustomIconUuid.Equals(PwUuid.Zero)) ? entry.CustomIconUuid.UuidBytes : null,
           attrs,
@@ -436,7 +505,7 @@ namespace keepass2android.modern.Core
         PwEntry entry,
         bool evaluatePasswordStrength = false)
     {
-      var attrs = ToAttributeDictionary(entry);
+      var attrs = ToUnprotectedAttributeDictionary(entry);
       var templateEntry = FindTemplateEntry(db, entry);
       bool isTemplateDef = IsTemplateEntry(db, entry);
       bool isRecycled = IsRecycled(db, entry);
@@ -447,7 +516,7 @@ namespace keepass2android.modern.Core
 
       var binaryKeys = entry.Binaries.Select(b => b.Key).ToList();
       string? templateId = templateEntry != null ? templateEntry.Uuid.ToHexString().ToUpperInvariant() : null;
-      string? templateName = templateEntry?.Strings.ReadSafe(PwDefs.TitleField);
+      string? templateName = templateEntry != null ? ReadUnprotectedSafe(templateEntry, PwDefs.TitleField) : null;
 
       bool isSshKey = !isTemplateDef && ModernSshKeyHelper.IsSshKeyEntry(attrs, templateName, binaryKeys);
       if (isSshKey && string.IsNullOrEmpty(templateId) && string.IsNullOrEmpty(templateName))
@@ -459,10 +528,19 @@ namespace keepass2android.modern.Core
       var passwordQuality = PasswordQuality.Empty;
       if (evaluatePasswordStrength && !isTemplateDef && !isRecycled)
       {
-        string pwd = entry.Strings.ReadSafe(PwDefs.PasswordField);
-        if (!string.IsNullOrEmpty(pwd))
+        var pwdProtected = entry.Strings.Get(PwDefs.PasswordField);
+        if (pwdProtected != null && !pwdProtected.IsEmpty)
         {
-          passwordQuality = PasswordHealthEvaluator.EvaluateCached(pwd).Quality;
+          byte[] pwdUtf8 = pwdProtected.ReadUtf8();
+          try
+          {
+            if (pwdUtf8.Length > 0)
+              passwordQuality = PasswordHealthEvaluator.EvaluateCachedUtf8(pwdUtf8).Quality;
+          }
+          finally
+          {
+            Array.Clear(pwdUtf8, 0, pwdUtf8.Length);
+          }
         }
       }
 
@@ -471,10 +549,10 @@ namespace keepass2android.modern.Core
         UuidHex = entry.Uuid.ToHexString().ToUpperInvariant(),
         GroupUuidHex = entry.ParentGroup != null ? entry.ParentGroup.Uuid.ToHexString().ToUpperInvariant() : string.Empty,
         GroupName = entry.ParentGroup?.Name ?? string.Empty,
-        Title = entry.Strings.ReadSafe(PwDefs.TitleField),
-        Username = entry.Strings.ReadSafe(PwDefs.UserNameField),
-        Url = entry.Strings.ReadSafe(PwDefs.UrlField),
-        Notes = entry.Strings.ReadSafe(PwDefs.NotesField),
+        Title = ReadUnprotectedSafe(entry, PwDefs.TitleField),
+        Username = ReadUnprotectedSafe(entry, PwDefs.UserNameField),
+        Url = ReadUnprotectedSafe(entry, PwDefs.UrlField),
+        Notes = ReadUnprotectedSafe(entry, PwDefs.NotesField),
         TemplateId = templateId,
         TemplateName = templateName,
         IsTemplateDefinition = isTemplateDef,

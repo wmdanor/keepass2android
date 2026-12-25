@@ -31,12 +31,10 @@ import java.net.UnknownHostException;
 import java.security.KeyFactory;
 import java.security.Signature;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.UUID;
 import java.util.Vector;
 
@@ -296,45 +294,8 @@ public class SftpStorage extends JavaFileStorageBase {
 
 	}
 
-	private String extractUserPwdHostPort(String path) {
-	    String withoutProtocol = path
-				.substring(getProtocolPrefix().length());
-		return withoutProtocol.substring(0, withoutProtocol.indexOf("/"));
-	}
-
-	private String extractSessionPath(String newPath) {
-		String withoutProtocol = newPath
-				.substring(getProtocolPrefix().length());
-		int pathStartIdx = withoutProtocol.indexOf("/");
-		int pathEndIdx = withoutProtocol.indexOf("?");
-		if (pathEndIdx < 0) {
-			pathEndIdx = withoutProtocol.length();
-		}
-		return withoutProtocol.substring(pathStartIdx, pathEndIdx);
-	}
-
-	private Map<String, String> extractOptionsMap(String path) throws UnsupportedEncodingException {
-		String withoutProtocol = path
-				.substring(getProtocolPrefix().length());
-
-		Map<String, String> options = new HashMap<>();
-
-		int extraOptsIdx = withoutProtocol.indexOf("?");
-		if (extraOptsIdx > 0 && extraOptsIdx + 1 < withoutProtocol.length()) {
-			String optsString = withoutProtocol.substring(extraOptsIdx + 1);
-			String[] parts = optsString.split("&");
-			for (String p : parts) {
-				int sepIdx = p.indexOf('=');
-				if (sepIdx > 0) {
-					String key = decode(p.substring(0, sepIdx));
-					String value = decode(p.substring(sepIdx + 1));
-					options.put(key, value);
-				} else {
-					options.put(decode(p), "true");
-				}
-			}
-		}
-		return options;
+	private String extractSessionPath(String newPath) throws UnsupportedEncodingException {
+		return SftpUriCodec.parse(newPath).localPath;
 	}
 
 	private String concatPaths(String parentPath, String newDirName) {
@@ -347,21 +308,13 @@ public class SftpStorage extends JavaFileStorageBase {
 	@Override
 	public String createFilePath(final String parentUri, String newFileName)
 			throws Exception {
-
-		String parentPath = parentUri;
-		String params = null;
-		int paramsIdx = parentUri.lastIndexOf("?");
-		if (paramsIdx > 0) {
-			params = parentUri.substring(paramsIdx);
-			parentPath = parentPath.substring(0, paramsIdx);
-		}
-
-		String newPath = concatPaths(parentPath, newFileName);
-
-		if (params != null) {
-			newPath += params;
-		}
-		return newPath;
+		ConnectionInfo cInfo = splitStringToConnectionInfo(parentUri);
+		String newPath = concatPaths(cInfo.localPath, newFileName);
+		return buildFullPath(cInfo.host, cInfo.port, newPath,
+				cInfo.username, cInfo.password, cInfo.connectTimeoutSec,
+				cInfo.keyName, cInfo.keyPassphrase,
+				cInfo.configOpts.get(SSH_CFG_KEX),
+				cInfo.configOpts.get(SSH_CFG_SERVER_HOST_KEY));
 	}
 
 	@Override
@@ -465,15 +418,26 @@ public class SftpStorage extends JavaFileStorageBase {
 					Object obj = vv.elementAt(ii);
 					if (obj instanceof com.jcraft.jsch.ChannelSftp.LsEntry) {
 						LsEntry lsEntry = (com.jcraft.jsch.ChannelSftp.LsEntry) obj;
+						String filename = lsEntry.getFilename();
 
-						if ((lsEntry.getFilename().equals("."))
-								||(lsEntry.getFilename().equals(".."))
-								)
+						if (filename == null || filename.isEmpty() || ".".equals(filename) || "..".equals(filename))
 							continue;
+						if (filename.indexOf('/') >= 0) {
+							Log.w(TAG, "Skipping SFTP entry with path separator in filename");
+							continue;
+						}
+
+						String childPath;
+						try {
+							childPath = createFilePath(path, filename);
+						} catch (IllegalArgumentException e) {
+							Log.w(TAG, "Skipping SFTP entry with invalid filename: " + e.getMessage());
+							continue;
+						}
 
 						FileEntry fileEntry = new FileEntry();
-						fileEntry.displayName = lsEntry.getFilename();
-						fileEntry.path = createFilePath(path, fileEntry.displayName);
+						fileEntry.displayName = filename;
+						fileEntry.path = childPath;
 						SftpATTRS attrs = lsEntry.getAttrs();
 						setFromAttrs(fileEntry, attrs);
 						res.add(fileEntry);
@@ -806,35 +770,15 @@ public class SftpStorage extends JavaFileStorageBase {
 	public ConnectionInfo splitStringToConnectionInfo(String filename)
 			throws UnsupportedEncodingException {
 
+		SftpUriCodec.ParsedUri parsed = SftpUriCodec.parse(filename);
 		ConnectionInfo ci = new ConnectionInfo();
-		ci.host = extractUserPwdHostPort(filename);
+		ci.username = parsed.username;
+		ci.password = parsed.password;
+		ci.host = parsed.host;
+		ci.port = parsed.port;
+		ci.localPath = parsed.localPath;
 
-		String userPwd = ci.host.substring(0, ci.host.indexOf('@'));
-		int sepIdx = userPwd.indexOf(":");
-		if (sepIdx > 0) {
-			ci.username = decode(userPwd.substring(0, sepIdx));
-			ci.password = decode(userPwd.substring(sepIdx + 1));
-		} else {
-			ci.username = decode(userPwd);
-			ci.password = null;
-		}
-
-		ci.host = ci.host.substring(ci.host.indexOf('@') + 1);
-		ci.port = DEFAULT_SFTP_PORT;
-
-		int portSeparatorIndex = ci.host.lastIndexOf(':');
-		if (portSeparatorIndex >= 0)
-		{
-			ci.port = Integer.parseInt(ci.host.substring(portSeparatorIndex + 1));
-			ci.host = ci.host.substring(0, portSeparatorIndex);
-		}
-		// Encode/decode required to support IPv6 (colons break host:port parse logic)
-		// See Bug #2350
-		ci.host = decode(ci.host);
-
-		ci.localPath = extractSessionPath(filename);
-
-		Map<String, String> options = extractOptionsMap(filename);
+		Map<String, String> options = parsed.options;
 
 		if (options.containsKey(SFTP_CONNECT_TIMEOUT_OPTION_NAME)) {
 			String optVal = options.get(SFTP_CONNECT_TIMEOUT_OPTION_NAME);
@@ -903,12 +847,17 @@ public class SftpStorage extends JavaFileStorageBase {
 		}
 		catch (Exception e)
 		{
-			return extractSessionPath(path);
+			return getProtocolPrefix();
 		}
 	}
 
 	@Override
 	public String getFilename(String path) throws Exception {
+		if (path == null)
+			return "";
+		if (path.regionMatches(true, 0, getProtocolPrefix(), 0, getProtocolPrefix().length())) {
+			path = SftpUriCodec.parse(path).localPath;
+		}
 		if (path.endsWith("/"))
 			path = path.substring(0, path.length()-1);
 		int lastIndex = path.lastIndexOf("/");
@@ -937,49 +886,25 @@ public class SftpStorage extends JavaFileStorageBase {
 										String kexAlgorithms, String shkAlgorithms)
 			throws UnsupportedEncodingException {
 
-		StringBuilder uri = new StringBuilder(getProtocolPrefix()).append(encode(username));
-		if (password != null) {
-			uri.append(":").append(encode(password));
-		}
-		uri.append("@");
-		// Encode/decode required to support IPv6 (colons break host:port parse logic)
-		// See Bug #2350
-		uri.append(encode(host));
-
-		if (port != DEFAULT_SFTP_PORT) {
-			uri.append(":").append(port);
-		}
-		if (localPath != null && localPath.startsWith("/")) {
-			uri.append(localPath);
-		}
-
-		appendOptions(uri, new OptionMapBuilder()
+		Map<String, String> options = new OptionMapBuilder()
 				.addOption(SFTP_CONNECT_TIMEOUT_OPTION_NAME, connectTimeoutSec, cTimeoutResolver)
 				.addOption(SFTP_KEYNAME_OPTION_NAME, keyName, nonBlankStringResolver)
 				.addOption(SFTP_KEYPASSPHRASE_OPTION_NAME, isVaultKeyName(keyName) ? null : keyPassphrase, nonBlankStringResolver)
 				.addOption(SSH_CFG_KEX, kexAlgorithms, nonBlankStringResolver)
 				.addOption(SSH_CFG_SERVER_HOST_KEY, shkAlgorithms, nonBlankStringResolver)
-				.build());
+				.build();
 
-		return uri.toString();
+		return SftpUriCodec.buildFullPath(host, port, localPath, username, password, options);
+	}
+
+	@SuppressWarnings("unused") // Exposed by JavaFileStorageBindings
+	public static String migrateLegacyUri(String legacyUri) throws UnsupportedEncodingException {
+		return SftpUriCodec.migrateLegacyUri(legacyUri);
 	}
 
 	private void appendOptions(StringBuilder uri, Map<String, String> opts)
 			throws UnsupportedEncodingException {
-
-		boolean first = true;
-		// Sort for stability/consistency
-		Set<Map.Entry<String, String>> sortedEntries = new TreeSet<>(new EntryComparator<>());
-		sortedEntries.addAll(opts.entrySet());
-		for (Map.Entry<String, String> me : sortedEntries) {
-			if (first) {
-				uri.append("?");
-				first = false;
-			} else {
-				uri.append("&");
-			}
-			uri.append(encode(me.getKey())).append("=").append(encode(me.getValue()));
-		}
+		SftpUriCodec.appendOptions(uri, opts);
 	}
 
 
@@ -987,18 +912,6 @@ public class SftpStorage extends JavaFileStorageBase {
 	public void prepareFileUsage(Context appContext, String path) {
 		//nothing to do
 
-	}
-
-	/**
-	 * A comparator that compares Map.Entry objects by their keys, via natural ordering.
-	 *
-	 * @param <T> the Map.Entry key type, that must implement Comparable.
-	 */
-	private static class EntryComparator<T extends Comparable<T>> implements Comparator<Map.Entry<T, ?>> {
-		@Override
-		public int compare(Map.Entry<T, ?> o1, Map.Entry<T, ?> o2) {
-			return o1.getKey().compareTo(o2.getKey());
-		}
 	}
 
 	private static class OptionMapBuilder {

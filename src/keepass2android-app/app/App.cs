@@ -1280,6 +1280,9 @@ namespace keepass2android
     {
       FileDbHelper = new FileDbHelper(app);
       FileDbHelper.Open();
+#if !EXCLUDE_JAVAFILESTORAGE && !NoNet
+      MigrateLegacySftpUrisIfNeeded(app);
+#endif
 
       _uiThreadHandler = new Handler(Looper.MainLooper);
 
@@ -1293,6 +1296,62 @@ namespace keepass2android
       CipherPool.GlobalPool.AddCipher(new TwofishCipherEngine());
 #endif
     }
+
+#if !EXCLUDE_JAVAFILESTORAGE && !NoNet
+    private const string SftpPrefsName = "sftp_storage";
+    private const string SftpUriMigratedKey = "sftp_uri_localpath_migrated_v1";
+
+    private void MigrateLegacySftpUrisIfNeeded(Context ctx)
+    {
+      try
+      {
+        ISharedPreferences sftpPrefs = ctx.GetSharedPreferences(SftpPrefsName, FileCreationMode.Private);
+        if (sftpPrefs == null || sftpPrefs.GetBoolean(SftpUriMigratedKey, false))
+          return;
+
+        string cacheDir = IoUtil.GetInternalDirectory(ctx).Path + Java.IO.File.Separator + "OfflineCache" + Java.IO.File.Separator;
+        string legacyCacheDir = ctx.CacheDir != null
+            ? ctx.CacheDir.Path + Java.IO.File.Separator + "OfflineCache" + Java.IO.File.Separator
+            : null;
+        ISharedPreferences defaultPrefs = PreferenceManager.GetDefaultSharedPreferences(ctx);
+
+        FileDbHelper.MigrateStoredPaths(
+            SftpUriMigratedKey,
+            path => Keepass2android.Javafilestorage.SftpStorage.MigrateLegacyUri(path),
+            (oldPath, newPath) =>
+            {
+              CachingFileStorage.MigrateCacheFilesForPathChange(cacheDir, legacyCacheDir, oldPath, newPath);
+              if (defaultPrefs != null)
+                MigratePerIocPrefs(defaultPrefs, oldPath, newPath);
+            });
+
+        sftpPrefs.Edit().PutBoolean(SftpUriMigratedKey, true).Commit();
+      }
+      catch (Exception ex)
+      {
+        Kp2aLog.LogUnexpectedError(ex);
+      }
+    }
+
+    private static void MigratePerIocPrefs(ISharedPreferences prefs, string oldPath, string newPath)
+    {
+      var oldIoc = IOConnectionInfo.FromPath(oldPath);
+      var newIoc = IOConnectionInfo.FromPath(newPath);
+      ISharedPreferencesEditor edit = null;
+      foreach (string suffix in new[] { "has_local_backup", "is_local_backup" })
+      {
+        string oldKey = IoUtil.GetIocPrefKey(oldIoc, suffix);
+        string newKey = IoUtil.GetIocPrefKey(newIoc, suffix);
+        if (prefs.Contains(oldKey) && !prefs.Contains(newKey))
+        {
+          edit ??= prefs.Edit();
+          edit.PutBoolean(newKey, prefs.GetBoolean(oldKey, false));
+          edit.Remove(oldKey);
+        }
+      }
+      edit?.Commit();
+    }
+#endif
 
 
     public Database CreateNewDatabase(bool makeCurrent)

@@ -32,7 +32,8 @@ namespace keepass2android.Io
       if (!trimmed.StartsWith("sftp://", StringComparison.OrdinalIgnoreCase))
         return false;
 
-      // No Uri here: the options start at the first '?', but the path before it is not URL-encoded (see SftpStorage.java)
+      // Options start at the first '?' (new SFTP URIs percent-encode localPath via SftpUriCodec;
+      // legacy pre-migration URIs may contain unencoded characters before '?').
       int options = trimmed.IndexOf('?');
       if (options < 0)
         return false;

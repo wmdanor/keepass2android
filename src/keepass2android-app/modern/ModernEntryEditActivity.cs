@@ -653,10 +653,10 @@ namespace keepass2android.modern
         if (templateEntry != null)
         {
           _activeTemplateUuid = templateEntry.Uuid;
-          _activeTemplateSchema = ModernTemplateSchema.ParseTemplateSchema(ModernTemplateDbAdapter.ToAttributeDictionary(templateEntry));
+          _activeTemplateSchema = ModernTemplateSchema.ParseTemplateSchema(ModernTemplateDbAdapter.ToUnprotectedAttributeDictionary(templateEntry));
         }
         else if (ModernSshKeyHelper.IsSshKeyEntry(
-            ModernTemplateDbAdapter.ToAttributeDictionary(existing),
+            ModernTemplateDbAdapter.ToUnprotectedAttributeDictionary(existing),
             null,
             _binaries.Keys))
         {
@@ -980,7 +980,10 @@ namespace keepass2android.modern
       {
         _activeTemplateUuid = new PwUuid(chosen.EntryUuidBytes);
         _activeBuiltInTemplateId = null;
-        _activeTemplateSchema = chosen.Fields;
+        // Load protected default values only for the single template the user explicitly applied.
+        _activeTemplateSchema = db.EntriesById.TryGetValue(_activeTemplateUuid, out var tmplEntry) && tmplEntry != null
+            ? ModernTemplateSchema.ParseTemplateSchema(ModernTemplateDbAdapter.ToAttributeDictionary(tmplEntry))
+            : chosen.Fields;
         if (_isNew && !_userPickedIcon)
         {
           _selectedIcon = Enum.IsDefined(typeof(PwIcon), chosen.IconNumber) ? (PwIcon)chosen.IconNumber : PwIcon.Key;

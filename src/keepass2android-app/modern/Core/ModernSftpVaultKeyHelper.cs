@@ -167,6 +167,181 @@ namespace keepass2android.modern.Core
       return result;
     }
 
+    /// <summary>
+    /// Validates user-supplied SFTP bootstrap target fields before building an sftp:// URI.
+    /// Rejects control characters, invalid authority delimiters in host, and query/fragment
+    /// delimiters ('?', '#') in remotePath to prevent SFTP option injection.
+    /// </summary>
+    public static bool TryValidateBootstrapTarget(
+        string? host,
+        string? username,
+        string? remotePath,
+        out string normalizedHost,
+        out string normalizedUsername,
+        out string normalizedRemotePath,
+        out string? error)
+    {
+      string rawHost = host ?? string.Empty;
+      string rawUsername = username ?? string.Empty;
+      string rawRemotePath = remotePath ?? string.Empty;
+      normalizedHost = rawHost.Trim();
+      normalizedUsername = rawUsername.Trim();
+      normalizedRemotePath = rawRemotePath.Trim();
+      error = null;
+
+      if (ContainsControlChar(rawHost))
+      {
+        error = "SFTP host contains invalid characters.";
+        return false;
+      }
+      if (string.IsNullOrEmpty(normalizedHost))
+      {
+        error = "SFTP host is required.";
+        return false;
+      }
+      if (ContainsControlOrWhitespace(normalizedHost) || normalizedHost.IndexOfAny(new[] { '/', '?', '#', '@' }) >= 0)
+      {
+        error = "SFTP host contains invalid characters.";
+        return false;
+      }
+
+      if (ContainsControlChar(rawUsername))
+      {
+        error = "SFTP username contains invalid control characters.";
+        return false;
+      }
+      if (string.IsNullOrEmpty(normalizedUsername))
+      {
+        error = "SFTP username is required.";
+        return false;
+      }
+
+      if (ContainsControlChar(rawRemotePath))
+      {
+        error = "Remote database path must not contain '?', '#', or control characters.";
+        return false;
+      }
+      if (string.IsNullOrEmpty(normalizedRemotePath))
+      {
+        error = "Remote database path is required (e.g. /path/to/vault.kdbx).";
+        return false;
+      }
+      if (normalizedRemotePath.IndexOfAny(new[] { '?', '#' }) >= 0)
+      {
+        error = "Remote database path must not contain '?', '#', or control characters.";
+        return false;
+      }
+
+      if (!normalizedRemotePath.StartsWith("/", StringComparison.Ordinal))
+        normalizedRemotePath = "/" + normalizedRemotePath;
+
+      return true;
+    }
+
+    /// <summary>
+    /// Validates interactive SFTP connection dialog inputs (host, port text, username, password,
+    /// and initial directory) before building an sftp:// URI, returning a clear error message
+    /// instead of throwing on incomplete or malformed fields.
+    /// </summary>
+    public static bool TryValidateConnectionInput(
+        string? host,
+        string? portText,
+        int defaultPort,
+        string? username,
+        string? password,
+        string? initialPath,
+        out string normalizedHost,
+        out int port,
+        out string normalizedUsername,
+        out string normalizedInitialPath,
+        out string? error)
+    {
+      string rawHost = host ?? string.Empty;
+      string rawUsername = username ?? string.Empty;
+      string rawInitialPath = initialPath ?? string.Empty;
+      normalizedHost = rawHost.Trim();
+      normalizedUsername = rawUsername.Trim();
+      normalizedInitialPath = rawInitialPath.Trim();
+      port = defaultPort;
+      error = null;
+
+      if (ContainsControlChar(rawHost)
+          || string.IsNullOrEmpty(normalizedHost)
+          || ContainsControlOrWhitespace(normalizedHost)
+          || normalizedHost.IndexOfAny(new[] { '/', '?', '#', '@' }) >= 0)
+      {
+        error = string.IsNullOrEmpty(normalizedHost)
+            ? "SFTP host is required."
+            : "SFTP host contains invalid characters.";
+        return false;
+      }
+
+      string trimmedPort = (portText ?? string.Empty).Trim();
+      if (!string.IsNullOrEmpty(trimmedPort))
+      {
+        if (!int.TryParse(
+                trimmedPort,
+                System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out int parsedPort)
+            || parsedPort < 1 || parsedPort > 65535)
+        {
+          error = "SFTP port must be a number between 1 and 65535.";
+          return false;
+        }
+        port = parsedPort;
+      }
+
+      if (ContainsControlChar(rawUsername))
+      {
+        error = "SFTP username contains invalid control characters.";
+        return false;
+      }
+      if (string.IsNullOrEmpty(normalizedUsername))
+      {
+        error = "SFTP username is required.";
+        return false;
+      }
+
+      if (password != null && ContainsControlChar(password))
+      {
+        error = "SFTP password contains invalid control characters.";
+        return false;
+      }
+
+      if (ContainsControlChar(rawInitialPath))
+      {
+        error = "SFTP initial path contains invalid control characters.";
+        return false;
+      }
+      if (string.IsNullOrEmpty(normalizedInitialPath))
+        normalizedInitialPath = "/";
+      else if (!normalizedInitialPath.StartsWith("/", StringComparison.Ordinal))
+        normalizedInitialPath = "/" + normalizedInitialPath;
+
+      return true;
+    }
+
+    private static bool ContainsControlChar(string value)
+    {
+      foreach (char c in value)
+      {
+        if (char.IsControl(c))
+          return true;
+      }
+      return false;
+    }
+
+    private static bool ContainsControlOrWhitespace(string value)
+    {
+      foreach (char c in value)
+      {
+        if (char.IsControl(c) || char.IsWhiteSpace(c))
+          return true;
+      }
+      return false;
+    }
+
     private static bool MatchesTarget(SshKeyCandidateInfo entry, string needle)
     {
       if (string.IsNullOrWhiteSpace(needle))
@@ -176,6 +351,149 @@ namespace keepass2android.modern.Core
           || (!string.IsNullOrEmpty(entry.Title) && entry.Title.Contains(needle, StringComparison.OrdinalIgnoreCase))
           || (!string.IsNullOrEmpty(entry.Username) && entry.Username.Contains(needle, StringComparison.OrdinalIgnoreCase))
           || (!string.IsNullOrEmpty(entry.Notes) && entry.Notes.Contains(needle, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public sealed class StoredPathRow
+    {
+      public long Id { get; set; }
+      public string FileName { get; set; } = string.Empty;
+      public string KeyFile { get; set; } = string.Empty;
+    }
+
+    public sealed class StoredPathChange
+    {
+      public StoredPathChange(string oldPath, string newPath)
+      {
+        OldPath = oldPath;
+        NewPath = newPath;
+      }
+
+      public string OldPath { get; }
+      public string NewPath { get; }
+    }
+
+    public sealed class StoredPathMigrationAction
+    {
+      public long Id { get; set; }
+      public bool Delete { get; set; }
+      public string NewFileName { get; set; } = string.Empty;
+      public bool FileChanged { get; set; }
+      public string NewKeyFile { get; set; } = string.Empty;
+      public bool KeyChanged { get; set; }
+    }
+
+    /// <summary>
+    /// Computes stored database/keyfile migration actions from rows ordered newest-first.
+    /// Deduplicates only against final migrated target filenames so non-colliding rows are
+    /// never deleted and genuine collisions always retain the newest row. Returns cache/pref
+    /// rename steps ordered so chains (e.g. A->B, B->C) move B->C before A->B.
+    /// </summary>
+    public static List<StoredPathMigrationAction> PlanStoredPathMigrations(
+        IReadOnlyList<StoredPathRow> rowsNewestFirst,
+        Func<string, string?> migrateFileName,
+        Func<string, (string NewKeyFile, StoredPathChange? PathChange)> migrateKeyFile,
+        out List<StoredPathChange> orderedPathChanges)
+    {
+      var actions = new List<StoredPathMigrationAction>();
+      var rawPathChanges = new List<StoredPathChange>();
+      var seenTargetPaths = new HashSet<string>(StringComparer.Ordinal);
+      var migratedTargetPaths = new HashSet<string>(StringComparer.Ordinal);
+
+      foreach (var row in rowsNewestFirst)
+      {
+        string newFileName = migrateFileName(row.FileName) ?? row.FileName;
+        var keyResult = migrateKeyFile(row.KeyFile);
+        string newKeyFile = keyResult.NewKeyFile ?? row.KeyFile;
+        bool fileChanged = !string.Equals(newFileName, row.FileName, StringComparison.Ordinal);
+        bool keyChanged = !string.Equals(newKeyFile, row.KeyFile, StringComparison.Ordinal);
+
+        if (seenTargetPaths.Contains(newFileName) && (fileChanged || migratedTargetPaths.Contains(newFileName)))
+        {
+          actions.Add(new StoredPathMigrationAction
+          {
+            Id = row.Id,
+            Delete = true
+          });
+          continue;
+        }
+
+        seenTargetPaths.Add(newFileName);
+        if (fileChanged)
+          migratedTargetPaths.Add(newFileName);
+
+        if (!fileChanged && !keyChanged)
+          continue;
+
+        actions.Add(new StoredPathMigrationAction
+        {
+          Id = row.Id,
+          NewFileName = newFileName,
+          FileChanged = fileChanged,
+          NewKeyFile = newKeyFile,
+          KeyChanged = keyChanged
+        });
+
+        if (fileChanged)
+          AddUniquePathChange(rawPathChanges, row.FileName, newFileName);
+        if (keyResult.PathChange != null)
+          AddUniquePathChange(rawPathChanges, keyResult.PathChange.OldPath, keyResult.PathChange.NewPath);
+      }
+
+      orderedPathChanges = OrderPathChangesForSafeRename(rawPathChanges);
+      return actions;
+    }
+
+    private static void AddUniquePathChange(List<StoredPathChange> changes, string oldPath, string newPath)
+    {
+      if (string.IsNullOrEmpty(oldPath) || string.IsNullOrEmpty(newPath)
+          || string.Equals(oldPath, newPath, StringComparison.Ordinal))
+      {
+        return;
+      }
+
+      foreach (var existing in changes)
+      {
+        if (string.Equals(existing.OldPath, oldPath, StringComparison.Ordinal)
+            && string.Equals(existing.NewPath, newPath, StringComparison.Ordinal))
+        {
+          return;
+        }
+      }
+
+      changes.Add(new StoredPathChange(oldPath, newPath));
+    }
+
+    private static List<StoredPathChange> OrderPathChangesForSafeRename(List<StoredPathChange> changes)
+    {
+      var ordered = new List<StoredPathChange>(changes.Count);
+      var remaining = new List<StoredPathChange>(changes);
+
+      while (remaining.Count > 0)
+      {
+        var remainingSources = new HashSet<string>(remaining.Select(c => c.OldPath), StringComparer.Ordinal);
+        bool progressed = false;
+        for (int i = 0; i < remaining.Count; )
+        {
+          if (!remainingSources.Contains(remaining[i].NewPath))
+          {
+            ordered.Add(remaining[i]);
+            remaining.RemoveAt(i);
+            progressed = true;
+          }
+          else
+          {
+            i++;
+          }
+        }
+
+        if (!progressed)
+        {
+          ordered.AddRange(remaining);
+          break;
+        }
+      }
+
+      return ordered;
     }
   }
 }

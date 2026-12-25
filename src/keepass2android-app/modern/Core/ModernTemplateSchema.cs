@@ -81,8 +81,30 @@ namespace keepass2android.modern.Core
 
   public sealed class ModernStringValue
   {
+    private bool? _hasValue;
+    private bool? _isMultiline;
+
     public string Value { get; set; } = string.Empty;
     public bool IsProtected { get; set; }
+
+    /// <summary>
+    /// True when the underlying field is non-empty, even when Value is intentionally
+    /// redacted (empty) for protected fields during vault-wide scans.
+    /// </summary>
+    public bool HasValue
+    {
+      get => _hasValue ?? !string.IsNullOrEmpty(Value);
+      set => _hasValue = value;
+    }
+
+    /// <summary>
+    /// True when the underlying field contains a newline, even when Value is redacted.
+    /// </summary>
+    public bool IsMultiline
+    {
+      get => _isMultiline ?? Value.Contains('\n');
+      set => _isMultiline = value;
+    }
   }
 
   /// <summary>
@@ -505,7 +527,7 @@ namespace keepass2android.modern.Core
           continue;
 
         attributes.TryGetValue(key, out var valAttr);
-        bool hasVal = valAttr != null && !string.IsNullOrEmpty(valAttr.Value);
+        bool hasVal = valAttr != null && valAttr.HasValue;
         if (hasVal || attributes.ContainsKey(TemplateTitlePrefix + key) || attributes.ContainsKey(TemplateTypePrefix + key))
         {
           string titleKey = TemplateTitlePrefix + key;
@@ -786,7 +808,7 @@ namespace keepass2android.modern.Core
       {
         foreach (string key in new[] { UserNameKey, PasswordKey, UrlKey, NotesKey })
         {
-          if (entryAttributes.TryGetValue(key, out var val) && !string.IsNullOrEmpty(val.Value))
+          if (entryAttributes.TryGetValue(key, out var val) && val.HasValue)
           {
             seenKeys.Add(key);
             var type = ParseFieldType(null, val.IsProtected, key);
@@ -814,7 +836,7 @@ namespace keepass2android.modern.Core
         entryAttributes.TryGetValue(key, out var val);
         bool isProtected = val?.IsProtected ?? false;
         var fieldType = isProtected ? ModernFieldType.ProtectedInline : ModernFieldType.Inline;
-        if (val != null && val.Value.Contains('\n'))
+        if (val != null && val.IsMultiline)
           fieldType = isProtected ? ModernFieldType.ProtectedMultiline : ModernFieldType.Multiline;
 
         edit.Fields.Add(new ModernTemplateField
