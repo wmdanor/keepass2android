@@ -606,10 +606,11 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         # Switch to Browse tab
         self.device.tap(short_id="nav_modern_browse", timeout=10.0, description="Browse tab")
         time.sleep(0.6)
-        work_folder_node = self.device.scroll_to_find(text=WORK_FOLDER, max_swipes=4)
+        self.device.scroll_to_find(text=WORK_FOLDER, max_swipes=4)
+        time.sleep(0.5)
 
         # Drill into 'Work Apps' folder -> Gamma Portal is listed, breadcrumb shown
-        self.device.tap_node(work_folder_node)
+        self.device.tap(text=WORK_FOLDER, timeout=8.0, description="Work Apps folder")
         filter_label = self.device.wait_for(
             short_id="modern_filter_label",
             timeout=10.0,
