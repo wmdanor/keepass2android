@@ -258,6 +258,12 @@ namespace keepass2android
 
     public override void Run()
     {
+      if (Db == null || !System.Linq.Enumerable.Contains(App.OpenDatabases, Db))
+      {
+        Finish(false, "Cannot save changes. Database was closed or reloaded.");
+        return;
+      }
+
       StatusLogger.UpdateMessage(StatusMessage);
 
       List<PwGroup> touchedGroups = new List<PwGroup>();

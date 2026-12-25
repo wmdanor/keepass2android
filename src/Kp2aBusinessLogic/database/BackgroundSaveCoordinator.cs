@@ -77,6 +77,7 @@ namespace keepass2android
     private sealed class SessionToken
     {
       public long Id { get; init; }
+      public bool IsClosed { get; set; }
     }
 
     private sealed class DbSaveSlot
@@ -119,10 +120,12 @@ namespace keepass2android
     private readonly Func<Database, Database>? _createSnapshot;
     private readonly Func<Database, bool>? _preserveSnapshotOnLockFailure;
 
-    private long GetSessionId(Database db)
+    private SessionToken GetSessionToken(Database db)
     {
-      return _sessionIds.GetValue(db, _ => new SessionToken { Id = Interlocked.Increment(ref _nextSessionId) }).Id;
+      return _sessionIds.GetValue(db, _ => new SessionToken { Id = Interlocked.Increment(ref _nextSessionId) });
     }
+
+    private long GetSessionId(Database db) => GetSessionToken(db).Id;
 
     public BackgroundSaveCoordinator(
         Func<BackgroundSaveRequest, BackgroundSaveResult> saveExecutor,
@@ -269,39 +272,132 @@ namespace keepass2android
         throw new ArgumentException("Database IOC must have a non-empty path.", nameof(liveDb));
 
       string key = GetKey(liveDb.Ioc);
-      long sessionId = GetSessionId(liveDb);
+      SessionToken sessionToken = GetSessionToken(liveDb);
+      long sessionId = sessionToken.Id;
+
+      bool sessionAlreadyClosed;
+      lock (_lock)
+      {
+        sessionAlreadyClosed = sessionToken.IsClosed;
+      }
+
+      if (sessionAlreadyClosed)
+      {
+        // A concurrent Full Lock/CloseDatabase already closed this Database instance before
+        // EnqueueSave reached the coordinator. Capture synchronously without pinning liveDb,
+        // keep WasClosed = true, and let the worker persist or preserve encrypted on failure.
+        Database? closedSnapshot = snapshot;
+        string? snapError = null;
+        if (closedSnapshot == null && _createSnapshot != null)
+        {
+          try
+          {
+            closedSnapshot = _createSnapshot(liveDb);
+          }
+          catch (Exception ex)
+          {
+            snapError = string.IsNullOrWhiteSpace(ex.Message)
+                ? "Unsaved changes could not be captured before locking."
+                : ex.Message;
+          }
+        }
+
+        Database? supersededClosed = null;
+        bool? closedTransition;
+        long closedRevision;
+        lock (_lock)
+        {
+          if (!_slots.TryGetValue(key, out var closedSlot))
+          {
+            closedSlot = new DbSaveSlot
+            {
+              Key = key,
+              Ioc = liveDb.Ioc,
+              WasClosed = true
+            };
+            _slots[key] = closedSlot;
+          }
+
+          closedSlot.WasClosed = true;
+          closedSlot.NeedsSubsequentSync = false;
+          closedSlot.LiveDb = null;
+          closedSlot.PendingSourceLiveDb = null;
+          closedSlot.ShowDatabaseIocInStatus |= showDatabaseIocInStatus;
+          closedRevision = ++closedSlot.LatestRevision;
+
+          if (closedSnapshot != null)
+          {
+            supersededClosed = closedSlot.PendingSnapshot;
+            closedSlot.PendingSnapshot = closedSnapshot;
+            closedSlot.PendingSnapshotIsPreMade = true;
+            closedSlot.PendingSourceSessionId = sessionId;
+            closedSlot.HasPendingEdit = false;
+            EnsureSlotWorkerRunningLocked(closedSlot);
+          }
+          else
+          {
+            closedSlot.HasFailedSave = true;
+            closedSlot.ChangesLost = true;
+            closedSlot.FailedRevision = Math.Max(closedSlot.FailedRevision, closedRevision);
+            closedSlot.LastError = snapError ?? "Unsaved changes could not be captured before locking.";
+          }
+
+          Monitor.PulseAll(_lock);
+          closedTransition = ConsumeActiveTransitionLocked();
+        }
+
+        if (supersededClosed != null)
+          CloseSnapshotSafe(supersededClosed);
+        if (closedTransition.HasValue)
+          InvokeSafe(() => ActiveSavesChanged?.Invoke(closedTransition.Value));
+        InvokeSafe(() => StatusChanged?.Invoke(this, liveDb.Ioc));
+        return closedRevision;
+      }
+
       Database? supersededSnapshot;
       bool? activeTransition;
       long revision;
 
       lock (_lock)
       {
-        DbSaveSlot slot = GetOrUpdateSlotLocked(key, liveDb, sessionId);
-
-        slot.ShowDatabaseIocInStatus |= showDatabaseIocInStatus;
-        revision = ++slot.LatestRevision;
-
-        supersededSnapshot = slot.PendingSnapshot;
-        if (snapshot != null)
+        if (sessionToken.IsClosed)
         {
-          slot.PendingSnapshot = snapshot;
-          slot.PendingSnapshotIsPreMade = true;
-          slot.HasPendingEdit = false;
+          // Lost the race after the initial check; delegate to the closed-session path.
+          Monitor.PulseAll(_lock);
         }
         else
         {
-          slot.PendingSnapshot = null;
-          slot.PendingSnapshotIsPreMade = false;
-          slot.HasPendingEdit = true;
-        }
-        slot.PendingSourceLiveDb = liveDb;
-        slot.PendingSourceSessionId = sessionId;
+          DbSaveSlot slot = GetOrUpdateSlotLocked(key, liveDb, sessionId);
 
-        EnsureSlotWorkerRunningLocked(slot);
-        Monitor.PulseAll(_lock);
-        activeTransition = ConsumeActiveTransitionLocked();
+          slot.ShowDatabaseIocInStatus |= showDatabaseIocInStatus;
+          revision = ++slot.LatestRevision;
+
+          supersededSnapshot = slot.PendingSnapshot;
+          if (snapshot != null)
+          {
+            slot.PendingSnapshot = snapshot;
+            slot.PendingSnapshotIsPreMade = true;
+            slot.HasPendingEdit = false;
+          }
+          else
+          {
+            slot.PendingSnapshot = null;
+            slot.PendingSnapshotIsPreMade = false;
+            slot.HasPendingEdit = true;
+          }
+          slot.PendingSourceLiveDb = liveDb;
+          slot.PendingSourceSessionId = sessionId;
+
+          EnsureSlotWorkerRunningLocked(slot);
+          Monitor.PulseAll(_lock);
+          activeTransition = ConsumeActiveTransitionLocked();
+          goto NotifyEnqueued;
+        }
       }
 
+      return EnqueueInternal(liveDb, snapshot, showDatabaseIocInStatus);
+
+    NotifyEnqueued:
       if (supersededSnapshot != null)
         CloseSnapshotSafe(supersededSnapshot);
 
@@ -348,7 +444,7 @@ namespace keepass2android
     /// <summary>
     /// Retries a failed save using a fresh snapshot of the live database (or a still-preserved
     /// failed snapshot from a prior session). Returns <c>false</c> when changes were already lost
-    /// after locking so callers cannot present retrying the reopened database as a fix.
+    /// after locking or the database session is already closed.
     /// </summary>
     public bool RetrySave(Database liveDb, Func<Database, Database> createSnapshot)
     {
@@ -361,10 +457,14 @@ namespace keepass2android
       Database? supersededSnapshot = null;
       bool? activeTransition = null;
       string key = GetKey(liveDb.Ioc);
-      long sessionId = GetSessionId(liveDb);
+      SessionToken sessionToken = GetSessionToken(liveDb);
+      long sessionId = sessionToken.Id;
 
       lock (_lock)
       {
+        if (sessionToken.IsClosed)
+          return false;
+
         if (_slots.TryGetValue(key, out var slot) && slot.HasFailedSave)
         {
           if (slot.ChangesLost)
@@ -437,12 +537,14 @@ namespace keepass2android
     }
 
     /// <summary>
-    /// Notifies the coordinator that a database is being closed/locked. If a dirty edit is still
-    /// pending without a snapshot, captures its snapshot before releasing references to the closed
-    /// live database. Never drops pending/in-flight saves, and if a prior save failed while idle,
-    /// schedules one final rescue save before releasing the snapshot.
+    /// Notifies the coordinator that a database is being closed/locked. Marks the closing session
+    /// token closed even if no save slot exists yet so racing enqueues cannot resurrect WasClosed
+    /// or pin the closed database in memory.
     /// </summary>
-    public void OnDatabaseClosed(IOConnectionInfo? ioc, Func<Database, Database>? createSnapshot = null)
+    public void OnDatabaseClosed(
+        IOConnectionInfo? ioc,
+        Func<Database, Database>? createSnapshot = null,
+        Database? closingDb = null)
     {
       string key = GetKey(ioc);
       if (string.IsNullOrEmpty(key))
@@ -456,8 +558,16 @@ namespace keepass2android
 
       lock (_lock)
       {
+        if (closingDb != null)
+          GetSessionToken(closingDb).IsClosed = true;
+
         if (!_slots.TryGetValue(key, out var slot))
           return;
+
+        if (slot.LiveDb != null)
+          GetSessionToken(slot.LiveDb).IsClosed = true;
+        if (slot.PendingSourceLiveDb != null)
+          GetSessionToken(slot.PendingSourceLiveDb).IsClosed = true;
 
         slot.WasClosed = true;
         slot.NeedsSubsequentSync = false;

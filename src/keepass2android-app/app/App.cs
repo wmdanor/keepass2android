@@ -245,7 +245,7 @@ namespace keepass2android
           foreach (Database closingDb in closingDatabases)
           {
             if (closingDb?.Ioc != null)
-              _saveCoordinator?.OnDatabaseClosed(closingDb.Ioc, CreateSaveSnapshotSafe);
+              _saveCoordinator?.OnDatabaseClosed(closingDb.Ioc, CreateSaveSnapshotSafe, closingDb);
           }
 
           LastOpenedEntry = null;
@@ -468,7 +468,7 @@ namespace keepass2android
       }
 
       if (db?.Ioc != null)
-        _saveCoordinator?.OnDatabaseClosed(db.Ioc, CreateSaveSnapshotSafe);
+        _saveCoordinator?.OnDatabaseClosed(db.Ioc, CreateSaveSnapshotSafe, db);
 
       UpdateOngoingNotification();
       //TODO broadcast event so affected activities can close/update? 
@@ -819,6 +819,7 @@ namespace keepass2android
     class YesNoCancelQuestion
     {
       private AlertDialog? _dialog;
+      private int _resolved;
       public UiStringKey TitleKey { get; set; }
       public UiStringKey MessageKey { get; set; }
       public UiStringKey YesString { get; set; }
@@ -849,12 +850,17 @@ namespace keepass2android
       /// <summary>Closes the question without an answer, so that nothing keeps the database after locking</summary>
       public void Cancel()
       {
+        if (System.Threading.Interlocked.Exchange(ref _resolved, 1) != 0)
+          return;
         DismissDialogOnly();
         CancelHandler?.Invoke(this, null);
       }
 
       public bool TryShow(IKp2aApp app, Action onUserInputDialogClose, Action onUserInputDialogShow, Action onShowFailed)
       {
+        if (System.Threading.Volatile.Read(ref _resolved) != 0)
+          return true;
+
         // While the app is locked or transitioning away from a finishing/destroyed activity, wait
         // until an unlocked foreground activity is active again so no dialog appears on the lock screen.
         if (app.ActiveContext is Activity { IsFinishing: false, IsDestroyed: false } activity
@@ -886,9 +892,11 @@ namespace keepass2android
           // and to show progress dialog after yesNoCancel dialog is closed
           EventHandler<DialogClickEventArgs> yesHandlerWithShow = (sender, args) =>
           {
+            if (System.Threading.Interlocked.Exchange(ref _resolved, 1) != 0)
+              return;
             _dialog = null;
             onUserInputDialogClose();
-            YesHandler.Invoke(sender, args);
+            YesHandler?.Invoke(sender, args);
           };
           string yesText = app.GetResourceString(YesString);
           builder.SetPositiveButton(yesText, yesHandlerWithShow);
@@ -897,6 +905,8 @@ namespace keepass2android
           {
             EventHandler<DialogClickEventArgs> noHandlerWithShow = (sender, args) =>
             {
+              if (System.Threading.Interlocked.Exchange(ref _resolved, 1) != 0)
+                return;
               _dialog = null;
               onUserInputDialogClose();
               NoHandler.Invoke(sender, args);
@@ -911,6 +921,8 @@ namespace keepass2android
           {
             EventHandler<DialogClickEventArgs> cancelHandlerWithShow = (sender, args) =>
             {
+              if (System.Threading.Interlocked.Exchange(ref _resolved, 1) != 0)
+                return;
               _dialog = null;
               onUserInputDialogClose();
               CancelHandler.Invoke(sender, args);
@@ -927,6 +939,8 @@ namespace keepass2android
             _dialog.SetOnDismissListener(new Util.DismissListener(() =>
             {
               if (_dialog == null)
+                return;
+              if (System.Threading.Interlocked.Exchange(ref _resolved, 1) != 0)
                 return;
               var dismissedDialog = _dialog;
               _dialog = null;
@@ -1815,15 +1829,16 @@ namespace keepass2android
 
     internal bool OnBackgroundSyncServiceForegroundStarted(BackgroundSyncService service)
     {
-      bool stopRequested;
+      bool shouldStop;
       lock (_backgroundSyncServiceLock)
       {
         _backgroundSyncStartPending = false;
-        _runningBackgroundSyncService = service;
-        stopRequested = _backgroundSyncStopRequested;
+        bool stopRequested = _backgroundSyncStopRequested;
         _backgroundSyncStopRequested = false;
+        shouldStop = stopRequested || (!OperationRunner.Instance.HasActiveWork && !HasActiveBackgroundSaves);
+        _runningBackgroundSyncService = shouldStop ? null : service;
       }
-      return stopRequested || (!OperationRunner.Instance.HasActiveWork && !HasActiveBackgroundSaves);
+      return shouldStop;
     }
 
     internal void OnBackgroundSyncServiceStartFailed()
@@ -1937,6 +1952,8 @@ namespace keepass2android
             db.OtherVersion.Unreadable = UnreadableVersion.UnmergedCopy;
           }
         }
+        if (mergedPaths.Count > 0)
+          db.UpdateGlobals();
       }
       finally
       {
@@ -1946,7 +1963,6 @@ namespace keepass2android
       if (mergedPaths.Count == 0)
         return;
 
-      db.UpdateGlobals();
       MarkAllGroupsAsDirty();
 
       if (!db.CanWrite)

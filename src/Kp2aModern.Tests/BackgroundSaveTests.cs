@@ -1085,6 +1085,63 @@ namespace Kp2aModern.Tests
       return new WeakReference<Database>(db);
     }
 
+    [Fact]
+    public void EnqueueSaveAfterOnDatabaseClosedNeverResurrectsClosedSessionOrPinsDb()
+    {
+      bool preserved = false;
+      bool sawClosedWhenDequeued = false;
+      Database? sawLiveDb = null;
+
+      var coordinator = new BackgroundSaveCoordinator(
+          req =>
+          {
+            sawClosedWhenDequeued = req.WasClosedWhenDequeued;
+            sawLiveDb = req.LiveDatabase;
+            return new BackgroundSaveResult { Success = false, ErrorMessage = "Storage offline" };
+          },
+          createSnapshot: CloneStubDb,
+          preserveSnapshotOnLockFailure: _ =>
+          {
+            preserved = true;
+            return true;
+          });
+
+      var ioc = new IOConnectionInfo { Path = "content://provider/raced-lock.kdbx" };
+      WeakReference<Database> closedWeak = CloseBeforeEnqueueForGcTest(coordinator, ioc);
+
+      for (int i = 0; i < 4; i++)
+      {
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+        GC.WaitForPendingFinalizers();
+      }
+
+      Assert.True(sawClosedWhenDequeued);
+      Assert.Null(sawLiveDb);
+      Assert.True(preserved);
+      Assert.False(coordinator.HasFailedSave(ioc));
+      Assert.False(coordinator.GetStatus(ioc).ChangesLost);
+      Assert.False(closedWeak.TryGetTarget(out _));
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference<Database> CloseBeforeEnqueueForGcTest(
+        BackgroundSaveCoordinator coordinator, IOConnectionInfo ioc)
+    {
+      var db = new Database
+      {
+        Ioc = ioc,
+        Lines = new SortedSet<string> { "shared", "raced-edit" }
+      };
+
+      // Simulate App.Lock() running before EnqueueSave reaches the coordinator (no slot yet).
+      coordinator.OnDatabaseClosed(ioc, CloneStubDb, db);
+      coordinator.EnqueueSave(db);
+      Assert.True(coordinator.WaitForPendingSaves(ioc, TimeSpan.FromSeconds(5)));
+      Assert.False(coordinator.RetrySave(db, CloneStubDb));
+
+      return new WeakReference<Database>(db);
+    }
+
     private sealed class CoordinatorTestApp : IKp2aApp, ICacheSupervisor
     {
       private readonly Context _context;

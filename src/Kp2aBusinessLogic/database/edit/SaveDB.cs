@@ -259,27 +259,44 @@ namespace keepass2android
 
 
               //ask user...
+              int promptHandled = 0;
               _app.AskYesNoCancel(UiStringKey.TitleSyncQuestion, UiStringKey.MessageSyncQuestion,
                   UiStringKey.YesSynchronize,
                   UiStringKey.NoOverwrite,
                   //yes = sync
                   (sender, args) =>
                   {
+                    if (System.Threading.Interlocked.Exchange(ref promptHandled, 1) != 0)
+                      return;
                     Action runHandler = () => { MergeAndFinish(fileStorage, ioc); };
                     RunInWorkerThread(runHandler);
                   },
                   //no = overwrite
                   (sender, args) =>
                   {
+                    if (System.Threading.Interlocked.Exchange(ref promptHandled, 1) != 0)
+                      return;
+                    bool isLocked = !_app.OpenDatabases.Any(db => db.Ioc.IsSameFileAs(ioc));
                     RunInWorkerThread(() =>
                                       {
-                                        PerformSaveWithoutCheck(fileStorage, ioc);
-                                        FinishWithSuccess();
+                                        if (isLocked)
+                                        {
+                                          KeepChangesAfterLock(fileStorage, ioc);
+                                          SavedAfterLock = true;
+                                          Finish(true);
+                                        }
+                                        else
+                                        {
+                                          PerformSaveWithoutCheck(fileStorage, ioc);
+                                          FinishWithSuccess();
+                                        }
                                       });
                   },
                   //cancel 
                   (sender, args) =>
                   {
+                    if (System.Threading.Interlocked.Exchange(ref promptHandled, 1) != 0)
+                      return;
                     //also called if the app is locked completely before the user answers
                     bool isLocked = !_app.OpenDatabases.Any(db => db.Ioc.IsSameFileAs(ioc));
                     RunInWorkerThread(() =>

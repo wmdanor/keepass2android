@@ -345,6 +345,13 @@ namespace keepass2android
 
     public override void Run()
     {
+      Database db = _app.CurrentDb;
+      if (db == null || !_app.OpenDatabases.Contains(db))
+      {
+        Finish(false, "Cannot save changes. Database was closed or reloaded.");
+        return;
+      }
+
       StatusLogger.UpdateMessage(UiStringKey.AddingEntry);
 
       List<PwEntry> addedEntries;
@@ -355,7 +362,7 @@ namespace keepass2android
         _app.DirtyGroups.Add(templateGroup);
 
         // Commit to disk
-        SaveDb save = new SaveDb(_app, _app.CurrentDb, operationFinishedHandler);
+        SaveDb save = new SaveDb(_app, db, operationFinishedHandler);
         save.SetStatusLogger(StatusLogger);
         save.Run();
       }
