@@ -38,101 +38,32 @@ namespace keepass2android.database.edit
       _app = app;
     }
 
-    public override void Run()
+    public override bool RunsSaveInBackground => true;
+
+    public override void RunInBackgroundSave(IKp2aApp app)
     {
-      //check if we will run into problems. Then finish with error before we start doing anything.
-      foreach (var _elementToMove in _elementsToMove)
+      if (!TryApplyMoveInMemory(out List<Database> allDatabasesToSave, out string error))
       {
-        PwGroup pgParent = _elementToMove.ParentGroup;
-        if (pgParent != _targetGroup)
-        {
-          if (pgParent != null)
-          {
-            PwGroup group = _elementToMove as PwGroup;
-            if (group != null)
-            {
-              if ((_targetGroup == group) || (_targetGroup.IsContainedIn(group)))
-              {
-                Finish(false, _app.GetResourceString(UiStringKey.CannotMoveGroupHere));
-                return;
-              }
-
-            }
-
-          }
-        }
-
-      }
-
-      HashSet<Database> removeDatabases = new HashSet<Database>();
-      Database addDatabase = _app.FindDatabaseForElement(_targetGroup);
-      if (addDatabase == null)
-      {
-        Finish(false, "Did not find target database. Did you lock it?");
+        Finish(false, error);
         return;
       }
 
-      foreach (var elementToMove in _elementsToMove)
+      bool showIoc = allDatabasesToSave.Count > 1;
+      foreach (Database db in allDatabasesToSave)
       {
-
-        _app.DirtyGroups.Add(elementToMove.ParentGroup);
-
-
-        PwGroup pgParent = elementToMove.ParentGroup;
-        if (pgParent != _targetGroup)
-        {
-          if (pgParent != null) // Remove from parent
-          {
-            PwEntry entry = elementToMove as PwEntry;
-            if (entry != null)
-            {
-              var dbRem = _app.FindDatabaseForElement(entry);
-              removeDatabases.Add(dbRem);
-              dbRem.EntriesById.Remove(entry.Uuid);
-              dbRem.Elements.Remove(entry);
-              pgParent.Entries.Remove(entry);
-              _targetGroup.AddEntry(entry, true, true);
-              addDatabase.EntriesById.Add(entry.Uuid, entry);
-              addDatabase.Elements.Add(entry);
-            }
-            else
-            {
-              PwGroup group = (PwGroup)elementToMove;
-              if ((_targetGroup == group) || (_targetGroup.IsContainedIn(group)))
-              {
-                Finish(false, _app.GetResourceString(UiStringKey.CannotMoveGroupHere));
-                return;
-              }
-
-              var dbRem = _app.FindDatabaseForElement(@group);
-              if (dbRem == null)
-              {
-                Finish(false, "Did not find source database. Did you lock it?");
-                return;
-              }
-
-              dbRem.GroupsById.Remove(group.Uuid);
-              dbRem.Elements.Remove(group);
-              removeDatabases.Add(dbRem);
-              pgParent.Groups.Remove(group);
-              _targetGroup.AddGroup(group, true, true);
-              addDatabase.GroupsById.Add(group.Uuid, group);
-              addDatabase.Elements.Add(group);
-            }
-          }
-
-        }
-
+        app.ScheduleBackgroundSave(db, showIoc);
       }
 
+      Finish(true);
+    }
 
-
-
-      //first save the database where we added the elements
-      var allDatabasesToSave = new List<Database> { addDatabase };
-      //then all databases where we removed elements:
-      removeDatabases.RemoveWhere(db => db == addDatabase);
-      allDatabasesToSave.AddRange(removeDatabases);
+    public override void Run()
+    {
+      if (!TryApplyMoveInMemory(out List<Database> allDatabasesToSave, out string error))
+      {
+        Finish(false, error);
+        return;
+      }
 
       int indexToSave = 0;
       bool allSavesSuccess = true;
@@ -159,6 +90,113 @@ namespace keepass2android.database.edit
       save.SetStatusLogger(StatusLogger);
       save.ShowDatabaseIocInStatus = allDatabasesToSave.Count > 1;
       save.Run();
+    }
+
+    private bool TryApplyMoveInMemory(out List<Database> allDatabasesToSave, out string error)
+    {
+      allDatabasesToSave = null;
+      error = null;
+
+      //check if we will run into problems. Then finish with error before we start doing anything.
+      foreach (var _elementToMove in _elementsToMove)
+      {
+        PwGroup pgParent = _elementToMove.ParentGroup;
+        if (pgParent != _targetGroup)
+        {
+          if (pgParent != null)
+          {
+            PwGroup group = _elementToMove as PwGroup;
+            if (group != null)
+            {
+              if ((_targetGroup == group) || (_targetGroup.IsContainedIn(group)))
+              {
+                error = _app.GetResourceString(UiStringKey.CannotMoveGroupHere);
+                return false;
+              }
+            }
+          }
+        }
+      }
+
+      HashSet<Database> removeDatabases = new HashSet<Database>();
+      Database addDatabase = _app.FindDatabaseForElement(_targetGroup);
+      if (addDatabase == null)
+      {
+        error = "Did not find target database. Did you lock it?";
+        return false;
+      }
+      if (!addDatabase.CanWrite)
+      {
+        error = "Cannot save changes. File is read-only!";
+        return false;
+      }
+
+      // Pre-validate source databases before mutating any structure.
+      foreach (var elementToMove in _elementsToMove)
+      {
+        PwGroup pgParent = elementToMove.ParentGroup;
+        if (pgParent != _targetGroup && pgParent != null)
+        {
+          var dbRem = _app.FindDatabaseForElement(elementToMove);
+          if (dbRem == null)
+          {
+            error = "Did not find source database. Did you lock it?";
+            return false;
+          }
+          if (!dbRem.CanWrite)
+          {
+            error = "Cannot save changes. File is read-only!";
+            return false;
+          }
+        }
+      }
+
+      foreach (var elementToMove in _elementsToMove)
+      {
+        if (elementToMove.ParentGroup != null)
+          _app.DirtyGroups.Add(elementToMove.ParentGroup);
+
+        PwGroup pgParent = elementToMove.ParentGroup;
+        if (pgParent != _targetGroup)
+        {
+          if (pgParent != null) // Remove from parent
+          {
+            PwEntry entry = elementToMove as PwEntry;
+            if (entry != null)
+            {
+              var dbRem = _app.FindDatabaseForElement(entry);
+              removeDatabases.Add(dbRem);
+              dbRem.EntriesById.Remove(entry.Uuid);
+              dbRem.Elements.Remove(entry);
+              pgParent.Entries.Remove(entry);
+              _targetGroup.AddEntry(entry, true, true);
+              addDatabase.EntriesById.Add(entry.Uuid, entry);
+              addDatabase.Elements.Add(entry);
+            }
+            else
+            {
+              PwGroup group = (PwGroup)elementToMove;
+              var dbRem = _app.FindDatabaseForElement(@group);
+              dbRem.GroupsById.Remove(group.Uuid);
+              dbRem.Elements.Remove(group);
+              removeDatabases.Add(dbRem);
+              pgParent.Groups.Remove(group);
+              _targetGroup.AddGroup(group, true, true);
+              addDatabase.GroupsById.Add(group.Uuid, group);
+              addDatabase.Elements.Add(group);
+            }
+          }
+        }
+      }
+
+      _app.DirtyGroups.Add(_targetGroup);
+
+      //first save the database where we added the elements
+      allDatabasesToSave = new List<Database> { addDatabase };
+      //then all databases where we removed elements:
+      removeDatabases.RemoveWhere(db => db == addDatabase);
+      allDatabasesToSave.AddRange(removeDatabases);
+      return true;
     }
   }
 }

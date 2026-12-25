@@ -22,8 +22,15 @@ namespace keepass2android.modern
     {
       var snackbar = Snackbar.Make(FindParent(anchorView), message.Text, BaseTransientBottomBar.LengthLong);
       snackbar.SetTextMaxLines(MaxLines);
-      // The snackbar closes itself after a click on its button
-      snackbar.SetAction(Resource.String.menu_close, _ => { });
+      if (!string.IsNullOrEmpty(message.ActionText) && message.Action != null)
+      {
+        snackbar.SetAction(message.ActionText, _ => message.Action());
+      }
+      else
+      {
+        // The snackbar closes itself after a click on its button
+        snackbar.SetAction(Resource.String.menu_close, _ => { });
+      }
 
       var behavior = new BaseTransientBottomBar.Behavior();
       behavior.SetSwipeDirection(SwipeDismissBehavior.SwipeDirectionAny);

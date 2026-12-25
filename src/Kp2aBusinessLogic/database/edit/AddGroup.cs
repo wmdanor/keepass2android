@@ -61,6 +61,30 @@ namespace keepass2android
     }
 
 
+    public override bool RunsSaveInBackground => !DontSave;
+
+    public override void RunInBackgroundSave(IKp2aApp app)
+    {
+      Database db = app.CurrentDb;
+      if (db == null || !db.CanWrite)
+      {
+        Finish(false, "Cannot save changes. File is read-only!");
+        return;
+      }
+
+      Group = new PwGroup(true, true, _name, (PwIcon)_iconId);
+      if (_groupCustomIconId != null)
+      {
+        Group.CustomIconUuid = _groupCustomIconId;
+      }
+      Parent.AddGroup(Group, true);
+      db.GroupsById[Group.Uuid] = Group;
+      db.Elements.Add(Group);
+
+      app.ScheduleBackgroundSave(db);
+      Finish(true);
+    }
+
     public override void Run()
     {
       StatusLogger.UpdateMessage(UiStringKey.AddingGroup);
@@ -103,7 +127,7 @@ namespace keepass2android
           _addGroup.Db.GroupsById[_addGroup.Group.Uuid] = _addGroup.Group;
           _addGroup.Db.Elements.Add(_addGroup.Group);
         }
-        else
+        else if (_addGroup.Group != null)
         {
           StatusLogger.UpdateMessage(UiStringKey.UndoingChanges);
           _addGroup.Parent.Groups.Remove(_addGroup.Group);

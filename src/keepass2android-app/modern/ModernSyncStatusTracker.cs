@@ -37,6 +37,8 @@ namespace keepass2android.modern
     public string? LastMessage { get; init; }
     public DateTime? LastUpdatedLocal { get; init; }
     public bool HasLocalChanges { get; init; }
+    public bool IsSaving { get; init; }
+    public bool SaveFailed { get; init; }
   }
 
   /// <summary>
@@ -59,6 +61,11 @@ namespace keepass2android.modern
     public static event EventHandler? StatusChanged;
 
     private static string? GetKey(IOConnectionInfo? ioc) => ioc?.Path;
+
+    public static void NotifySaveStateChanged()
+    {
+      NotifyChanged();
+    }
 
     public static void ReportSyncStarted(Database? db)
     {
@@ -127,6 +134,8 @@ namespace keepass2android.modern
     {
       if (db == null)
         return false;
+      if (App.Kp2a.SaveCoordinator.HasPendingSave(db.Ioc))
+        return true;
       if (db.SynchronizationRunning)
         return true;
 
@@ -144,6 +153,29 @@ namespace keepass2android.modern
     {
       if (db == null)
         return new ModernSyncSnapshot { State = ModernSyncState.Idle };
+
+      var saveStatus = App.Kp2a.SaveCoordinator.GetStatus(db.Ioc);
+      if (saveStatus.HasFailedSave)
+      {
+        return new ModernSyncSnapshot
+        {
+          State = ModernSyncState.Error,
+          LastMessage = saveStatus.ErrorMessage,
+          HasLocalChanges = true,
+          IsSaving = saveStatus.IsSaving,
+          SaveFailed = true
+        };
+      }
+
+      if (saveStatus.IsSaving)
+      {
+        return new ModernSyncSnapshot
+        {
+          State = ModernSyncState.Syncing,
+          HasLocalChanges = true,
+          IsSaving = true
+        };
+      }
 
       bool hasLocalChanges = HasLocalChanges(db);
       Entry? recorded = null;

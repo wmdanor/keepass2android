@@ -78,7 +78,7 @@ namespace keepass2android
       {
         ISharedPreferences prefs = PreferenceManager.GetDefaultSharedPreferences(App.Context);
         if (prefs != null &&
-            prefs.GetBoolean(App.Context.GetString(Resource.String.SyncOfflineCacheInBackground_key), true))
+            prefs.GetBoolean(App.Context.GetString(Resource.String.SyncOfflineCacheInBackground_key), SyncPreferencesPolicy.DefaultSyncInBackground))
         {
           // background sync is turned on
 

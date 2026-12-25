@@ -50,6 +50,28 @@ namespace keepass2android
     }
 
 
+    public override bool RunsSaveInBackground => true;
+
+    public override void RunInBackgroundSave(IKp2aApp app)
+    {
+      if (_db == null || !_db.CanWrite)
+      {
+        Finish(false, "Cannot save changes. File is read-only!");
+        return;
+      }
+
+      if (_parentGroup.FindEntry(_entry.Uuid, false) == null)
+      {
+        _parentGroup.AddEntry(_entry, true);
+      }
+
+      _db.EntriesById[_entry.Uuid] = _entry;
+      _db.Elements.Add(_entry);
+
+      app.ScheduleBackgroundSave(_db);
+      Finish(true);
+    }
+
     public override void Run()
     {
       StatusLogger.UpdateMessage(UiStringKey.AddingEntry);
@@ -109,7 +131,7 @@ namespace keepass2android
         {
           StatusLogger.UpdateMessage(UiStringKey.UndoingChanges);
           //TODO test fail
-          _entry.ParentGroup.Entries.Remove(_entry);
+          _entry.ParentGroup?.Entries.Remove(_entry);
         }
 
         base.Run();

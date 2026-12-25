@@ -672,6 +672,76 @@ namespace KeePassLib
       m_bModified = false;
     }
 
+    /// <summary>
+    /// Creates an isolated, consistent snapshot of the database suitable for background serialization
+    /// while the live database continues to be read and edited on the UI thread. Immutable payload
+    /// containers (ProtectedString, ProtectedBinary, CompositeKey) are shared by reference.
+    /// </summary>
+    public PwDatabase CreateSaveSnapshot()
+    {
+      PwDatabase snapshot = new PwDatabase();
+
+      snapshot.m_pgRootGroup = m_pgRootGroup?.CloneDeep();
+      snapshot.m_vDeletedObjects = m_vDeletedObjects.CloneDeep();
+
+      snapshot.m_uuidDataCipher = m_uuidDataCipher;
+      snapshot.m_caCompression = m_caCompression;
+      snapshot.m_kdfParams = m_kdfParams != null
+          ? KdfParameters.DeserializeExt(KdfParameters.SerializeExt(m_kdfParams))
+          : KdfPool.GetDefaultParameters();
+
+      snapshot.m_pwUserKey = m_pwUserKey;
+      snapshot.m_memProtConfig = m_memProtConfig != null ? m_memProtConfig.CloneDeep() : new MemoryProtectionConfig();
+
+      snapshot.m_vCustomIcons = new List<PwCustomIcon>(m_vCustomIcons.Count);
+      foreach (PwCustomIcon icon in m_vCustomIcons)
+        snapshot.m_vCustomIcons.Add(icon.Clone());
+      snapshot.m_bUINeedsIconUpdate = m_bUINeedsIconUpdate;
+
+      snapshot.m_dtSettingsChanged = m_dtSettingsChanged;
+      snapshot.m_strName = m_strName;
+      snapshot.m_dtNameChanged = m_dtNameChanged;
+      snapshot.m_strDesc = m_strDesc;
+      snapshot.m_dtDescChanged = m_dtDescChanged;
+      snapshot.m_strDefaultUserName = m_strDefaultUserName;
+      snapshot.m_dtDefaultUserChanged = m_dtDefaultUserChanged;
+      snapshot.m_uMntncHistoryDays = m_uMntncHistoryDays;
+      snapshot.m_clr = m_clr;
+
+      snapshot.m_dtKeyLastChanged = m_dtKeyLastChanged;
+      snapshot.m_lKeyChangeRecDays = m_lKeyChangeRecDays;
+      snapshot.m_lKeyChangeForceDays = m_lKeyChangeForceDays;
+      snapshot.m_bKeyChangeForceOnce = m_bKeyChangeForceOnce;
+
+      snapshot.m_ioSource = m_ioSource != null ? m_ioSource.CloneDeep() : new IOConnectionInfo();
+      snapshot.m_bDatabaseOpened = m_bDatabaseOpened;
+      snapshot.m_bModified = m_bModified;
+
+      snapshot.m_pwLastSelectedGroup = m_pwLastSelectedGroup;
+      snapshot.m_pwLastTopVisibleGroup = m_pwLastTopVisibleGroup;
+
+      snapshot.m_bUseRecycleBin = m_bUseRecycleBin;
+      snapshot.m_pwRecycleBin = m_pwRecycleBin;
+      snapshot.m_dtRecycleBinChanged = m_dtRecycleBinChanged;
+      snapshot.m_pwEntryTemplatesGroup = m_pwEntryTemplatesGroup;
+      snapshot.m_dtEntryTemplatesChanged = m_dtEntryTemplatesChanged;
+
+      snapshot.m_nHistoryMaxItems = m_nHistoryMaxItems;
+      snapshot.m_lHistoryMaxSize = m_lHistoryMaxSize;
+
+      snapshot.m_dCustomData = m_dCustomData != null ? m_dCustomData.CloneDeep() : new StringDictionaryEx(true);
+      snapshot.m_dPublicCustomData = m_dPublicCustomData != null ? (VariantDictionary)m_dPublicCustomData.Clone() : new VariantDictionary();
+
+      snapshot.m_pbHashOfFileOnDisk = m_pbHashOfFileOnDisk != null ? (byte[])m_pbHashOfFileOnDisk.Clone() : null;
+      snapshot.m_pbHashOfLastIO = m_pbHashOfLastIO != null ? (byte[])m_pbHashOfLastIO.Clone() : null;
+
+      snapshot.m_bUseFileTransactions = m_bUseFileTransactions;
+      snapshot.m_bUseFileLocks = m_bUseFileLocks;
+      snapshot.m_strDetachBins = m_strDetachBins;
+
+      return snapshot;
+    }
+
 
     /// <summary>
     /// Closes the currently opened database. No confirmation message is shown

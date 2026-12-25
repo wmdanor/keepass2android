@@ -277,8 +277,12 @@ namespace KeePassLib.Security
       {
         pbKey32 = CryptoRandom.Instance.GetRandomBytes(32);
 
-        byte[] pbUpd = Interlocked.Exchange<byte[]>(ref g_pbKey32, pbKey32);
-        if (pbUpd != null) pbKey32 = pbUpd;
+        byte[] pbUpd = Interlocked.CompareExchange<byte[]>(ref g_pbKey32, pbKey32, null);
+        if (pbUpd != null)
+        {
+          MemUtil.ZeroByteArray(pbKey32);
+          pbKey32 = pbUpd;
+        }
       }
 
       byte[] pbIV = new byte[12];

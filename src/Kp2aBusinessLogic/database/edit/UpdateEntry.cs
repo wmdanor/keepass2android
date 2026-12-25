@@ -34,6 +34,21 @@ namespace keepass2android
     }
 
 
+    public override bool RunsSaveInBackground => true;
+
+    public override void RunInBackgroundSave(IKp2aApp app)
+    {
+      Database db = app.CurrentDb;
+      if (db == null || !db.CanWrite)
+      {
+        Finish(false, "Cannot save changes. File is read-only!");
+        return;
+      }
+
+      app.ScheduleBackgroundSave(db);
+      Finish(true);
+    }
+
     public override void Run()
     {
       // Commit to disk

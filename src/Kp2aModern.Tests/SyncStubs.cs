@@ -241,9 +241,12 @@ namespace keepass2android
     void StoreOpenedFileAsRecent(IOConnectionInfo ioc, string keyfile, bool updateTimestamp);
 
     Database LoadDatabase(IOConnectionInfo ioc, MemoryStream data, CompositeKey key, IKp2aStatusLogger logger,
-      IDatabaseFormat format, bool makeCurrent, IDatabaseModificationWatcher watcher);
+      IDatabaseFormat format, bool makeCurrent, IDatabaseModificationWatcher watcher, bool replaceOnly = false);
 
     void CloseDatabase(Database database);
+
+    bool HasPendingOrFailedSave(IOConnectionInfo ioc);
+    void WaitForPendingSaves(IOConnectionInfo? ioc = null, bool interruptible = false);
 
     void AskYesNoCancel(UiStringKey titleKey, UiStringKey messageKey, UiStringKey yesString, UiStringKey noString,
       EventHandler<Android.Content.DialogClickEventArgs> yesHandler,

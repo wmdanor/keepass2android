@@ -311,6 +311,29 @@ namespace keepass2android
       get { return "KP2A_TemplateId"; }
     }
 
+    public override bool RunsSaveInBackground => true;
+
+    public override void RunInBackgroundSave(IKp2aApp app)
+    {
+      Database db = app.CurrentDb;
+      if (db == null || !db.CanWrite)
+      {
+        Finish(false, "Cannot save changes. File is read-only!");
+        return;
+      }
+
+      List<PwEntry> addedEntries;
+      var templateGroup = AddTemplates(out addedEntries);
+
+      if (addedEntries.Any())
+      {
+        _app.DirtyGroups.Add(templateGroup);
+        app.ScheduleBackgroundSave(db);
+      }
+
+      Finish(true);
+    }
+
     public override void Run()
     {
       StatusLogger.UpdateMessage(UiStringKey.AddingEntry);

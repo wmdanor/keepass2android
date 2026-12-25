@@ -132,6 +132,10 @@ namespace keepass2android
         StatusLogger.UpdateMessage(UiStringKey.SynchronizingCachedDatabase);
         CachingFileStorage cachingFileStorage = (CachingFileStorage)fileStorage;
 
+        // Wait (interruptibly) for any in-flight non-blocking local save on this database so we
+        // compare and upload the latest cached state rather than racing with an unfinished write.
+        _app.WaitForPendingSaves(ioc, interruptible: true);
+
         _database.OtherVersion.Unreadable = UnreadableVersion.None;
         foreach (string unmergedCopy in cachingFileStorage.GetUnmergedCopies(ioc))
           MergeUnmergedCopy(unmergedCopy, ioc);
@@ -174,7 +178,7 @@ namespace keepass2android
           }
 
           ForgetAnswerIfAllIsReadable();
-          if (cachingFileStorage.HasLocalChanges(ioc) || needsMerge)
+          if (cachingFileStorage.HasLocalChanges(ioc) || _app.HasPendingOrFailedSave(ioc) || needsMerge)
           {
             //conflict! need to merge
             //This includes that another device replaced our last upload without having seen it.
@@ -224,7 +228,8 @@ namespace keepass2android
               closedInTheMeantime = !_app.OpenDatabases.Any(db => db.Ioc.IsSameFileAs(ioc));
               if (closedInTheMeantime)
                 throw new InvalidOperationException("The database was closed while it was loaded again.");
-              savedInTheMeantime = !cachingFileStorage.SeedLocalCacheIfUnchanged(ioc, remoteBytes, baseVersionHash);
+              savedInTheMeantime = _app.HasPendingOrFailedSave(ioc)
+                  || !cachingFileStorage.SeedLocalCacheIfUnchanged(ioc, remoteBytes, baseVersionHash);
               if (savedInTheMeantime)
                 throw new InvalidOperationException("The database was saved while it was loaded again.");
             });
@@ -234,6 +239,9 @@ namespace keepass2android
                 return;
               if (!success)
               {
+                // A full lock can also occur right after SeedLocalCacheIfUnchanged; LoadDatabase
+                // with ReplaceOpenDatabaseOnly refuses to re-add the closed database.
+                closedInTheMeantime |= !_app.OpenDatabases.Any(db => db.Ioc.IsSameFileAs(ioc));
                 _database.SynchronizationRunning = false;
                 Finish(false, closedInTheMeantime ? "" : result);
               }
@@ -258,6 +266,7 @@ namespace keepass2android
             var _loadDb = new LoadDb(_app, ioc,
                 Task.FromResult(new PreloadedDatabaseData { Data = remoteData, RequiresSubsequentSync = false }),
                 _database.KpDatabase.MasterKey, null, onFinished, true, false, watcher);
+            _loadDb.ReplaceOpenDatabaseOnly = true;
             _loadDb.SetStatusLogger(StatusLogger);
             _loadDb.DoNotSetStatusLoggerMessage = true; //Keep "sync db" as main message
             _loadDb.Run();

@@ -55,7 +55,7 @@ namespace keepass2android
       _db.OtherVersion.RememberMasterKey(previousKey);
 
       // Save Database
-      _operationFinishedHandler = new AfterSave(_app, previousKey, previousMasterKeyChanged, pm, operationFinishedHandler);
+      _operationFinishedHandler = new AfterSave(_app, _db, previousKey, previousMasterKeyChanged, pm, operationFinishedHandler);
       SaveDb save = new SaveDb(_app, _db, operationFinishedHandler, false, null);
       save.SetStatusLogger(StatusLogger);
       save.Run();
@@ -63,12 +63,16 @@ namespace keepass2android
 
     private class AfterSave : OnOperationFinishedHandler
     {
+      private readonly IKp2aApp _app;
+      private readonly Database _database;
       private readonly CompositeKey _backup;
       private readonly DateTime _previousKeyChanged;
       private readonly PwDatabase _db;
 
-      public AfterSave(IActiveContextProvider activeContextProvider, CompositeKey backup, DateTime previousKeyChanged, PwDatabase db, OnOperationFinishedHandler operationFinishedHandler) : base(activeContextProvider, operationFinishedHandler)
+      public AfterSave(IKp2aApp app, Database database, CompositeKey backup, DateTime previousKeyChanged, PwDatabase db, OnOperationFinishedHandler operationFinishedHandler) : base(app, operationFinishedHandler)
       {
+        _app = app;
+        _database = database;
         _previousKeyChanged = previousKeyChanged;
         _backup = backup;
         _db = db;
@@ -76,7 +80,11 @@ namespace keepass2android
 
       public override void Run()
       {
-        if (!Success)
+        if (Success)
+        {
+          _app.MarkExternalSaveSucceeded(_database);
+        }
+        else
         {
           _db.MasterKey = _backup;
           _db.MasterKeyChanged = _previousKeyChanged;

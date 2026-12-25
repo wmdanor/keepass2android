@@ -30,6 +30,8 @@ namespace keepass2android.Utils
     public string Text { get; set; }
     public MessageSeverity Severity { get; set; }
     public bool ShowOnSubsequentScreens { get; set; } = true;
+    public string ActionText { get; set; }
+    public Action Action { get; set; }
   }
   public interface IMessagePresenter
   {

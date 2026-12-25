@@ -42,9 +42,12 @@ namespace keepass2android
     public void Run()
     {
       _app.CancelBackgroundOperations();
+      if (_task.RunsSaveInBackground)
+      {
+        _task.RunInBackgroundSave(_app);
+        return;
+      }
       OperationRunner.Instance.Run(_app, _task, true);
-
-
     }
 
 

@@ -220,6 +220,33 @@ namespace keepass2android
     }
 
 
+    public override bool RunsSaveInBackground => true;
+
+    public override void RunInBackgroundSave(IKp2aApp app)
+    {
+      if (Db == null || !Db.CanWrite)
+      {
+        Finish(false, "Cannot save changes. File is read-only!");
+        return;
+      }
+
+      List<PwGroup> touchedGroups = new List<PwGroup>();
+      List<PwGroup> permanentlyDeletedGroups = new List<PwGroup>();
+      PerformDelete(touchedGroups, permanentlyDeletedGroups);
+
+      foreach (var g in touchedGroups)
+        App.DirtyGroups.Add(g);
+      foreach (var g in permanentlyDeletedGroups)
+      {
+        App.DirtyGroups.Remove(g);
+        Db.GroupsById.Remove(g.Uuid);
+        Db.Elements.Remove(g);
+      }
+
+      app.ScheduleBackgroundSave(Db, ShowDatabaseIocInStatus);
+      Finish(true);
+    }
+
     public override void Run()
     {
       StatusLogger.UpdateMessage(StatusMessage);

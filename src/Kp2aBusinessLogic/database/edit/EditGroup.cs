@@ -51,6 +51,26 @@ namespace keepass2android
     }
 
 
+    public override bool RunsSaveInBackground => true;
+
+    public override void RunInBackgroundSave(IKp2aApp app)
+    {
+      Database db = Db;
+      if (db == null || !db.CanWrite)
+      {
+        Finish(false, "Cannot save changes. File is read-only!");
+        return;
+      }
+
+      Group.Name = _name;
+      Group.IconId = _iconId;
+      Group.CustomIconUuid = _customIconId;
+      Group.Touch(true);
+
+      app.ScheduleBackgroundSave(db);
+      Finish(true);
+    }
+
     public override void Run()
     {
       // modify group:
@@ -82,9 +102,10 @@ namespace keepass2android
         if (Success)
         {
           // Mark parent group dirty
-          _editGroup.App.DirtyGroups.Add(_editGroup.Group.ParentGroup);
+          if (_editGroup.Group.ParentGroup != null)
+            _editGroup.App.DirtyGroups.Add(_editGroup.Group.ParentGroup);
         }
-        else
+        else if (_editGroup.Db?.CanWrite == true)
         {
           _editGroup._app.Lock(false, false);
         }

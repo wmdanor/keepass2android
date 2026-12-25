@@ -65,6 +65,13 @@ namespace keepass2android.services
         _cts = new CancellationTokenSource();
         CreateNotificationChannel();
         StartForeground(NotificationId, BuildNotification());
+        if (!OperationRunner.Instance.HasActiveWork && !App.Kp2a.HasActiveBackgroundSaves)
+        {
+          CloseNotification();
+          StopForeground(StopForegroundFlags.Remove);
+          StopSelf();
+          return StartCommandResult.NotSticky;
+        }
         App.Kp2a.ActiveContext = this;
         return StartCommandResult.Sticky;
       }
@@ -171,6 +178,10 @@ namespace keepass2android.services
 
     public void Hide()
     {
+      if (App.Kp2a.HasActiveBackgroundSaves)
+      {
+        return;
+      }
       CloseNotification();
       StopSelf();
       StopForeground(StopForegroundFlags.Remove);

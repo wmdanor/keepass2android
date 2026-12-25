@@ -85,6 +85,13 @@ namespace keepass2android
           //make sure the file data is stored in the recent files list even if loading fails
           SaveFileData(_ioc, _keyfileOrProvider);
 
+          // If a non-blocking save was still writing to storage when the user locked and
+          // immediately unlocked again, wait for it to finish before reading the file/cache.
+          if (!ReplaceOpenDatabaseOnly)
+          {
+            _app.WaitForPendingSaves(_ioc);
+          }
+
 
           var fileStorage = _app.GetFileStorage(_ioc);
 
@@ -198,6 +205,12 @@ namespace keepass2android
     public bool RequiresSubsequentSync { get; set; } = false;
 
     /// <summary>
+    /// When true (used by background sync reload), LoadDatabase only replaces an already-open
+    /// database and refuses to re-open a database that was closed/locked concurrently.
+    /// </summary>
+    public bool ReplaceOpenDatabaseOnly { get; set; } = false;
+
+    /// <summary>
     /// Holds the exception which was thrown during execution (if any)
     /// </summary>
     public Exception Exception { get; set; }
@@ -251,7 +264,7 @@ namespace keepass2android
       try
       {
         Database newDb =
-            _app.LoadDatabase(_ioc, workingCopy, _compositeKey, StatusLogger, _format, _makeCurrent, _modificationWatcher);
+            _app.LoadDatabase(_ioc, workingCopy, _compositeKey, StatusLogger, _format, _makeCurrent, _modificationWatcher, ReplaceOpenDatabaseOnly);
         Kp2aLog.Log("LoadDB OK");
         try
         {

@@ -65,6 +65,7 @@ namespace keepass2android.modern
     private bool _holdsReadLock;
     private bool _isNew = true;
     private bool _modified;
+    private bool _saveSubmitted;
     private bool _userPickedIcon;
     private PwEntry? _existingEntry;
     private PwGroup _targetGroup = null!;
@@ -1663,6 +1664,9 @@ namespace keepass2android.modern
 
     private void SaveEntry()
     {
+      if (_saveSubmitted)
+        return;
+
       var db = App.Kp2a.CurrentDb;
       if (db == null || !db.CanWrite)
         return;
@@ -1738,14 +1742,22 @@ namespace keepass2android.modern
         targetEntry.MaintainBackups(db.KpDatabase);
       }
 
+      _saveSubmitted = true;
+      _modified = false;
       SetResult(KeePass.ExitRefreshTitle);
 
       var closeOrShowError = new ActionInContextInstanceOnOperationFinished(ContextInstanceId, App.Kp2a, (success, message, context) =>
       {
         if (success)
+        {
           (context as Activity)?.Finish();
+        }
         else
+        {
+          if (context is ModernEntryEditActivity editAct)
+            editAct._saveSubmitted = false;
           OnOperationFinishedHandler.DisplayMessage(context, message, true);
+        }
       });
 
       var afterAddEntry = new ActionInContextInstanceOnOperationFinished(ContextInstanceId, App.Kp2a, (success, message, context) =>

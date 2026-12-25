@@ -851,6 +851,88 @@ namespace Kp2aModern.Tests
       Assert.True(_app.Storage().HasOwnVersion(_app.Database.Ioc));
     }
 
+    [Fact]
+    public void KnownRemoteVersionIsWrittenAsBaseVersionWithCache()
+    {
+      // PR #38 Follow-up 1: a save based on server version V1 must record V1 as the cache base
+      // version even if the cache's base version was already updated to a newer server version V2,
+      // so the next sync merges V2 instead of overwriting it.
+      byte[] v1 = Text("shared", "v1");
+      byte[] v2 = Text("shared", "v1", "from desktop v2");
+      string v1Hash = Convert.ToHexString(SHA256.HashData(v1));
+
+      _server.Content = v2;
+      _app.Storage().SeedLocalCache(_app.Database.Ioc, v2);
+      string v2Hash = Convert.ToHexString(SHA256.HashData(v2));
+      Assert.Equal(v2Hash, _app.Storage().GetBaseVersionHash(_app.Database.Ioc));
+
+      // Save content that only merged v1 (not v2) while offline / unable to upload.
+      _app.Database.Lines = new SortedSet<string> { "shared", "v1", "from phone" };
+      var storage = _app.Storage();
+      storage.IsOffline = true;
+      storage.SetKnownRemoteVersion(v1Hash);
+      _app.Database.SaveData(storage);
+
+      Assert.Equal(v1Hash, _app.Storage().GetBaseVersionHash(_app.Database.Ioc));
+      Assert.True(_app.Storage().HasLocalChanges(_app.Database.Ioc));
+
+      // Subsequent sync must detect v2 != v1 and merge v2 rather than overwriting v2!
+      Assert.True(Sync().Success);
+      Assert.Equal(new[] { "from desktop v2", "from phone", "shared", "v1" }, OnServer);
+    }
+
+    [Fact]
+    public void FullLockBetweenCacheWriteAndReplacementDoesNotReopenDatabase()
+    {
+      // PR #38 Follow-up 2: a full lock happening after SeedLocalCacheIfUnchanged (after
+      // watcher.BeforeModifyDatabases) and before DB list replacement must never re-add the closed DB.
+      _server.Content = Text("from desktop", "shared");
+      Database open = _app.Database;
+      _app.AfterCacheWriteBeforeReplacingDatabase = () => _app.IsLocked = true;
+
+      Assert.Equal((false, ""), Sync());
+      Assert.True(_app.IsLocked);
+      Assert.Empty(_app.OpenDatabases);
+      Assert.Same(open, _app.Database);
+      Assert.False(open.SynchronizationRunning);
+    }
+
+    [Fact]
+    public void FileReplacedBetweenTwoDownloadsKeepsOwnVersionForMerge()
+    {
+      // PR #38 Follow-up 3: after our own upload, if another device replaces the file between the
+      // initial hash check (download 1) and UpdateCacheFromRemote (download 2), the second download
+      // repeats the own-version check, preserves .ownversion and local cache, and flags sync needed.
+      _app.Database.Lines.Add("from phone");
+      _app.Database.SaveData(_app.Storage());
+      Assert.True(_app.Storage().HasOwnVersion(_app.Database.Ioc));
+
+      int downloads = 0;
+      _server.BeforeRead = () =>
+      {
+        if (++downloads == 1)
+        {
+          // After download 1 has captured our uploaded bytes, another device replaces the server file
+          // with a version that missed our upload before download 2 runs.
+          _server.Content = Text("shared", "from desktop");
+        }
+      };
+
+      var storage = _app.Storage();
+      using (var reader = new StreamReader(storage.OpenFileForRead(_app.Database.Ioc)))
+      {
+        Assert.Equal("from phone\nshared", reader.ReadToEnd());
+      }
+      Assert.Equal(2, downloads);
+      Assert.True(storage.CacheDiffersFromRemoteAfterLastRead);
+      Assert.True(_app.Storage().HasOwnVersion(_app.Database.Ioc));
+
+      // Next sync merges our preserved upload back with the other device's change.
+      _server.BeforeRead = () => { };
+      Assert.True(Sync().Success);
+      Assert.Equal(new[] { "from desktop", "from phone", "shared" }, OnServer);
+    }
+
     private sealed class App : IKp2aApp, ICacheSupervisor
     {
       private readonly Context _context;
@@ -874,13 +956,16 @@ namespace Kp2aModern.Tests
       }
 
       public Database LoadDatabase(IOConnectionInfo ioc, MemoryStream data, CompositeKey key, IKp2aStatusLogger logger,
-        IDatabaseFormat format, bool makeCurrent, IDatabaseModificationWatcher watcher)
+        IDatabaseFormat format, bool makeCurrent, IDatabaseModificationWatcher watcher, bool replaceOnly = false)
       {
         var opened = Database.Open(data, key);
         BeforeReplacingDatabase();
         watcher.BeforeModifyDatabases();
         try
         {
+          AfterCacheWriteBeforeReplacingDatabase();
+          if (replaceOnly && IsLocked)
+            throw new InvalidOperationException("The database was closed while it was loaded again.");
           return Database = new Database
           {
             Ioc = ioc, Lines = opened.Lines, MasterKey = key, MasterKeyChanged = opened.MasterKeyChanged
@@ -893,10 +978,13 @@ namespace Kp2aModern.Tests
       }
 
       public Action BeforeReplacingDatabase { get; set; } = () => { };
+      public Action AfterCacheWriteBeforeReplacingDatabase { get; set; } = () => { };
       public ReaderWriterLockSlim DatabasesBackgroundModificationLock { get; } =
         new ReaderWriterLockSlim(LockRecursionPolicy.SupportsRecursion);
 
       public void CloseDatabase(Database database) => IsLocked = true;
+      public bool HasPendingOrFailedSave(IOConnectionInfo ioc) => false;
+      public void WaitForPendingSaves(IOConnectionInfo? ioc = null, bool interruptible = false) { }
 
       public int Warnings { get; private set; }
       public int Questions { get; private set; }

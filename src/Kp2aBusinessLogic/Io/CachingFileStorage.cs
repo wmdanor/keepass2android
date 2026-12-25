@@ -543,6 +543,11 @@ namespace keepass2android.Io
       //copy to cache: 
       var fileHash = UpdateCacheFromRemote(ioc, localVersion);
 
+      if (CacheDiffersFromRemoteAfterLastRead)
+      {
+        return File.OpenRead(cachedFilePath);
+      }
+
       //notify supervisor what we did:
       if (previousHash != fileHash)
       {
@@ -577,15 +582,26 @@ namespace keepass2android.Io
         MemUtil.CopyStream(remoteFile, data);
       }
 
+      byte[] remoteBytes = data.ToArray();
+      string remoteHash = MemUtil.ByteArrayToHexString(SHA256.HashData(remoteBytes));
+
       lock (CacheLock)
       {
         if (GetLocalVersionHashOrNull(ioc) != expectedLocalVersion)
         {
           Kp2aLog.Log("CFS: Cache was changed during the download");
           CacheDiffersFromRemoteAfterLastRead = true;
-          return MemUtil.ByteArrayToHexString(SHA256.HashData(data.ToArray()));
+          return remoteHash;
         }
-        return FillCacheFromRemote(ioc, data.ToArray());
+        // Repeat the own-version check on the downloaded bytes in case another device replaced
+        // the source file between the hash check and this download.
+        if (KeepOwnVersionUntilSynchronized && HasOwnVersion(ioc) && remoteHash != GetBaseVersionHash(ioc))
+        {
+          Kp2aLog.Log("CFS: Source file changed during download after own upload");
+          CacheDiffersFromRemoteAfterLastRead = true;
+          return remoteHash;
+        }
+        return FillCacheFromRemote(ioc, remoteBytes);
       }
     }
 
@@ -734,20 +750,30 @@ namespace keepass2android.Io
 
         byte[] output = _memoryStream.ToArray();
 
+        bool wasCached;
         string hash;
+        string expectedRemoteHash;
         lock (CacheLock)
         {
+          wasCached = _cachingFileStorage.IsCached(_ioc);
           File.WriteAllText(_cachingFileStorage.OwnVersionFilePath(_ioc), "");
           hash = _cachingFileStorage.ReplaceCache(_ioc, output);
+          if (_cachingFileStorage._knownRemoteVersion != null)
+          {
+            // Write the server version this save is based on together with the cache so
+            // a save cannot be recorded against a newer base version than it actually includes.
+            File.WriteAllText(_cachingFileStorage.BaseVersionFilePath(_ioc), _cachingFileStorage._knownRemoteVersion);
+          }
+          expectedRemoteHash = _cachingFileStorage.GetKnownRemoteVersion(_ioc);
         }
         //create another memory stream which is open for reading again
         MemoryStream openMemStream = new MemoryStream(output);
         //update file on remote. Where the storage supports it, this does not overwrite changes there.
-        if (_cachingFileStorage.IsCached(_ioc))
+        if (wasCached)
         {
           //if the file already is in the cache, it's ok if writing to remote fails.
           _cachingFileStorage.TryUpdateRemoteFile(openMemStream, _ioc, _useFileTransaction, hash,
-              _cachingFileStorage.GetKnownRemoteVersion(_ioc));
+              expectedRemoteHash);
         }
         else
         {

@@ -69,6 +69,22 @@ namespace keepass2android
       StatusLogger = statusLogger;
     }
 
+    /// <summary>
+    /// When true, <see cref="BlockingOperationStarter"/> applies this operation's in-memory database
+    /// edit immediately on the calling thread, schedules encryption/saving on the non-cancellable
+    /// background save coordinator, and completes without showing a modal progress dialog.
+    /// </summary>
+    public virtual bool RunsSaveInBackground => false;
+
+    /// <summary>
+    /// Executes the immediate in-memory phase of a non-blocking save operation and enqueues the
+    /// background write via <see cref="IKp2aApp.ScheduleBackgroundSave"/>.
+    /// </summary>
+    public virtual void RunInBackgroundSave(IKp2aApp app)
+    {
+      Run();
+    }
+
     public abstract void Run();
   }
 }

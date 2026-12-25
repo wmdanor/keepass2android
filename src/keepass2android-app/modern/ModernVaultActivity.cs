@@ -2457,7 +2457,8 @@ namespace keepass2android.modern
       if (db == null)
         return;
 
-      if (ModernSyncStatusTracker.IsSyncing(db))
+      var snapshot = ModernSyncStatusTracker.GetEffectiveSnapshot(db);
+      if (snapshot.SaveFailed || snapshot.IsSaving || ModernSyncStatusTracker.IsSyncing(db))
       {
         ShowSyncStatusDialog();
         return;
@@ -2468,11 +2469,19 @@ namespace keepass2android.modern
 
     private void SyncCurrentVault()
     {
-      if (App.Kp2a.CurrentDb != null)
+      var db = App.Kp2a.CurrentDb;
+      if (db == null)
+        return;
+
+      if (App.Kp2a.SaveCoordinator.HasFailedSave(db.Ioc))
       {
-        new SyncUtil(this).StartSynchronizeDatabase(App.Kp2a.CurrentDb, true);
+        App.Kp2a.RetryBackgroundSave(db);
         UpdateSyncIndicator(animateTransitions: true);
+        return;
       }
+
+      new SyncUtil(this).StartSynchronizeDatabase(db, true);
+      UpdateSyncIndicator(animateTransitions: true);
     }
 
     private void OnSyncStatusChanged(object? sender, EventArgs e)
@@ -2500,7 +2509,9 @@ namespace keepass2android.modern
       {
         case ModernSyncState.Syncing:
           iconTintRes = Resource.Color.modern_accent_primary;
-          descRes = Resource.String.modern_sync_state_syncing;
+          descRes = snapshot.IsSaving
+              ? Resource.String.modern_sync_state_saving
+              : Resource.String.modern_sync_state_syncing;
           break;
         case ModernSyncState.Synced:
           iconTintRes = Resource.Color.modern_success;
@@ -2515,7 +2526,9 @@ namespace keepass2android.modern
         case ModernSyncState.Error:
           iconTintRes = Resource.Color.modern_text_secondary;
           badgeColorRes = Resource.Color.modern_danger;
-          descRes = Resource.String.modern_sync_state_error;
+          descRes = snapshot.SaveFailed
+              ? Resource.String.modern_sync_state_save_failed
+              : Resource.String.modern_sync_state_error;
           break;
         case ModernSyncState.Idle:
         default:
@@ -2623,14 +2636,26 @@ namespace keepass2android.modern
         return;
 
       var snapshot = ModernSyncStatusTracker.GetEffectiveSnapshot(db);
-      string stateLine = snapshot.State switch
+      string stateLine;
+      if (snapshot.SaveFailed)
       {
-        ModernSyncState.Syncing => GetString(Resource.String.modern_sync_state_syncing),
-        ModernSyncState.Synced => GetString(Resource.String.modern_sync_state_synced),
-        ModernSyncState.OutOfSync => GetString(Resource.String.modern_sync_state_out_of_sync),
-        ModernSyncState.Error => GetString(Resource.String.modern_sync_state_error),
-        _ => GetString(Resource.String.modern_sync_state_idle)
-      };
+        stateLine = GetString(Resource.String.modern_sync_state_save_failed);
+      }
+      else if (snapshot.IsSaving)
+      {
+        stateLine = GetString(Resource.String.modern_sync_state_saving);
+      }
+      else
+      {
+        stateLine = snapshot.State switch
+        {
+          ModernSyncState.Syncing => GetString(Resource.String.modern_sync_state_syncing),
+          ModernSyncState.Synced => GetString(Resource.String.modern_sync_state_synced),
+          ModernSyncState.OutOfSync => GetString(Resource.String.modern_sync_state_out_of_sync),
+          ModernSyncState.Error => GetString(Resource.String.modern_sync_state_error),
+          _ => GetString(Resource.String.modern_sync_state_idle)
+        };
+      }
 
       var lines = new List<string> { stateLine };
       if (snapshot.LastUpdatedLocal.HasValue)
@@ -2649,12 +2674,24 @@ namespace keepass2android.modern
           .SetMessage(string.Join("\n", lines))
           .SetNegativeButton(Android.Resource.String.Ok, (s, e) => { });
 
-      if (ModernSftpVaultBridge.IsSftpSupported && snapshot.State != ModernSyncState.Syncing)
+      if (ModernSftpVaultBridge.IsSftpSupported && !snapshot.IsSaving && !snapshot.SaveFailed && snapshot.State != ModernSyncState.Syncing)
       {
         builder.SetNeutralButton(Resource.String.modern_sftp_bootstrap_short, (s, e) => ShowSftpVaultBootstrapDialog());
       }
 
-      if (snapshot.State == ModernSyncState.Syncing)
+      if (snapshot.SaveFailed)
+      {
+        builder.SetPositiveButton(Resource.String.modern_save_retry, (s, e) =>
+        {
+          App.Kp2a.RetryBackgroundSave(db);
+          UpdateSyncIndicator(animateTransitions: true);
+        });
+      }
+      else if (snapshot.IsSaving)
+      {
+        // Local saves are non-cancellable to guarantee no edits are lost.
+      }
+      else if (snapshot.State == ModernSyncState.Syncing)
       {
         builder.SetPositiveButton(Resource.String.modern_sync_cancel, (s, e) =>
         {

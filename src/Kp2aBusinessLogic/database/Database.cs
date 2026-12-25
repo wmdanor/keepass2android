@@ -307,6 +307,70 @@ namespace keepass2android
 
     }
 
+    /// <summary>
+    /// Creates an isolated Database snapshot whose underlying PwDatabase is cloned for background
+    /// encryption and writing without racing with subsequent UI edits.
+    /// </summary>
+    public Database CreateSaveSnapshot()
+    {
+      PwDatabase kpSnapshot = KpDatabase.CreateSaveSnapshot();
+      return new Database(DrawableFactory, _app)
+      {
+        KpDatabase = kpSnapshot,
+        Root = kpSnapshot.RootGroup,
+        DatabaseFormat = DatabaseFormat,
+        LastFileVersion = LastFileVersion,
+        CanWrite = CanWrite,
+        OtherVersion = OtherVersion
+      };
+    }
+
+    /// <summary>
+    /// Releases cloned object graphs held by a temporary save snapshot.
+    /// </summary>
+    public void CloseSnapshot()
+    {
+      KpDatabase?.Close();
+    }
+
+    /// <summary>
+    /// Copies the on-disk hash and fast file version produced by a completed snapshot save back onto this database.
+    /// </summary>
+    public void ApplySavedStateFrom(Database snapshot)
+    {
+      if (snapshot?.KpDatabase == null || KpDatabase == null)
+        return;
+
+      if (snapshot.KpDatabase.HashOfFileOnDisk != null)
+      {
+        byte[] hashCopy = (byte[])snapshot.KpDatabase.HashOfFileOnDisk.Clone();
+        KpDatabase.HashOfFileOnDisk = hashCopy;
+        KpDatabase.HashOfLastIO = (byte[])hashCopy.Clone();
+      }
+      if (snapshot.LastFileVersion != null)
+      {
+        LastFileVersion = snapshot.LastFileVersion;
+      }
+    }
+
+    /// <summary>
+    /// Updates a queued snapshot's expected on-disk hash/version after an earlier background save
+    /// wrote to the same target file, preventing false conflict detection on coalesced saves.
+    /// </summary>
+    public void ApplyLastWrittenFileState(byte[] hashOfFileOnDisk, string lastFileVersion)
+    {
+      if (KpDatabase != null && hashOfFileOnDisk != null)
+      {
+        byte[] hashCopy = (byte[])hashOfFileOnDisk.Clone();
+        KpDatabase.HashOfFileOnDisk = hashCopy;
+        KpDatabase.HashOfLastIO = (byte[])hashCopy.Clone();
+      }
+      if (lastFileVersion != null)
+      {
+        LastFileVersion = lastFileVersion;
+      }
+    }
+
     public bool HasTotpEntries
     {
       get
