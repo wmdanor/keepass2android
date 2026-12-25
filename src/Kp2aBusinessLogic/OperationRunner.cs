@@ -103,34 +103,43 @@ public class OperationRunner
   private void StartWorkerThreadLocked(IKp2aApp app)
   {
     _statusLogger?.StartLogging("", false);
-    _thread = new Java.Lang.Thread(() =>
+    Java.Lang.Thread workerThread = null!;
+    workerThread = new Java.Lang.Thread(() =>
     {
       while (true)
       {
+        OperationWithMetadata activeTask;
 
         lock (_taskQueueLock)
         {
+          if (!ReferenceEquals(_thread, workerThread))
+          {
+            // Superseded by CancelAll(): exit without touching the new worker's state.
+            return;
+          }
+
           if (!_taskQueue.Any())
           {
             _thread = null;
             _statusLogger?.EndLogging();
             break;
           }
-          else
-          {
-            _currentlyRunningTask = _taskQueue.Dequeue();
-          }
+
+          activeTask = _taskQueue.Dequeue();
+          _currentlyRunningTask = activeTask;
         }
 
-        if (_currentlyRunningTask.Value.RunBlocking)
+        var currentOperation = activeTask.Operation;
+        bool isBlocking = activeTask.RunBlocking;
+
+        if (isBlocking)
         {
-          var blockingOperation = _currentlyRunningTask.Value.Operation;
           app.UiThreadHandler.Post(
                       () =>
                       {
                         //the operation may already be finished (e.g. a very quick one). Then its
                         //dismiss has been posted before, so a dialog created now would never be closed.
-                        if (IsRunningBlocking(blockingOperation))
+                        if (IsRunningBlocking(currentOperation))
                           TrySetupProgressDialog();
                       });
           // Let any in-flight non-blocking local save finish writing to storage before
@@ -159,21 +168,28 @@ public class OperationRunner
                       });
         }
 
-        var originalFinishedHandler = _currentlyRunningTask.Value.Operation.operationFinishedHandler;
-        _currentlyRunningTask.Value.Operation.operationFinishedHandler = new ActionOnOperationFinished(app, (
+        bool taskFinished = false;
+        var originalFinishedHandler = currentOperation.operationFinishedHandler;
+        currentOperation.operationFinishedHandler = new ActionOnOperationFinished(app, (
                     (success, message, context) =>
                     {
-                      bool wasBlocking;
+                      bool shouldDismissDialog = false;
                       //mark the task as finished before posting the dismiss: a progress dialog setup
                       //which runs later on the UI thread sees this and does not create a new dialog.
                       lock (_taskQueueLock)
                       {
-                        wasBlocking = _currentlyRunningTask?.RunBlocking == true;
-                        _currentlyRunningTask = null;
+                        taskFinished = true;
+                        if (ReferenceEquals(_thread, workerThread)
+                            && _currentlyRunningTask is { } running
+                            && ReferenceEquals(running.Operation, currentOperation))
+                        {
+                          shouldDismissDialog = running.RunBlocking;
+                          _currentlyRunningTask = null;
+                        }
                       }
-                      if (wasBlocking)
+                      if (shouldDismissDialog)
                       {
-                        _app.UiThreadHandler.Post(() =>
+                        app.UiThreadHandler.Post(() =>
                                 {
                                   _progressDialog?.Dismiss();
                                 }
@@ -181,15 +197,21 @@ public class OperationRunner
                       }
 
                     }), originalFinishedHandler);
-        _currentlyRunningTask.Value.Operation.Run();
+        currentOperation.Run();
 
-        while (_currentlyRunningTask != null)
+        while (true)
         {
+          lock (_taskQueueLock)
+          {
+            if (taskFinished || !ReferenceEquals(_thread, workerThread))
+              break;
+          }
+
           try
           {
             Thread.Sleep(100);
           }
-          catch (Exception e)
+          catch (Exception)
           {
             Kp2aLog.Log("Thread interrupted.");
           }
@@ -198,7 +220,8 @@ public class OperationRunner
 
       app.StopBackgroundSyncServiceIfIdle();
     });
-    _thread.Start();
+    _thread = workerThread;
+    workerThread.Start();
   }
 
 

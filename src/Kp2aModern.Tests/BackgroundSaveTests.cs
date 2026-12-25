@@ -564,6 +564,65 @@ namespace Kp2aModern.Tests
       Assert.Equal("v1-etag", observedVersionOnSecondSave);
     }
 
+    [Fact]
+    public void FullLockReleasesClosedDatabaseAndFailedSnapshotReferences()
+    {
+      int closedSnapshots = 0;
+      using var rescueIdle = new ManualResetEventSlim(false);
+      int attempts = 0;
+
+      var coordinator = new BackgroundSaveCoordinator(
+          req =>
+          {
+            Interlocked.Increment(ref attempts);
+            return new BackgroundSaveResult { Success = false, ErrorMessage = "Read-only media" };
+          },
+          closeSnapshot: _ => Interlocked.Increment(ref closedSnapshots));
+      coordinator.ActiveSavesChanged += active =>
+      {
+        if (!active && Volatile.Read(ref attempts) >= 2)
+          rescueIdle.Set();
+      };
+
+      var ioc = new IOConnectionInfo { Path = "file:///storage/locked-fail.kdbx" };
+      var (liveWeak, snapWeak) = EnqueueFailAndCloseForGcTest(coordinator, ioc, rescueIdle);
+
+      for (int i = 0; i < 4; i++)
+      {
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+        GC.WaitForPendingFinalizers();
+      }
+
+      Assert.Equal(2, attempts);
+      Assert.Equal(1, closedSnapshots);
+      Assert.True(coordinator.HasFailedSave(ioc)); // Non-secret failure status metadata remains visible
+      Assert.False(liveWeak.TryGetTarget(out _));
+      Assert.False(snapWeak.TryGetTarget(out _));
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static (WeakReference<Database> liveRef, WeakReference<Database> snapRef) EnqueueFailAndCloseForGcTest(
+        BackgroundSaveCoordinator coordinator, IOConnectionInfo ioc, ManualResetEventSlim rescueIdle)
+    {
+      var live = new Database
+      {
+        Ioc = ioc,
+        Lines = new SortedSet<string> { "secret-edit" }
+      };
+      var snap = CloneStubDb(live);
+      coordinator.EnqueueSave(live, snap);
+      Assert.True(coordinator.WaitForPendingSaves(ioc, TimeSpan.FromSeconds(5)));
+      Assert.True(coordinator.HasFailedSave(ioc));
+
+      // Full lock closes DB: triggers one final rescue attempt, then must release both live DB
+      // and failed snapshot so decrypted data cannot stay pinned in heap memory across lock.
+      coordinator.OnDatabaseClosed(ioc);
+      Assert.True(rescueIdle.Wait(TimeSpan.FromSeconds(5)));
+      Assert.True(coordinator.WaitForPendingSaves(ioc, TimeSpan.FromSeconds(5)));
+
+      return (new WeakReference<Database>(live), new WeakReference<Database>(snap));
+    }
+
     private sealed class CoordinatorTestApp : IKp2aApp, ICacheSupervisor
     {
       private readonly Context _context;

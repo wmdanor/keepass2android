@@ -18,6 +18,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using KeePassLib.Serialization;
 
@@ -42,7 +43,7 @@ namespace keepass2android
 
   public sealed class BackgroundSaveRequest
   {
-    public Database LiveDatabase { get; init; } = null!;
+    public Database? LiveDatabase { get; init; }
     public Database Snapshot { get; init; } = null!;
     public IOConnectionInfo Ioc { get; init; } = null!;
     public long Revision { get; init; }
@@ -67,13 +68,20 @@ namespace keepass2android
   /// </summary>
   public sealed class BackgroundSaveCoordinator
   {
+    private sealed class SessionToken
+    {
+      public long Id { get; init; }
+    }
+
     private sealed class DbSaveSlot
     {
       public string Key { get; init; } = string.Empty;
       public IOConnectionInfo Ioc { get; set; } = null!;
-      public Database LiveDb { get; set; } = null!;
+      public Database? LiveDb { get; set; }
+      public long LiveSessionId { get; set; }
       public Database? PendingSnapshot { get; set; }
       public Database? PendingSourceLiveDb { get; set; }
+      public long PendingSourceSessionId { get; set; }
       public long LatestRevision { get; set; }
       public long LastPersistedRevision { get; set; }
       public bool IsRunning { get; set; }
@@ -82,7 +90,7 @@ namespace keepass2android
       public bool HasFailedSave { get; set; }
       public string? LastError { get; set; }
       public Database? FailedSnapshot { get; set; }
-      public Database? FailedSourceLiveDb { get; set; }
+      public long FailedSourceSessionId { get; set; }
       public long FailedRevision { get; set; }
       public bool WasClosed { get; set; }
       public bool ShowDatabaseIocInStatus { get; set; }
@@ -93,10 +101,17 @@ namespace keepass2android
     private readonly object _lock = new object();
     private readonly Dictionary<string, DbSaveSlot> _slots = new Dictionary<string, DbSaveSlot>(StringComparer.Ordinal);
     private readonly Queue<DbSaveSlot> _readyQueue = new Queue<DbSaveSlot>();
+    private readonly ConditionalWeakTable<Database, SessionToken> _sessionIds = new ConditionalWeakTable<Database, SessionToken>();
+    private long _nextSessionId;
     private readonly Func<BackgroundSaveRequest, BackgroundSaveResult> _saveExecutor;
     private readonly Action<Database>? _closeSnapshot;
     private readonly Action<Database, byte[]?, string?>? _applyLastWrittenFileState;
     private Thread? _workerThread;
+
+    private long GetSessionId(Database db)
+    {
+      return _sessionIds.GetValue(db, _ => new SessionToken { Id = Interlocked.Increment(ref _nextSessionId) }).Id;
+    }
 
     public BackgroundSaveCoordinator(
         Func<BackgroundSaveRequest, BackgroundSaveResult> saveExecutor,
@@ -207,6 +222,7 @@ namespace keepass2android
         throw new ArgumentException("Database IOC must have a non-empty path.", nameof(liveDb));
 
       string key = GetKey(liveDb.Ioc);
+      long sessionId = GetSessionId(liveDb);
       Database? supersededSnapshot = null;
       bool becameActive;
       long revision;
@@ -221,15 +237,17 @@ namespace keepass2android
           {
             Key = key,
             Ioc = liveDb.Ioc,
-            LiveDb = liveDb
+            LiveDb = liveDb,
+            LiveSessionId = sessionId
           };
           _slots[key] = slot;
         }
-        else if (!ReferenceEquals(slot.LiveDb, liveDb))
+        else if (slot.LiveSessionId != sessionId)
         {
           // Newly reopened database instance: reset session-scoped file hash tracking while
           // keeping any unresolved failure from a previously closed instance visible.
           slot.LiveDb = liveDb;
+          slot.LiveSessionId = sessionId;
           slot.Ioc = liveDb.Ioc;
           slot.WasClosed = false;
           slot.LastWrittenHashOfFileOnDisk = null;
@@ -237,6 +255,7 @@ namespace keepass2android
         }
         else
         {
+          slot.LiveDb = liveDb;
           slot.Ioc = liveDb.Ioc;
           slot.WasClosed = false;
         }
@@ -248,6 +267,7 @@ namespace keepass2android
         supersededSnapshot = slot.PendingSnapshot;
         slot.PendingSnapshot = snapshot;
         slot.PendingSourceLiveDb = liveDb;
+        slot.PendingSourceSessionId = sessionId;
 
         EnqueueSlotLocked(slot);
         EnsureWorkerRunningLocked();
@@ -265,8 +285,8 @@ namespace keepass2android
     }
 
     /// <summary>
-    /// Retries a failed save using a fresh snapshot of the live database (or the preserved failed
-    /// snapshot if the database was closed).
+    /// Retries a failed save using a fresh snapshot of the live database (or a still-preserved
+    /// failed snapshot if one exists for the current open session).
     /// </summary>
     public bool RetrySave(Database liveDb, Func<Database, Database> createSnapshot)
     {
@@ -277,20 +297,25 @@ namespace keepass2android
 
       Database? snapshotToUse = null;
       string key = GetKey(liveDb.Ioc);
+      long sessionId = GetSessionId(liveDb);
 
       lock (_lock)
       {
-        if (_slots.TryGetValue(key, out var slot)
-            && slot.HasFailedSave
-            && slot.FailedSnapshot != null
-            && !ReferenceEquals(slot.FailedSourceLiveDb, liveDb))
+        if (_slots.TryGetValue(key, out var slot) && slot.HasFailedSave)
         {
-          // If the failed snapshot belongs to an earlier closed instance, retry that preserved
-          // snapshot first instead of overwriting it.
-          snapshotToUse = slot.FailedSnapshot;
-          slot.FailedSnapshot = null;
-          EnqueueRetrySnapshotLocked(slot, snapshotToUse, slot.FailedSourceLiveDb ?? liveDb);
-          EnsureWorkerRunningLocked();
+          if (slot.FailedSnapshot != null && slot.FailedSourceSessionId != sessionId)
+          {
+            snapshotToUse = slot.FailedSnapshot;
+            slot.FailedSnapshot = null;
+            EnqueueRetrySnapshotLocked(slot, snapshotToUse, null, slot.FailedSourceSessionId);
+            EnsureWorkerRunningLocked();
+          }
+          else
+          {
+            // Explicit user Retry on the currently open database authorizes this session's retry
+            // to resolve the unresolved failure once it succeeds.
+            slot.FailedSourceSessionId = sessionId;
+          }
         }
       }
 
@@ -307,9 +332,9 @@ namespace keepass2android
     }
 
     /// <summary>
-    /// Notifies the coordinator that a database is being closed/locked. Never drops or cancels
-    /// pending or in-flight saves; if a prior save failed and left an unpersisted snapshot,
-    /// schedules one final rescue save before returning immediately.
+    /// Notifies the coordinator that a database is being closed/locked. Releases strong references
+    /// to the closed live database immediately, never drops pending/in-flight saves, and if an open
+    /// save previously failed, schedules one final rescue save before releasing the failed snapshot.
     /// </summary>
     public void OnDatabaseClosed(IOConnectionInfo? ioc)
     {
@@ -317,6 +342,7 @@ namespace keepass2android
       if (string.IsNullOrEmpty(key))
         return;
 
+      Database? snapshotToClose = null;
       bool becameActive = false;
       lock (_lock)
       {
@@ -326,17 +352,28 @@ namespace keepass2android
         bool hadActiveBefore = _slots.Values.Any(s => s.IsRunning || s.PendingSnapshot != null);
         slot.WasClosed = true;
         slot.NeedsSubsequentSync = false;
+        // Release strong references to the closed Database/MasterKey immediately so Full Lock
+        // never keeps the unlocked database graph pinned in heap memory.
+        slot.LiveDb = null;
+        slot.PendingSourceLiveDb = null;
 
         if (slot.HasFailedSave && !slot.IsRunning && slot.PendingSnapshot == null && slot.FailedSnapshot != null)
         {
           Database rescue = slot.FailedSnapshot;
           slot.FailedSnapshot = null;
-          EnqueueRetrySnapshotLocked(slot, rescue, slot.FailedSourceLiveDb ?? slot.LiveDb);
+          EnqueueRetrySnapshotLocked(slot, rescue, null, slot.FailedSourceSessionId);
           EnsureWorkerRunningLocked();
           becameActive = !hadActiveBefore;
         }
+        else if (slot.FailedSnapshot != null)
+        {
+          snapshotToClose = slot.FailedSnapshot;
+          slot.FailedSnapshot = null;
+        }
       }
 
+      if (snapshotToClose != null)
+        CloseSnapshotSafe(snapshotToClose);
       if (becameActive)
         InvokeSafe(() => ActiveSavesChanged?.Invoke(true));
       if (ioc != null)
@@ -353,6 +390,7 @@ namespace keepass2android
         return;
 
       string key = GetKey(liveDb.Ioc);
+      long sessionId = GetSessionId(liveDb);
       Database? obsoleteFailedSnapshot = null;
       bool changed = false;
 
@@ -361,7 +399,7 @@ namespace keepass2android
         if (!_slots.TryGetValue(key, out var slot))
           return;
 
-        if (ReferenceEquals(slot.LiveDb, liveDb) && !slot.IsRunning && slot.PendingSnapshot == null)
+        if (slot.LiveSessionId == sessionId && !slot.IsRunning && slot.PendingSnapshot == null)
         {
           slot.LastPersistedRevision = slot.LatestRevision;
           if (hashOfFileOnDisk != null)
@@ -369,13 +407,13 @@ namespace keepass2android
           if (lastFileVersion != null)
             slot.LastWrittenFileVersion = lastFileVersion;
 
-          if (slot.HasFailedSave && ReferenceEquals(slot.FailedSourceLiveDb, liveDb))
+          if (slot.HasFailedSave && slot.FailedSourceSessionId == sessionId)
           {
             slot.HasFailedSave = false;
             slot.LastError = null;
             obsoleteFailedSnapshot = slot.FailedSnapshot;
             slot.FailedSnapshot = null;
-            slot.FailedSourceLiveDb = null;
+            slot.FailedSourceSessionId = 0;
             changed = true;
           }
         }
@@ -439,11 +477,12 @@ namespace keepass2android
       return _slots.Values.Any(s => s.IsRunning || s.PendingSnapshot != null);
     }
 
-    private void EnqueueRetrySnapshotLocked(DbSaveSlot slot, Database snapshot, Database sourceLiveDb)
+    private void EnqueueRetrySnapshotLocked(DbSaveSlot slot, Database snapshot, Database? sourceLiveDb, long sourceSessionId)
     {
       slot.LatestRevision++;
       slot.PendingSnapshot = snapshot;
       slot.PendingSourceLiveDb = sourceLiveDb;
+      slot.PendingSourceSessionId = sourceSessionId;
       EnqueueSlotLocked(slot);
     }
 
@@ -477,6 +516,7 @@ namespace keepass2android
         DbSaveSlot? slot;
         Database? snapshot;
         Database? sourceLiveDb;
+        long sourceSessionId;
         long revision;
         bool showIoc;
         bool wasClosed;
@@ -512,12 +552,13 @@ namespace keepass2android
             continue;
 
           snapshot = slot.PendingSnapshot;
-          sourceLiveDb = slot.PendingSourceLiveDb ?? slot.LiveDb;
+          sourceLiveDb = slot.WasClosed ? null : (slot.PendingSourceLiveDb ?? slot.LiveDb);
+          sourceSessionId = slot.PendingSourceSessionId;
           revision = slot.LatestRevision;
           showIoc = slot.ShowDatabaseIocInStatus;
           wasClosed = slot.WasClosed;
-          lastWrittenHash = ReferenceEquals(sourceLiveDb, slot.LiveDb) ? slot.LastWrittenHashOfFileOnDisk : null;
-          lastWrittenFileVersion = ReferenceEquals(sourceLiveDb, slot.LiveDb) ? slot.LastWrittenFileVersion : null;
+          lastWrittenHash = sourceSessionId == slot.LiveSessionId ? slot.LastWrittenHashOfFileOnDisk : null;
+          lastWrittenFileVersion = sourceSessionId == slot.LiveSessionId ? slot.LastWrittenFileVersion : null;
 
           slot.PendingSnapshot = null;
           slot.PendingSourceLiveDb = null;
@@ -537,7 +578,7 @@ namespace keepass2android
         {
           result = _saveExecutor(new BackgroundSaveRequest
           {
-            LiveDatabase = sourceLiveDb!,
+            LiveDatabase = sourceLiveDb,
             Snapshot = snapshot!,
             Ioc = slot!.Ioc,
             Revision = revision,
@@ -569,7 +610,7 @@ namespace keepass2android
           if (result.Success)
           {
             slot.LastPersistedRevision = Math.Max(slot.LastPersistedRevision, revision);
-            if (ReferenceEquals(sourceLiveDb, slot.LiveDb))
+            if (!slot.WasClosed && sourceSessionId == slot.LiveSessionId)
             {
               if (result.WrittenHashOfFileOnDisk != null)
                 slot.LastWrittenHashOfFileOnDisk = (byte[])result.WrittenHashOfFileOnDisk.Clone();
@@ -581,10 +622,10 @@ namespace keepass2android
               slot.NeedsSubsequentSync = true;
 
             // Only clear an unresolved failure when this save covers the failed revision from the
-            // same live database instance (which retained the failed edit in memory), or when a
-            // preserved failed snapshot itself succeeded.
+            // same database session (which retained the failed edit in memory), or when a rescue
+            // save of that session's failed snapshot itself succeeded.
             bool resolvesPriorFailure = !slot.HasFailedSave
-                || (revision >= slot.FailedRevision && ReferenceEquals(sourceLiveDb, slot.FailedSourceLiveDb));
+                || (revision >= slot.FailedRevision && sourceSessionId == slot.FailedSourceSessionId);
 
             if (resolvesPriorFailure && slot.HasFailedSave)
             {
@@ -593,7 +634,7 @@ namespace keepass2android
               if (slot.FailedSnapshot != null && !ReferenceEquals(slot.FailedSnapshot, snapshot))
                 extraSnapshotToClose = slot.FailedSnapshot;
               slot.FailedSnapshot = null;
-              slot.FailedSourceLiveDb = null;
+              slot.FailedSourceSessionId = 0;
             }
 
             // Always close the completed snapshot now that its bytes are persisted.
@@ -603,7 +644,7 @@ namespace keepass2android
             {
               EnqueueSlotLocked(slot);
             }
-            else if (slot.NeedsSubsequentSync && !slot.WasClosed && !result.SavedAfterLock)
+            else if (slot.NeedsSubsequentSync && !slot.WasClosed && !result.SavedAfterLock && slot.LiveDb != null)
             {
               slot.NeedsSubsequentSync = false;
               syncDb = slot.LiveDb;
@@ -611,6 +652,12 @@ namespace keepass2android
             else if (slot.WasClosed || result.SavedAfterLock)
             {
               slot.NeedsSubsequentSync = false;
+              slot.LiveDb = null;
+              if (slot.FailedSnapshot != null && !ReferenceEquals(slot.FailedSnapshot, snapshot))
+              {
+                extraSnapshotToClose = slot.FailedSnapshot;
+                slot.FailedSnapshot = null;
+              }
             }
           }
           else
@@ -620,7 +667,7 @@ namespace keepass2android
             slot.LastError = string.IsNullOrWhiteSpace(result.ErrorMessage)
                 ? "Failed to save database."
                 : result.ErrorMessage;
-            slot.FailedSourceLiveDb = sourceLiveDb;
+            slot.FailedSourceSessionId = sourceSessionId;
 
             if (slot.PendingSnapshot != null)
             {
@@ -629,15 +676,25 @@ namespace keepass2android
               snapshotToClose = snapshot;
               EnqueueSlotLocked(slot);
             }
+            else if (slot.WasClosed)
+            {
+              // Never retain a decrypted PwDatabase snapshot or MasterKey in RAM across Full Lock:
+              // close the failed snapshot immediately and keep only non-secret failure metadata.
+              snapshotToClose = snapshot;
+              if (slot.FailedSnapshot != null && !ReferenceEquals(slot.FailedSnapshot, snapshot))
+                extraSnapshotToClose = slot.FailedSnapshot;
+              slot.FailedSnapshot = null;
+              slot.LiveDb = null;
+            }
             else
             {
-              // Preserve the failed snapshot in case the user closes the database before retrying.
+              // Preserve the failed snapshot while unlocked so locking can attempt one rescue save.
               if (slot.FailedSnapshot != null && !ReferenceEquals(slot.FailedSnapshot, snapshot))
                 extraSnapshotToClose = slot.FailedSnapshot;
               slot.FailedSnapshot = snapshot;
             }
 
-            if (!slot.WasClosed)
+            if (!slot.WasClosed && sourceLiveDb != null)
             {
               failedDb = sourceLiveDb;
               failedError = slot.LastError;

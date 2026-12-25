@@ -321,7 +321,7 @@ namespace keepass2android
         DatabaseFormat = DatabaseFormat,
         LastFileVersion = LastFileVersion,
         CanWrite = CanWrite,
-        OtherVersion = OtherVersion
+        OtherVersion = OtherVersion?.Clone() ?? new OtherVersionState()
       };
     }
 

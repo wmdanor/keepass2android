@@ -172,6 +172,7 @@ namespace keepass2android
       _lastUserVerificationElapsedMs = null;
       keepass2android.modern.Core.PasswordHealthEvaluator.ClearCache();
       keepass2android.modern.OtherPasswordDialog.Dismiss();
+      UiThreadHandler.Post(() => MessagePresenter.ClearPendingMessages());
       if (OpenDatabases.Any())
       {
         if (QuickUnlockEnabled && allowQuickUnlock &&
@@ -1691,21 +1692,34 @@ namespace keepass2android
       return _saveCoordinator?.HasPendingOrFailedSave(ioc) == true;
     }
 
+    private Database CreateSaveSnapshotSafe(Database db)
+    {
+      DatabasesBackgroundModificationLock.EnterReadLock();
+      try
+      {
+        return db.CreateSaveSnapshot();
+      }
+      finally
+      {
+        DatabasesBackgroundModificationLock.ExitReadLock();
+      }
+    }
+
     public void ScheduleBackgroundSave(Database db, bool showDatabaseIocInStatus = false)
     {
       if (db == null)
         return;
 
-      Database snapshot = db.CreateSaveSnapshot();
+      Database snapshot = CreateSaveSnapshotSafe(db);
       SaveCoordinator.EnqueueSave(db, snapshot, showDatabaseIocInStatus);
     }
 
     public void RetryBackgroundSave(Database db)
     {
-      if (db == null)
+      if (db == null || !DatabaseIsUnlocked || QuickLocked || !OpenDatabases.Contains(db))
         return;
 
-      SaveCoordinator.RetrySave(db, live => live.CreateSaveSnapshot());
+      SaveCoordinator.RetrySave(db, CreateSaveSnapshotSafe);
     }
 
     public void WaitForPendingSaves(IOConnectionInfo ioc = null, bool interruptible = false)
@@ -1778,22 +1792,37 @@ namespace keepass2android
       if (!DatabaseIsUnlocked || QuickLocked)
         return;
 
+      // Capture only the non-secret IOC so the snackbar action never pins a closed Database/MasterKey.
+      IOConnectionInfo? failedIoc = db?.Ioc?.CloneDeep();
+      if (failedIoc == null)
+        return;
+
       var ctx = LocaleManager.LocalizedAppContext;
       string bannerText = ctx.GetString(Resource.String.modern_save_failed_banner, error);
       string retryLabel = ctx.GetString(Resource.String.modern_save_retry);
 
       UiThreadHandler.Post(() =>
       {
-        if (!DatabaseIsUnlocked || QuickLocked)
+        if (!DatabaseIsUnlocked
+            || QuickLocked
+            || _activeContext is PasswordActivity
+            || _activeContext is QuickUnlock)
           return;
 
         MessagePresenter.ShowMessage(new Message
         {
           Text = bannerText,
           Severity = MessageSeverity.Error,
-          ShowOnSubsequentScreens = true,
+          ShowOnSubsequentScreens = false,
           ActionText = retryLabel,
-          Action = () => RetryBackgroundSave(db)
+          Action = () =>
+          {
+            if (!DatabaseIsUnlocked || QuickLocked)
+              return;
+            Database? openDb = OpenDatabases.FirstOrDefault(d => d.Ioc.IsSameFileAs(failedIoc));
+            if (openDb != null)
+              RetryBackgroundSave(openDb);
+          }
         });
       });
     }
