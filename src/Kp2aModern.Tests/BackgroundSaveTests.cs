@@ -565,6 +565,63 @@ namespace Kp2aModern.Tests
     }
 
     [Fact]
+    public void MergedSaveDoesNotPropagateMergedHashToPreMergeCoalescedSnapshot()
+    {
+      using var firstSaveStarted = new ManualResetEventSlim(false);
+      using var allowFirstSaveFinish = new ManualResetEventSlim(false);
+      byte[]? observedHashOnSecondSave = null;
+      string? observedVersionOnSecondSave = null;
+
+      byte[] mergedHash = SHA256.HashData(Text("v1-plus-remote"));
+      var appliedHashes = new ConcurrentDictionary<Database, (byte[]? Hash, string? Version)>();
+      int call = 0;
+
+      var coordinator = new BackgroundSaveCoordinator(
+          req =>
+          {
+            if (Interlocked.Increment(ref call) == 1)
+            {
+              firstSaveStarted.Set();
+              Assert.True(allowFirstSaveFinish.Wait(TimeSpan.FromSeconds(5)));
+              return new BackgroundSaveResult
+              {
+                Success = true,
+                MergedOtherVersion = true,
+                WrittenHashOfFileOnDisk = mergedHash,
+                WrittenFileVersion = "v1-merged-etag"
+              };
+            }
+
+            if (appliedHashes.TryGetValue(req.Snapshot, out var state))
+            {
+              observedHashOnSecondSave = state.Hash;
+              observedVersionOnSecondSave = state.Version;
+            }
+            return new BackgroundSaveResult { Success = true };
+          },
+          applyLastWrittenFileState: (snap, hash, ver) => appliedHashes[snap] = (hash, ver));
+
+      var db = new Database
+      {
+        Ioc = new IOConnectionInfo { Path = "file:///local/merged-vault.kdbx" },
+        Lines = new SortedSet<string> { "shared", "edit-1" }
+      };
+
+      coordinator.EnqueueSave(db, CloneStubDb(db));
+      Assert.True(firstSaveStarted.Wait(TimeSpan.FromSeconds(5)));
+
+      // Edit 2 snapshot is taken BEFORE Save 1 merged remote changes -> must NOT receive mergedHash!
+      db.Lines.Add("edit-2");
+      coordinator.EnqueueSave(db, CloneStubDb(db));
+
+      allowFirstSaveFinish.Set();
+      Assert.True(coordinator.WaitForPendingSaves(db.Ioc, TimeSpan.FromSeconds(5)));
+
+      Assert.Null(observedHashOnSecondSave);
+      Assert.Null(observedVersionOnSecondSave);
+    }
+
+    [Fact]
     public void FullLockReleasesClosedDatabaseAndFailedSnapshotReferences()
     {
       int closedSnapshots = 0;

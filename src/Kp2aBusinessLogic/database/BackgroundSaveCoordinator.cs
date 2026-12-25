@@ -57,6 +57,7 @@ namespace keepass2android
     public string? ErrorMessage { get; init; }
     public bool RequiresSubsequentSync { get; init; }
     public bool SavedAfterLock { get; init; }
+    public bool MergedOtherVersion { get; init; }
     public byte[]? WrittenHashOfFileOnDisk { get; init; }
     public string? WrittenFileVersion { get; init; }
   }
@@ -296,19 +297,24 @@ namespace keepass2android
         throw new ArgumentNullException(nameof(createSnapshot));
 
       Database? snapshotToUse = null;
+      Database? supersededSnapshot = null;
+      bool becameActive = false;
       string key = GetKey(liveDb.Ioc);
       long sessionId = GetSessionId(liveDb);
 
       lock (_lock)
       {
+        bool hadActiveBefore = _slots.Values.Any(s => s.IsRunning || s.PendingSnapshot != null);
         if (_slots.TryGetValue(key, out var slot) && slot.HasFailedSave)
         {
           if (slot.FailedSnapshot != null && slot.FailedSourceSessionId != sessionId)
           {
             snapshotToUse = slot.FailedSnapshot;
             slot.FailedSnapshot = null;
+            supersededSnapshot = slot.PendingSnapshot;
             EnqueueRetrySnapshotLocked(slot, snapshotToUse, null, slot.FailedSourceSessionId);
             EnsureWorkerRunningLocked();
+            becameActive = !hadActiveBefore;
           }
           else
           {
@@ -319,9 +325,13 @@ namespace keepass2android
         }
       }
 
+      if (supersededSnapshot != null)
+        CloseSnapshotSafe(supersededSnapshot);
+
       if (snapshotToUse != null)
       {
-        InvokeSafe(() => ActiveSavesChanged?.Invoke(true));
+        if (becameActive)
+          InvokeSafe(() => ActiveSavesChanged?.Invoke(true));
         InvokeSafe(() => StatusChanged?.Invoke(this, liveDb.Ioc));
         return true;
       }
@@ -612,10 +622,22 @@ namespace keepass2android
             slot.LastPersistedRevision = Math.Max(slot.LastPersistedRevision, revision);
             if (!slot.WasClosed && sourceSessionId == slot.LiveSessionId)
             {
-              if (result.WrittenHashOfFileOnDisk != null)
-                slot.LastWrittenHashOfFileOnDisk = (byte[])result.WrittenHashOfFileOnDisk.Clone();
-              if (result.WrittenFileVersion != null)
-                slot.LastWrittenFileVersion = result.WrittenFileVersion;
+              if (result.MergedOtherVersion)
+              {
+                // This save merged external/remote changes that any already-queued pre-merge
+                // snapshot does not contain. Do not propagate the merged file hash/version onto
+                // pre-merge snapshots so the next save detects the conflict and merges instead
+                // of silently overwriting the remote changes.
+                slot.LastWrittenHashOfFileOnDisk = null;
+                slot.LastWrittenFileVersion = null;
+              }
+              else
+              {
+                if (result.WrittenHashOfFileOnDisk != null)
+                  slot.LastWrittenHashOfFileOnDisk = (byte[])result.WrittenHashOfFileOnDisk.Clone();
+                if (result.WrittenFileVersion != null)
+                  slot.LastWrittenFileVersion = result.WrittenFileVersion;
+              }
             }
 
             if (result.RequiresSubsequentSync && !result.SavedAfterLock)

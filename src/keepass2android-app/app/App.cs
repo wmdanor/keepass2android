@@ -188,9 +188,18 @@ namespace keepass2android
               LastViewedElementFullIdForRestore = null;
             // Dismiss any visible prompt dialog so it cannot appear over QuickUnlock,
             // keeping the pending question to re-show once unlocked.
-            if (_currentlyPendingYesNoCancelQuestion is { } quickLockQuestion)
+            YesNoCancelQuestion? quickLockQuestion;
+            lock (_openDatabasesLock)
             {
-              UiThreadHandler.Post(() => quickLockQuestion.DismissDialogOnly());
+              quickLockQuestion = _currentlyPendingYesNoCancelQuestion;
+            }
+            if (quickLockQuestion != null)
+            {
+              UiThreadHandler.Post(() =>
+              {
+                quickLockQuestion.DismissDialogOnly();
+                _isShowingUserInputDialog = false;
+              });
             }
             BroadcastDatabaseAction(LocaleManager.LocalizedAppContext, Strings.ActionLockDatabase);
           }
@@ -206,6 +215,7 @@ namespace keepass2android
           BroadcastDatabaseAction(LocaleManager.LocalizedAppContext, Strings.ActionCloseDatabase);
 
           Database[] closingDatabases;
+          List<YesNoCancelQuestion> questionsToCancel = new List<YesNoCancelQuestion>();
           lock (_openDatabasesLock)
           {
             closingDatabases = _openDatabases.ToArray();
@@ -214,6 +224,19 @@ namespace keepass2android
             _openDatabases.Clear();
 
             _currentDatabase = null;
+
+            // Atomically drain all pending/queued user prompts together with _openDatabases so
+            // AskYesNoCancel can never race past Full Lock and strand a background save or retain
+            // a decrypted snapshot across lock.
+            if (_currentlyPendingYesNoCancelQuestion != null)
+            {
+              questionsToCancel.Add(_currentlyPendingYesNoCancelQuestion);
+              _currentlyPendingYesNoCancelQuestion = null;
+            }
+            while (_queuedYesNoCancelQuestions.Count > 0)
+            {
+              questionsToCancel.Add(_queuedYesNoCancelQuestions.Dequeue());
+            }
           }
 
           // Notify save coordinator after clearing OpenDatabases so any pending/in-flight
@@ -229,13 +252,16 @@ namespace keepass2android
           LastViewedElementFullIdForRestore = null;
           QuickLocked = false;
 
-          if (_currentlyPendingYesNoCancelQuestion is { } question)
+          if (questionsToCancel.Count > 0)
           {
-            _currentlyPendingYesNoCancelQuestion = null;
             UiThreadHandler.Post(() =>
             {
-              OnUserInputDialogClose();
-              question.Cancel();
+              _isShowingUserInputDialog = false;
+              ShowAllActiveProgressDialogs();
+              foreach (var question in questionsToCancel)
+              {
+                question.Cancel();
+              }
             });
           }
 
@@ -672,6 +698,7 @@ namespace keepass2android
     private bool _isShowingUserInputDialog = false;
     private IMessagePresenter? _messagePresenter;
     private YesNoCancelQuestion? _currentlyPendingYesNoCancelQuestion = null;
+    private readonly Queue<YesNoCancelQuestion> _queuedYesNoCancelQuestions = new Queue<YesNoCancelQuestion>();
     private Context? _activeContext;
 
     private void AskForReload(Activity activity, Action<bool> actionOnResult)
@@ -800,17 +827,18 @@ namespace keepass2android
       /// <summary>Hides any visible dialog without cancelling the question (e.g. on QuickLock).</summary>
       public void DismissDialogOnly()
       {
-        if (_dialog == null)
+        var dialog = _dialog;
+        if (dialog == null)
           return;
+        _dialog = null;
         try
         {
-          _dialog.Dismiss();
+          dialog.Dismiss();
         }
         catch (Exception e)
         {
           Kp2aLog.LogUnexpectedError(e);
         }
-        _dialog = null;
       }
 
       /// <summary>Closes the question without an answer, so that nothing keeps the database after locking</summary>
@@ -820,7 +848,7 @@ namespace keepass2android
         CancelHandler?.Invoke(this, null);
       }
 
-      public bool TryShow(IKp2aApp app, Action onUserInputDialogClose, Action onUserInputDialogShow)
+      public bool TryShow(IKp2aApp app, Action onUserInputDialogClose, Action onUserInputDialogShow, Action onShowFailed)
       {
         // While the app is locked or transitioning away from a finishing/destroyed activity, wait
         // until an unlocked foreground activity is active again so no dialog appears on the lock screen.
@@ -853,6 +881,7 @@ namespace keepass2android
           // and to show progress dialog after yesNoCancel dialog is closed
           EventHandler<DialogClickEventArgs> yesHandlerWithShow = (sender, args) =>
           {
+            _dialog = null;
             onUserInputDialogClose();
             YesHandler.Invoke(sender, args);
           };
@@ -863,6 +892,7 @@ namespace keepass2android
           {
             EventHandler<DialogClickEventArgs> noHandlerWithShow = (sender, args) =>
             {
+              _dialog = null;
               onUserInputDialogClose();
               NoHandler.Invoke(sender, args);
             };
@@ -876,6 +906,7 @@ namespace keepass2android
           {
             EventHandler<DialogClickEventArgs> cancelHandlerWithShow = (sender, args) =>
             {
+              _dialog = null;
               onUserInputDialogClose();
               CancelHandler.Invoke(sender, args);
             };
@@ -890,8 +921,12 @@ namespace keepass2android
           {
             _dialog.SetOnDismissListener(new Util.DismissListener(() =>
             {
+              if (_dialog == null)
+                return;
+              var dismissedDialog = _dialog;
+              _dialog = null;
               onUserInputDialogClose();
-              DismissHandler(_dialog, EventArgs.Empty);
+              DismissHandler(dismissedDialog, EventArgs.Empty);
             }));
           }
           else
@@ -908,6 +943,9 @@ namespace keepass2android
           catch (Exception e)
           {
             Kp2aLog.LogUnexpectedError(e);
+            _dialog = null;
+            onShowFailed();
+            return false;
           }
 
 
@@ -946,7 +984,7 @@ namespace keepass2android
       {
         throw new Java.Lang.InterruptedException();
       }
-      _currentlyPendingYesNoCancelQuestion = new YesNoCancelQuestion()
+      var question = new YesNoCancelQuestion()
       {
         TitleKey = titleKey,
         MessageKey = messageKey,
@@ -959,11 +997,62 @@ namespace keepass2android
         MessageSuffix = messageSuffix
       };
 
-      UiThreadHandler.Post(() =>
+      bool shouldCancelImmediately;
+      bool shouldShowNow = false;
+      lock (_openDatabasesLock)
       {
-        _currentlyPendingYesNoCancelQuestion?.TryShow(this, OnUserInputDialogClose, OnUserInputDialogShow);
-      });
+        if (!_openDatabases.Any())
+        {
+          // Vault is already full-locked: cancel immediately instead of storing a prompt that
+          // TryShow will never display while locked (avoiding deadlock & secret retention).
+          shouldCancelImmediately = true;
+        }
+        else
+        {
+          shouldCancelImmediately = false;
+          if (_currentlyPendingYesNoCancelQuestion == null)
+          {
+            _currentlyPendingYesNoCancelQuestion = question;
+            shouldShowNow = true;
+          }
+          else
+          {
+            // Queue concurrent prompts instead of overwriting an active prompt (e.g. a background
+            // SaveDb conflict prompt waiting on user confirmation).
+            _queuedYesNoCancelQuestions.Enqueue(question);
+          }
+        }
+      }
 
+      if (shouldCancelImmediately)
+      {
+        question.Cancel();
+        return;
+      }
+
+      if (shouldShowNow)
+      {
+        UiThreadHandler.Post(TryShowCurrentPendingQuestion);
+      }
+
+    }
+
+    private void TryShowCurrentPendingQuestion()
+    {
+      YesNoCancelQuestion? question;
+      lock (_openDatabasesLock)
+      {
+        question = _currentlyPendingYesNoCancelQuestion;
+      }
+
+      if (question == null)
+        return;
+
+      question.TryShow(
+          this,
+          () => OnUserInputDialogClose(question),
+          OnUserInputDialogShow,
+          OnUserInputDialogShowFailed);
     }
 
     /// <summary>
@@ -999,15 +1088,43 @@ namespace keepass2android
       HideAllActiveProgressDialogs();
     }
 
+    private void OnUserInputDialogShowFailed()
+    {
+      _isShowingUserInputDialog = false;
+      ShowAllActiveProgressDialogs();
+    }
+
     /// <summary>
     /// Show previously hidden progress dialogs after user interaction with dialog finished
     /// </summary>
-    private void OnUserInputDialogClose()
+    private void OnUserInputDialogClose(YesNoCancelQuestion? completedQuestion = null)
     {
       _isShowingUserInputDialog = false;
-      _currentlyPendingYesNoCancelQuestion = null;
+      bool hasNextQuestion = false;
+      lock (_openDatabasesLock)
+      {
+        if (completedQuestion == null || ReferenceEquals(_currentlyPendingYesNoCancelQuestion, completedQuestion))
+        {
+          if (_openDatabases.Any() && _queuedYesNoCancelQuestions.Count > 0)
+          {
+            _currentlyPendingYesNoCancelQuestion = _queuedYesNoCancelQuestions.Dequeue();
+            hasNextQuestion = true;
+          }
+          else
+          {
+            _currentlyPendingYesNoCancelQuestion = null;
+          }
+        }
+      }
 
-      ShowAllActiveProgressDialogs();
+      if (hasNextQuestion)
+      {
+        UiThreadHandler.Post(TryShowCurrentPendingQuestion);
+      }
+      else
+      {
+        ShowAllActiveProgressDialogs();
+      }
     }
 
     public Handler UiThreadHandler
@@ -1782,6 +1899,7 @@ namespace keepass2android
         ErrorMessage = errorMessage,
         RequiresSubsequentSync = saveDb.RequiresSubsequentSync,
         SavedAfterLock = saveDb.SavedAfterLock,
+        MergedOtherVersion = saveDb.MergedOtherVersion,
         WrittenHashOfFileOnDisk = req.Snapshot.KpDatabase?.HashOfFileOnDisk,
         WrittenFileVersion = req.Snapshot.LastFileVersion
       };
@@ -2106,7 +2224,7 @@ namespace keepass2android
       {
         _activeContext = value;
         OperationRunner.Instance.SetNewActiveContext(App.Kp2a);
-        _currentlyPendingYesNoCancelQuestion?.TryShow(this, OnUserInputDialogClose, OnUserInputDialogShow);
+        TryShowCurrentPendingQuestion();
       }
     }
 

@@ -69,6 +69,12 @@ namespace keepass2android
     public bool SavedAfterLock { get; private set; }
 
     /// <summary>
+    /// True when this save merged another/remote version before writing, meaning pre-merge
+    /// coalesced snapshots do not yet contain the merged external changes.
+    /// </summary>
+    public bool MergedOtherVersion { get; private set; }
+
+    /// <summary>
     /// stream for reading the data from the original file. If this is set to a non-null value, we know we need to sync
     /// </summary>
     private readonly Stream _streamForOrigFile;
@@ -432,6 +438,7 @@ namespace keepass2android
       _origFileHash = MemUtil.ByteArrayToHexString(SHA256.HashData(remoteBytes));
 
       _db.MergeOtherVersion(new MemoryStream(remoteBytes));
+      MergedOtherVersion = true;
 
       // When saving a snapshot in the background, also merge the other version's changes into
       // the still-open live database so subsequent edits include them and the UI stays current.
