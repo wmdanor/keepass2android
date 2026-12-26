@@ -94,7 +94,12 @@ namespace Java.Lang
     public void Start() => _thread.Start();
 
     public static Action OnSleep { get; set; } = () => { };
-    public static void Sleep(long milliseconds) => OnSleep();
+    public static Action<long>? OnSleepMs { get; set; }
+    public static void Sleep(long milliseconds)
+    {
+      OnSleepMs?.Invoke(milliseconds);
+      OnSleep();
+    }
 
     [ThreadStatic] private static bool _isInterrupted;
     public static void InterruptCurrent() => _isInterrupted = true;

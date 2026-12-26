@@ -921,11 +921,11 @@ namespace KeePassLib
               // Same UTC second with differing content (KDBX4 has 1-second timestamp precision).
               // Break the tie deterministically by canonical content digest so both merge directions
               // converge to the same winner, and preserve the losing version in History at a distinct second.
+              byte[] localDigest = PwEntryMergeUtil.ComputeContentDigest(peLocal);
+              byte[] srcDigest = PwEntryMergeUtil.ComputeContentDigest(pe);
               bool srcWins = false;
               if ((mm == PwMergeMethod.OverwriteIfNewer) || (mm == PwMergeMethod.Synchronize))
               {
-                byte[] localDigest = PwEntryMergeUtil.ComputeContentDigest(peLocal);
-                byte[] srcDigest = PwEntryMergeUtil.ComputeContentDigest(pe);
                 srcWins = PwEntryMergeUtil.CompareDigestsUnsigned(srcDigest, localDigest) > 0;
               }
 
@@ -934,8 +934,8 @@ namespace KeePassLib
 
               if (srcWins)
               {
-                if (!PwEntryMergeUtil.HasBackupWithContent(pe, peLocal, requireSameSecond: false)
-                    && !PwEntryMergeUtil.HasBackupWithContent(peLocal, peLocal, requireSameSecond: false))
+                if (!PwEntryMergeUtil.HasBackupWithContentDigest(pe, localDigest)
+                    && !PwEntryMergeUtil.HasBackupWithContentDigest(peLocal, localDigest))
                 {
                   peLocal.History.Add(PwEntryMergeUtil.CreateBackupCopyAt(peLocal, backupTime)); // Maintain at end
                 }
@@ -943,8 +943,8 @@ namespace KeePassLib
               }
               else
               {
-                if (!PwEntryMergeUtil.HasBackupWithContent(peLocal, pe, requireSameSecond: false)
-                    && !PwEntryMergeUtil.HasBackupWithContent(pe, pe, requireSameSecond: false))
+                if (!PwEntryMergeUtil.HasBackupWithContentDigest(peLocal, srcDigest)
+                    && !PwEntryMergeUtil.HasBackupWithContentDigest(pe, srcDigest))
                 {
                   peLocal.History.Add(PwEntryMergeUtil.CreateBackupCopyAt(pe, backupTime)); // Maintain at end
                 }
@@ -1680,53 +1680,96 @@ namespace KeePassLib
         PwMergeMethod mm)
     {
       if (!pe.Uuid.Equals(peSource.Uuid)) { Debug.Assert(false); return; }
-
-      if (pe.History.UCount == peSource.History.UCount)
-      {
-        bool bEqual = true;
-        for (uint uEnum = 0; uEnum < pe.History.UCount; ++uEnum)
-        {
-          if (pe.History.GetAt(uEnum).LastModificationTime !=
-              peSource.History.GetAt(uEnum).LastModificationTime)
-          {
-            bEqual = false;
-            break;
-          }
-        }
-
-        if (bEqual) return;
-      }
-
+      if ((pe.History.UCount == 0) && (peSource.History.UCount == 0)) return;
       if ((m_slStatus != null) && !m_slStatus.ContinueWork()) return;
 
-      IDictionary<DateTime, PwEntry> dict =
-#if KeePassLibSD
-				new SortedList<DateTime, PwEntry>();
-#else
-          new SortedDictionary<DateTime, PwEntry>();
-#endif
-      foreach (PwEntry peOrg in pe.History)
+      // Phase 1: Deduplicate history items with identical canonical content digest
+      // (self-healing previously created T-1s/T duplicate conflict backups), keeping
+      // the newer whole-UTC-second timestamp for each unique content digest.
+      var uniqueByDigest = new Dictionary<string, (PwEntry Entry, byte[] Digest, long Sec, bool FromSource)>(StringComparer.Ordinal);
+
+      void ConsiderHistoryItem(PwEntry candidate, bool fromSource)
       {
-        dict[peOrg.LastModificationTime] = peOrg;
+        byte[] digest = PwEntryMergeUtil.ComputeContentDigest(candidate);
+        string digestKey = Convert.ToHexString(digest);
+        long sec = PwEntryMergeUtil.ToUtcSeconds(candidate.LastModificationTime);
+
+        if (uniqueByDigest.TryGetValue(digestKey, out var existing))
+        {
+          bool replace = (sec > existing.Sec)
+              || ((sec == existing.Sec) && fromSource && !existing.FromSource && (mm == PwMergeMethod.OverwriteExisting));
+          if (!replace)
+            return;
+        }
+
+        PwEntry owned = fromSource ? candidate.CloneDeep() : candidate;
+        if (owned.History.UCount > 0)
+          owned.History.Clear();
+        uniqueByDigest[digestKey] = (owned, digest, sec, fromSource);
       }
 
+      foreach (PwEntry peOrg in pe.History)
+        ConsiderHistoryItem(peOrg, fromSource: false);
       foreach (PwEntry peSrc in peSource.History)
+        ConsiderHistoryItem(peSrc, fromSource: true);
+
+      // Phase 2: Preserve every distinct content digest even if two items share the
+      // same whole UTC second S. The highest-digest item claims S; any lower-digest
+      // colliding items shift deterministically to earlier free whole UTC seconds.
+      var placedBySec = new SortedDictionary<long, (PwEntry Entry, byte[] Digest)>();
+      var displaced = new List<(PwEntry Entry, byte[] Digest, long OriginalSec)>();
+
+      foreach (var item in uniqueByDigest.Values)
       {
-        DateTime dt = peSrc.LastModificationTime;
-        if (dict.ContainsKey(dt))
+        if (!placedBySec.TryGetValue(item.Sec, out var incumbent))
         {
-          if (mm == PwMergeMethod.OverwriteExisting)
-            dict[dt] = peSrc.CloneDeep();
+          placedBySec[item.Sec] = (item.Entry, item.Digest);
+          continue;
         }
-        else dict[dt] = peSrc.CloneDeep();
+
+        if (PwEntryMergeUtil.CompareDigestsUnsigned(item.Digest, incumbent.Digest) > 0)
+        {
+          displaced.Add((incumbent.Entry, incumbent.Digest, item.Sec));
+          placedBySec[item.Sec] = (item.Entry, item.Digest);
+        }
+        else
+        {
+          displaced.Add((item.Entry, item.Digest, item.Sec));
+        }
+      }
+
+      if (displaced.Count > 0)
+      {
+        displaced.Sort((x, y) =>
+        {
+          int secCmp = y.OriginalSec.CompareTo(x.OriginalSec);
+          return secCmp != 0 ? secCmp : PwEntryMergeUtil.CompareDigestsUnsigned(y.Digest, x.Digest);
+        });
+
+        var occupiedSeconds = new HashSet<long>(placedBySec.Keys);
+        foreach (var item in displaced)
+        {
+          DateTime distinctTime = PwEntryMergeUtil.FindDistinctBackupTime(
+              item.Entry.LastModificationTime, occupiedSeconds, allowExactSecond: false);
+          long placedSec = PwEntryMergeUtil.ToUtcSeconds(distinctTime);
+          while (occupiedSeconds.Contains(placedSec) && distinctTime < DateTime.MaxValue.AddSeconds(-1))
+          {
+            distinctTime = distinctTime.AddSeconds(1);
+            placedSec = PwEntryMergeUtil.ToUtcSeconds(distinctTime);
+          }
+
+          item.Entry.LastModificationTime = distinctTime;
+          occupiedSeconds.Add(placedSec);
+          placedBySec[placedSec] = (item.Entry, item.Digest);
+        }
       }
 
       pe.History.Clear();
-      foreach (KeyValuePair<DateTime, PwEntry> kvpCur in dict)
+      foreach (var kvpCur in placedBySec)
       {
-        Debug.Assert(kvpCur.Value.Uuid.Equals(pe.Uuid));
-        Debug.Assert(kvpCur.Value.History.UCount == 0);
-        pe.History.Add(kvpCur.Value);
+        Debug.Assert(kvpCur.Value.Entry.Uuid.Equals(pe.Uuid));
+        Debug.Assert(kvpCur.Value.Entry.History.UCount == 0);
+        pe.History.Add(kvpCur.Value.Entry);
       }
     }
 

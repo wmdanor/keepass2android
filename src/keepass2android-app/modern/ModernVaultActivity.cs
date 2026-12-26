@@ -2527,9 +2527,11 @@ namespace keepass2android.modern
         case ModernSyncState.Error:
           iconTintRes = Resource.Color.modern_text_secondary;
           badgeColorRes = Resource.Color.modern_danger;
-          descRes = (snapshot.SaveFailed || snapshot.SaveChangesLost)
+          descRes = snapshot.SaveFailed
               ? Resource.String.modern_sync_state_save_failed
-              : Resource.String.modern_sync_state_error;
+              : (snapshot.SaveChangesLost
+                  ? Resource.String.modern_sync_state_save_lost
+                  : Resource.String.modern_sync_state_error);
           break;
         case ModernSyncState.Idle:
         default:

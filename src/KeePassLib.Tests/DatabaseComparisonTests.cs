@@ -539,5 +539,332 @@ namespace KeePassLibTests
       dbB3.MergeIn(Copy(dbA), PwMergeMethod.Synchronize, null);
       Assert.Equal(1, Find(dbB3, _entry).History.Count(h => h.Strings.ReadSafe(PwDefs.TitleField) == "B at t2"));
     }
+
+    /// <summary>
+    /// Executable specification for <c>kpwm-entry-digest-v1</c> shared with KeePassWM Desktop:
+    /// verifies the exact cross-platform SHA-256 golden test vector, UTF-8 byte key sorting,
+    /// ProtectedString memory safety (never demoted to plaintext), and invariance under volatile
+    /// metadata (_LAST_MODIFIED, KPXC_RANDOM_SLUG, CustomData per-item LastModificationTime,
+    /// LastAccessTime, UsageCount, CreationTime, ExpiryTime when Expires=false, Protected flag,
+    /// missing empty standard fields, tag ordering/duplicates/ASCII whitespace, and IconId when
+    /// CustomIconUuid is set).
+    /// </summary>
+    [Fact]
+    public void Spec_CanonicalDigest_MatchesCrossPlatformGoldenVectorAndIgnoresVolatileCustomData()
+    {
+      const string ExpectedGoldenSha256Hex =
+          "bd688e9cec8de21e2e7ff2466ee3ce920afe50dd936202ff815c45f3ee024246";
+
+      var entry = new PwEntry(false, false)
+      {
+        Uuid = new PwUuid(Convert.FromHexString("00112233445566778899aabbccddeeff")),
+        OverrideUrl = "",
+        Expires = false,
+        ExpiryTime = new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+        IconId = PwIcon.Key, // 0
+        CustomIconUuid = PwUuid.Zero,
+        ForegroundColor = System.Drawing.ColorTranslator.FromHtml("#AABBCC"),
+        BackgroundColor = System.Drawing.Color.Empty,
+        Tags = new List<string> { "work", "sync" },
+      };
+
+      entry.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "Alpha"));
+      entry.Strings.Set(PwDefs.UserNameField, new ProtectedString(false, "alice@example.test"));
+      byte[] pwUtf8 = System.Text.Encoding.UTF8.GetBytes("pw\r\nline2");
+      var protectedPw = new ProtectedString(true, pwUtf8);
+      Array.Clear(pwUtf8, 0, pwUtf8.Length);
+      entry.Strings.Set(PwDefs.PasswordField, protectedPw);
+      entry.Strings.Set(PwDefs.UrlField, new ProtectedString(false, "https://example.test"));
+      entry.Strings.Set(PwDefs.NotesField, new ProtectedString(false, ""));
+      entry.Strings.Set("zKey", new ProtectedString(false, "val1"));
+
+      entry.Binaries.Set("note.txt", new ProtectedBinary(false, System.Text.Encoding.ASCII.GetBytes("hello")));
+
+      entry.AutoType.Enabled = true;
+      entry.AutoType.ObfuscationOptions = AutoTypeObfuscationOptions.None;
+      entry.AutoType.DefaultSequence = "";
+      entry.AutoType.Add(new AutoTypeAssociation("Login*", "{USERNAME}{TAB}{PASSWORD}{ENTER}"));
+
+      entry.CustomData.Set("_LAST_MODIFIED", "2026-12-26T00:00:00Z");
+      entry.CustomData.Set("KPXC_RANDOM_SLUG", "abc");
+      entry.CustomData.Set("kp2a_order", "a,b");
+
+      byte[] goldenDigest = PwEntryMergeUtil.ComputeContentDigest(entry);
+      Assert.Equal(ExpectedGoldenSha256Hex, Convert.ToHexString(goldenDigest).ToLowerInvariant());
+
+      // ProtectedString must never be demoted to a managed plaintext string
+      var plainTextField = typeof(ProtectedString).GetField(
+          "m_strPlainText",
+          System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+      Assert.NotNull(plainTextField);
+      Assert.Null(plainTextField!.GetValue(protectedPw));
+
+      // Mutating volatile / ignored fields must preserve both the exact digest and canonical equality
+      PwEntry mutated = entry.CloneDeep();
+      mutated.CustomData.Set("_LAST_MODIFIED", "2099-05-05T12:34:56Z");
+      mutated.CustomData.Remove("KPXC_RANDOM_SLUG");
+      // Also stamp a different per-item LastModificationTime on a non-volatile CustomData key
+      var setWithTime = typeof(StringDictionaryEx).GetMethod(
+          "Set",
+          System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance,
+          null,
+          new[] { typeof(string), typeof(string), typeof(DateTime?) },
+          null);
+      Assert.NotNull(setWithTime);
+      setWithTime!.Invoke(mutated.CustomData, new object?[] { "kp2a_order", "a,b", new DateTime(2028, 3, 4, 5, 6, 7, DateTimeKind.Utc) });
+
+      mutated.Touch(false); // LastAccessTime + UsageCount
+      mutated.CreationTime = new DateTime(2020, 2, 3, 4, 5, 6, DateTimeKind.Utc);
+      mutated.LastModificationTime = new DateTime(2027, 8, 9, 10, 11, 12, DateTimeKind.Utc);
+      mutated.ExpiryTime = new DateTime(2040, 6, 7, 8, 9, 10, DateTimeKind.Utc); // ignored while Expires == false
+      mutated.Strings.Set(PwDefs.PasswordField, new ProtectedString(false, "pw\nline2")); // flipped Protected flag + LF
+      mutated.Strings.Remove(PwDefs.NotesField); // missing standard key == ""
+      mutated.Tags = new List<string> { "  work ", "", "   ", "sync", "work\t" };
+      mutated.QualityCheck = false;
+
+      Assert.True(PwEntryMergeUtil.EqualsContentAtSecondPrecision(entry, mutated));
+      Assert.Equal(ExpectedGoldenSha256Hex, Convert.ToHexString(PwEntryMergeUtil.ComputeContentDigest(mutated)).ToLowerInvariant());
+
+      // Icon rule: when CustomIconUuid is non-zero, IconId is normalized to 0 to match Desktop
+      var customIconEntryA = entry.CloneDeep();
+      customIconEntryA.CustomIconUuid = new PwUuid(Convert.FromHexString("11223344556677889900aabbccddeeff"));
+      customIconEntryA.IconId = PwIcon.Key;
+
+      var customIconEntryB = customIconEntryA.CloneDeep();
+      customIconEntryB.IconId = PwIcon.World;
+
+      Assert.True(PwEntryMergeUtil.EqualsContentAtSecondPrecision(customIconEntryA, customIconEntryB));
+      Assert.Equal(
+          Convert.ToHexString(PwEntryMergeUtil.ComputeContentDigest(customIconEntryA)),
+          Convert.ToHexString(PwEntryMergeUtil.ComputeContentDigest(customIconEntryB)));
+
+      // Non-ASCII UTF-8 byte ordering check: U+FF01 (EF BC 81) sorts BEFORE U+1F600 (F0 9F 98 80) in UTF-8,
+      // even though UTF-16 StringComparer.Ordinal puts the surrogate lead 0xD83D before 0xFF01.
+      var utf8OrderEntry = new PwEntry(false, false)
+      {
+        Uuid = new PwUuid(Convert.FromHexString("00112233445566778899aabbccddeeff")),
+      };
+      utf8OrderEntry.Strings.Set("\uD83D\uDE00", new ProtectedString(false, "emoji"));
+      utf8OrderEntry.Strings.Set("\uFF01", new ProtectedString(false, "fullwidth"));
+      byte[] actualUtf8OrderDigest = PwEntryMergeUtil.ComputeContentDigest(utf8OrderEntry);
+
+      using var refHash = System.Security.Cryptography.IncrementalHash.CreateHash(
+          System.Security.Cryptography.HashAlgorithmName.SHA256);
+      void AddU32(uint v)
+      {
+        byte[] b = new byte[4];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(b, v);
+        refHash.AppendData(b);
+      }
+      void AddBytes(byte[] b) { AddU32((uint)b.Length); refHash.AppendData(b); }
+      void AddStr(string s) => AddBytes(System.Text.Encoding.UTF8.GetBytes(s));
+
+      refHash.AppendData(System.Text.Encoding.ASCII.GetBytes("kpwm-entry-digest-v1\0"));
+      refHash.AppendData(Convert.FromHexString("00112233445566778899aabbccddeeff"));
+      // 5 standard fields + 2 custom keys sorted by raw UTF-8 bytes: Notes, Password, Title, URL, UserName, U+FF01, U+1F600
+      AddU32(7);
+      AddStr("Notes"); AddStr("");
+      AddStr("Password"); AddStr("");
+      AddStr("Title"); AddStr("");
+      AddStr("URL"); AddStr("");
+      AddStr("UserName"); AddStr("");
+      AddStr("\uFF01"); AddStr("fullwidth");
+      AddStr("\uD83D\uDE00"); AddStr("emoji");
+      AddU32(0); // Binaries
+      AddU32(0); // Tags
+      AddStr(""); // OverrideUrl
+      refHash.AppendData(new byte[] { 0 }); // Expires = false
+      refHash.AppendData(new byte[8]); // ExpiryTime = 0
+      AddU32(0); // IconId = 0
+      refHash.AppendData(new byte[16]); // CustomIconUuid = Zero
+      AddStr(""); AddStr(""); // Colors
+      refHash.AppendData(new byte[] { 1 }); AddU32(0); AddStr(""); AddU32(0); // AutoType defaults
+      AddU32(0); // CustomData
+      Assert.Equal(Convert.ToHexString(refHash.GetHashAndReset()), Convert.ToHexString(actualUtf8OrderDigest));
+
+      // L11 specification: unprotected whitespace-only XML text matches reloaded empty text,
+      // whereas a protected whitespace-only password retains its whitespace verbatim.
+      var wsEntry = Copy(_phone);
+      PwEntry wsItem = Find(wsEntry, _entry);
+      wsItem.Strings.Set(PwDefs.NotesField, new ProtectedString(false, "   \r\n\t "));
+      wsItem.Strings.Set(PwDefs.PasswordField, new ProtectedString(true, System.Text.Encoding.UTF8.GetBytes("   ")));
+      PwDatabase wsSaved = Copy(wsEntry);
+      PwEntry wsReloaded = Find(wsSaved, _entry);
+      Assert.Equal("", wsReloaded.Strings.ReadSafe(PwDefs.NotesField));
+      Assert.Equal("   ", wsReloaded.Strings.ReadSafe(PwDefs.PasswordField));
+      Assert.True(PwEntryMergeUtil.EqualsContentAtSecondPrecision(wsItem, wsReloaded));
+      Assert.True(DatabaseComparison.ContainsAllChanges(wsSaved, wsEntry));
+
+      PwEntry emptyPasswordCopy = wsReloaded.CloneDeep();
+      emptyPasswordCopy.Strings.Set(PwDefs.PasswordField, new ProtectedString(true, Array.Empty<byte>()));
+      Assert.False(PwEntryMergeUtil.EqualsContentAtSecondPrecision(wsReloaded, emptyPasswordCopy));
+    }
+
+    /// <summary>
+    /// Executable specification for Root Cause #1: Desktop (KeePassXC / KeePassWM) stamps fresh
+    /// <c>_LAST_MODIFIED</c> and <c>KPXC_RANDOM_SLUG</c> entries into <c>Entry.CustomData</c> on
+    /// open/save without modifying user content. Android MUST treat the vault as unchanged
+    /// (<c>DatabaseComparison.ContainsAllChanges == true</c>) and perform zero merges/backups/uploads.
+    /// </summary>
+    [Fact]
+    public void Spec_SyncFixedPoint_DesktopLastModifiedRefreshDoesNotTriggerMergeOrUpload()
+    {
+      _entry.CustomData.Set("kp2a_order", "Title,UserName,Password");
+      _entry.CustomData.Set("_LAST_MODIFIED", "2026-12-25T10:00:00Z");
+      _entry.LastModificationTime = Start.AddMinutes(5);
+
+      // Simulate Desktop opening the KDBX and refreshing _LAST_MODIFIED + KPXC_RANDOM_SLUG on save
+      PwDatabase desktop = Copy(_phone);
+      PwEntry desktopEntry = Find(desktop, _entry);
+      desktopEntry.CustomData.Set("_LAST_MODIFIED", "2026-12-26T01:45:00Z");
+      desktopEntry.CustomData.Set("KPXC_RANDOM_SLUG", "9f86d081884c7d65");
+      PwDatabase desktopSaved = Copy(desktop);
+
+      // Both directions must see full containment -> NeedsMergeWith returns false (0 merges, 0 uploads)
+      Assert.True(DatabaseComparison.ContainsAllChanges(desktopSaved, _phone));
+      Assert.True(DatabaseComparison.ContainsAllChanges(_phone, desktopSaved));
+      Assert.True(PwEntryMergeUtil.EqualsContentAtSecondPrecision(_entry, Find(desktopSaved, _entry)));
+      Assert.Equal(
+          Convert.ToHexString(PwEntryMergeUtil.ComputeContentDigest(_entry)),
+          Convert.ToHexString(PwEntryMergeUtil.ComputeContentDigest(Find(desktopSaved, _entry))));
+
+      // Even if a merge runs anyway, zero history entries may be added and fixed point holds
+      uint historyBefore = _entry.History.UCount;
+      _phone.MergeIn(desktopSaved, PwMergeMethod.Synchronize, null);
+      Assert.Equal(historyBefore, _entry.History.UCount);
+      Assert.True(DatabaseComparison.ContainsAllChanges(Copy(_phone), desktopSaved));
+      Assert.True(DatabaseComparison.ContainsAllChanges(desktopSaved, _phone));
+    }
+
+    /// <summary>
+    /// Executable specification for automatic deadlock recovery without manual intervention:
+    /// starts from an already-diverged vault state containing split-brain same-second edits
+    /// (D@T vs P@T), stale <c>_LAST_MODIFIED</c> values, an already-created <c>D@(T-1s)</c>
+    /// backup plus a stale duplicate <c>D@(T-2s)</c>, a cross-backup <c>P@(T-1s)</c> on Desktop,
+    /// and two distinct history items colliding at the same second <c>S</c>. Proves automatic
+    /// convergence in a single sync cycle with all unique history preserved, zero duplicates,
+    /// and zero subsequent changes across alternating Android/Desktop merges.
+    /// </summary>
+    [Fact]
+    public void Spec_AlreadyDeadlockedVault_RecoversAutomaticallyToFixedPointWithoutDuplicates()
+    {
+      DateTime baseTime = Start;
+      DateTime collidingHistorySecond = Start.AddSeconds(20);
+      DateTime tieSecond = Start.AddSeconds(40);
+
+      // Shared base entry
+      _entry.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "Base Title"));
+      _entry.Strings.Set(PwDefs.PasswordField, new ProtectedString(true, System.Text.Encoding.UTF8.GetBytes("base-pw")));
+      _entry.CustomData.Set("kp2a_order", "a,b");
+      _entry.LastModificationTime = baseTime;
+
+      PwDatabase phone = Copy(_phone);
+      PwDatabase desktop = Copy(_phone);
+
+      PwEntry phoneEntry = Find(phone, _entry);
+      PwEntry desktopEntry = Find(desktop, _entry);
+
+      // Build distinct history items colliding at the exact same second S = collidingHistorySecond
+      PwEntry histA = PwEntryMergeUtil.CreateBackupCopyAt(phoneEntry, collidingHistorySecond);
+      histA.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "Hist A at S"));
+      PwEntry histB = PwEntryMergeUtil.CreateBackupCopyAt(desktopEntry, collidingHistorySecond);
+      histB.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "Hist B at S"));
+
+      // Base backup on both sides
+      phoneEntry.CreateBackup(null);
+      desktopEntry.CreateBackup(null);
+
+      // Split-brain edits at the exact same second T with different volatile _LAST_MODIFIED values
+      phoneEntry.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "Phone Edit"));
+      phoneEntry.Strings.Set(PwDefs.PasswordField, new ProtectedString(true, System.Text.Encoding.UTF8.GetBytes("phone-secret")));
+      phoneEntry.CustomData.Set("_LAST_MODIFIED", "2026-12-26T00:00:01Z");
+      phoneEntry.LastModificationTime = tieSecond;
+
+      desktopEntry.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "Desktop Edit"));
+      desktopEntry.Strings.Set(PwDefs.PasswordField, new ProtectedString(true, System.Text.Encoding.UTF8.GetBytes("desktop-secret")));
+      desktopEntry.CustomData.Set("_LAST_MODIFIED", "2026-12-26T00:05:00Z");
+      desktopEntry.CustomData.Set("KPXC_RANDOM_SLUG", "deadbeef");
+      desktopEntry.LastModificationTime = tieSecond;
+
+      // Inject pre-existing deadlocked history state:
+      // - Phone already holds D@(T-1s), a duplicate D@(T-2s) with older _LAST_MODIFIED, and HistA@S
+      PwEntry existingDesktopBackup = PwEntryMergeUtil.CreateBackupCopyAt(desktopEntry, tieSecond.AddSeconds(-1));
+      PwEntry duplicateDesktopBackup = PwEntryMergeUtil.CreateBackupCopyAt(desktopEntry, tieSecond.AddSeconds(-2));
+      duplicateDesktopBackup.CustomData.Set("_LAST_MODIFIED", "2026-12-25T23:00:00Z");
+      phoneEntry.History.Add(histA);
+      phoneEntry.History.Add(duplicateDesktopBackup);
+      phoneEntry.History.Add(existingDesktopBackup);
+
+      // - Desktop holds P@(T-1s) (cross-backup from broken ping-pong) and HistB@S
+      PwEntry existingPhoneBackup = PwEntryMergeUtil.CreateBackupCopyAt(phoneEntry, tieSecond.AddSeconds(-1));
+      desktopEntry.History.Add(histB);
+      desktopEntry.History.Add(existingPhoneBackup);
+
+      // Expected canonical winner by kpwm-entry-digest-v1 (higher digest wins)
+      byte[] phoneDigest = PwEntryMergeUtil.ComputeContentDigest(phoneEntry);
+      byte[] desktopDigest = PwEntryMergeUtil.ComputeContentDigest(desktopEntry);
+      string expectedWinnerTitle = PwEntryMergeUtil.CompareDigestsUnsigned(desktopDigest, phoneDigest) > 0
+          ? "Desktop Edit"
+          : "Phone Edit";
+      string expectedLoserTitle = expectedWinnerTitle == "Desktop Edit" ? "Phone Edit" : "Desktop Edit";
+
+      // Round 1: Android merges Desktop -> saves; Desktop merges Android (and refreshes _LAST_MODIFIED) -> saves
+      phone.MergeIn(Copy(desktop), PwMergeMethod.Synchronize, null);
+      PwDatabase serverAfterAndroid = Copy(phone);
+
+      desktop.MergeIn(Copy(serverAfterAndroid), PwMergeMethod.Synchronize, null);
+      Find(desktop, _entry).CustomData.Set("_LAST_MODIFIED", "2026-12-26T00:10:00Z");
+      PwDatabase serverAfterDesktop = Copy(desktop);
+
+      PwEntry convergedPhone = Find(phone, _entry);
+      PwEntry convergedDesktop = Find(serverAfterDesktop, _entry);
+
+      // Both devices converged to the exact same canonical winner in 1 sync
+      Assert.Equal(expectedWinnerTitle, convergedPhone.Strings.ReadSafe(PwDefs.TitleField));
+      Assert.Equal(expectedWinnerTitle, convergedDesktop.Strings.ReadSafe(PwDefs.TitleField));
+      Assert.Equal(
+          Convert.ToHexString(PwEntryMergeUtil.ComputeContentDigest(convergedPhone)),
+          Convert.ToHexString(PwEntryMergeUtil.ComputeContentDigest(convergedDesktop)));
+
+      // All unique history versions preserved (Base Title, Hist A, Hist B, loser edit) with zero duplicate digests
+      static void AssertHistoryHealthy(PwEntry mergedEntry, string loserTitle)
+      {
+        var digests = mergedEntry.History.Select(h => Convert.ToHexString(PwEntryMergeUtil.ComputeContentDigest(h))).ToList();
+        var seconds = mergedEntry.History.Select(h => PwEntryMergeUtil.ToUtcSeconds(h.LastModificationTime)).ToList();
+
+        Assert.Equal(digests.Count, digests.Distinct().Count());
+        Assert.Equal(seconds.Count, seconds.Distinct().Count());
+        Assert.Contains(mergedEntry.History, h => h.Strings.ReadSafe(PwDefs.TitleField) == "Base Title");
+        Assert.Contains(mergedEntry.History, h => h.Strings.ReadSafe(PwDefs.TitleField) == "Hist A at S");
+        Assert.Contains(mergedEntry.History, h => h.Strings.ReadSafe(PwDefs.TitleField) == "Hist B at S");
+        Assert.Equal(1, mergedEntry.History.Count(h => h.Strings.ReadSafe(PwDefs.TitleField) == loserTitle));
+        // Duplicate D@(T-2s) and D@(T-1s) must have been collapsed to a single backup
+        Assert.Equal(1, mergedEntry.History.Count(h => h.Strings.ReadSafe(PwDefs.TitleField) == "Desktop Edit"));
+      }
+
+      AssertHistoryHealthy(convergedPhone, expectedLoserTitle);
+      AssertHistoryHealthy(convergedDesktop, expectedLoserTitle);
+
+      // Fixed point check: DatabaseComparison sees full containment in both directions
+      Assert.True(DatabaseComparison.ContainsAllChanges(serverAfterDesktop, phone));
+      Assert.True(DatabaseComparison.ContainsAllChanges(phone, serverAfterDesktop));
+
+      // Alternating subsequent merges with fresh Desktop _LAST_MODIFIED stamps produce zero changes/duplicates
+      uint stableHistoryCount = convergedPhone.History.UCount;
+      byte[] stableDigest = PwEntryMergeUtil.ComputeContentDigest(convergedPhone);
+      for (int cycle = 0; cycle < 3; ++cycle)
+      {
+        phone.MergeIn(Copy(serverAfterDesktop), PwMergeMethod.Synchronize, null);
+        Assert.Equal(stableHistoryCount, Find(phone, _entry).History.UCount);
+        Assert.Equal(Convert.ToHexString(stableDigest), Convert.ToHexString(PwEntryMergeUtil.ComputeContentDigest(Find(phone, _entry))));
+
+        desktop.MergeIn(Copy(phone), PwMergeMethod.Synchronize, null);
+        Find(desktop, _entry).CustomData.Set("_LAST_MODIFIED", $"2026-12-26T00:1{cycle + 1}:00Z");
+        serverAfterDesktop = Copy(desktop);
+        Assert.Equal(stableHistoryCount, Find(serverAfterDesktop, _entry).History.UCount);
+        Assert.True(DatabaseComparison.ContainsAllChanges(serverAfterDesktop, phone));
+        Assert.True(DatabaseComparison.ContainsAllChanges(phone, serverAfterDesktop));
+      }
+    }
   }
 }

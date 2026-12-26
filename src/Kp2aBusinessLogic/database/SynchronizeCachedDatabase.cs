@@ -17,6 +17,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using Android.App;
@@ -48,9 +49,18 @@ namespace keepass2android
     private long _syncToken;
 
     //how often we start again if another device changes the source file while we are synchronizing
-    private const int MaxRetries = 3;
+    private const int MaxRetries = 5;
+    internal const int RetryBackoffMinMs = 150;
+    internal const int RetryBackoffMaxExclusiveMs = 600;
     //a device which can't replace the file in one step makes it disappear for a moment
     private static readonly TimeSpan MissingFileRetryDelay = TimeSpan.FromSeconds(3);
+
+    // Injectable randomized backoff delay (in ms) before retrying after a remote SourceFileChangedException
+    // collision so concurrent Android + Desktop SFTP uploads break lockstep races cleanly.
+    internal Func<int> RetryBackoffDelayMsProvider { get; set; } = DefaultRetryBackoffDelayMs;
+
+    internal static int DefaultRetryBackoffDelayMs() =>
+        RandomNumberGenerator.GetInt32(RetryBackoffMinMs, RetryBackoffMaxExclusiveMs);
 
     public SynchronizeCachedDatabase(IKp2aApp app, Database database, OnOperationFinishedHandler operationFinishedHandler, IDatabaseModificationWatcher modificationWatcher)
         : base(app, operationFinishedHandler)
@@ -441,7 +451,7 @@ namespace keepass2android
             if (savedInTheMeantime)
             {
               ThrowIfInterrupted();
-              Retry(retriesLeft);
+              Retry(retriesLeft, backoffBeforeRetry: false);
             }
 
           }
@@ -585,11 +595,23 @@ namespace keepass2android
     /// <summary>
     /// Starts again after the source file or the cache was changed. Nothing was uploaded then.
     /// </summary>
-    private void Retry(int retriesLeft)
+    private void Retry(int retriesLeft, bool backoffBeforeRetry = true)
     {
       Kp2aLog.Log("Source file or cache changed during synchronization. Retries left: " + retriesLeft);
       if (retriesLeft > 0)
       {
+        if (backoffBeforeRetry)
+        {
+          ThrowIfInterrupted();
+          int delayMs = RetryBackoffDelayMsProvider != null
+              ? RetryBackoffDelayMsProvider()
+              : DefaultRetryBackoffDelayMs();
+          if (delayMs > 0)
+          {
+            Java.Lang.Thread.Sleep(delayMs);
+            ThrowIfInterrupted();
+          }
+        }
         Run(retriesLeft - 1);
         return;
       }

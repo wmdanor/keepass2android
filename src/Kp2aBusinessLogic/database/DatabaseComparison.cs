@@ -64,7 +64,7 @@ namespace keepass2android
       long ownSeconds = InSeconds(ownEntry.LastModificationTime);
       long otherSeconds = InSeconds(otherEntry.LastModificationTime);
 
-      if (otherSeconds == ownSeconds
+      if (otherSeconds >= ownSeconds
           && PwEntryMergeUtil.EqualsContentAtSecondPrecision(otherEntry, ownEntry))
         return true;
 
