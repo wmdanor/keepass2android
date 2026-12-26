@@ -88,9 +88,17 @@ if ! grep -A2 'intent.Action == Intents.CopyStringToClipboard$' "$app_dir/servic
     fail "CopyToClipboardService must not have copied secrets redelivered after the app was closed."
 fi
 
-# 2d. The workflows building or signing releases must only use actions pinned to a commit
-for workflow in .github/workflows/modern-ui.yml .github/workflows/modern-ui-sign.yml .github/workflows/release.yml; do
-    if grep -E '^[[:space:]]*(-[[:space:]]*)?uses:' "$workflow" | grep -vqE '@[0-9a-f]{40}([[:space:]]|$)'; then
+# 2d. Fork and release workflows must only use actions pinned to a commit SHA
+for workflow in \
+    .github/workflows/modern-ui.yml \
+    .github/workflows/modern-ui-sign.yml \
+    .github/workflows/modern-ui-ci.yml \
+    .github/workflows/security-audit-gate.yml \
+    .github/workflows/cross-agent-timeout.yml \
+    .github/workflows/release.yml; do
+    if [[ ! -f "$workflow" ]]; then
+        fail "Expected workflow $workflow is missing."
+    elif grep -E '^[[:space:]]*(-[[:space:]]*)?uses:' "$workflow" | grep -vqE '@[0-9a-f]{40}([[:space:]]|$)'; then
         fail "$workflow uses an action which is not pinned to a commit SHA."
     fi
 done
