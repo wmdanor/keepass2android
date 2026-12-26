@@ -50,8 +50,52 @@ namespace keepass2android
     }
 
 
+    public override System.Collections.Generic.IEnumerable<KeePassLib.Serialization.IOConnectionInfo> TargetDatabaseIocs =>
+        _db?.Ioc != null ? [_db.Ioc] : System.Array.Empty<KeePassLib.Serialization.IOConnectionInfo>();
+
+    private bool IsTargetDatabaseCurrent(IKp2aApp app) =>
+        _db != null
+        && System.Linq.Enumerable.Contains(app.OpenDatabases, _db)
+        && _parentGroup != null
+        && _db.GroupsById.TryGetValue(_parentGroup.Uuid, out PwGroup liveParent)
+        && ReferenceEquals(liveParent, _parentGroup);
+
+    public override bool RunsSaveInBackground => _db?.CanSaveInBackground == true;
+
+    public override void RunInBackgroundSave(IKp2aApp app)
+    {
+      if (!IsTargetDatabaseCurrent(app))
+      {
+        Finish(false, "Cannot save changes. Database was closed or reloaded.");
+        return;
+      }
+
+      if (!_db.CanWrite)
+      {
+        Finish(false, "Cannot save changes. File is read-only!");
+        return;
+      }
+
+      if (_parentGroup.FindEntry(_entry.Uuid, false) == null)
+      {
+        _parentGroup.AddEntry(_entry, true);
+      }
+
+      _db.EntriesById[_entry.Uuid] = _entry;
+      _db.Elements.Add(_entry);
+
+      app.ScheduleBackgroundSave(_db);
+      Finish(true);
+    }
+
     public override void Run()
     {
+      if (!IsTargetDatabaseCurrent(_app))
+      {
+        Finish(false, "Cannot save changes. Database was closed or reloaded.");
+        return;
+      }
+
       StatusLogger.UpdateMessage(UiStringKey.AddingEntry);
 
       //make sure we're not adding the entry if it was added before.
@@ -109,7 +153,7 @@ namespace keepass2android
         {
           StatusLogger.UpdateMessage(UiStringKey.UndoingChanges);
           //TODO test fail
-          _entry.ParentGroup.Entries.Remove(_entry);
+          _entry.ParentGroup?.Entries.Remove(_entry);
         }
 
         base.Run();

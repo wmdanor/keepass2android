@@ -220,8 +220,50 @@ namespace keepass2android
     }
 
 
+    public override System.Collections.Generic.IEnumerable<KeePassLib.Serialization.IOConnectionInfo> TargetDatabaseIocs =>
+        Db?.Ioc != null ? [Db.Ioc] : System.Array.Empty<KeePassLib.Serialization.IOConnectionInfo>();
+
+    public override bool RunsSaveInBackground => Db?.CanSaveInBackground == true;
+
+    public override void RunInBackgroundSave(IKp2aApp app)
+    {
+      if (Db == null || !System.Linq.Enumerable.Contains(app.OpenDatabases, Db))
+      {
+        Finish(false, "Cannot save changes. Database was closed or reloaded.");
+        return;
+      }
+
+      if (!Db.CanWrite)
+      {
+        Finish(false, "Cannot save changes. File is read-only!");
+        return;
+      }
+
+      List<PwGroup> touchedGroups = new List<PwGroup>();
+      List<PwGroup> permanentlyDeletedGroups = new List<PwGroup>();
+      PerformDelete(touchedGroups, permanentlyDeletedGroups);
+
+      foreach (var g in touchedGroups)
+        App.DirtyGroups.Add(g);
+      foreach (var g in permanentlyDeletedGroups)
+      {
+        App.DirtyGroups.Remove(g);
+        Db.GroupsById.Remove(g.Uuid);
+        Db.Elements.Remove(g);
+      }
+
+      app.ScheduleBackgroundSave(Db, ShowDatabaseIocInStatus);
+      Finish(true);
+    }
+
     public override void Run()
     {
+      if (Db == null || !System.Linq.Enumerable.Contains(App.OpenDatabases, Db))
+      {
+        Finish(false, "Cannot save changes. Database was closed or reloaded.");
+        return;
+      }
+
       StatusLogger.UpdateMessage(StatusMessage);
 
       List<PwGroup> touchedGroups = new List<PwGroup>();

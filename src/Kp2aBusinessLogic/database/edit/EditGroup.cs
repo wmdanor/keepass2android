@@ -51,8 +51,65 @@ namespace keepass2android
     }
 
 
+    private Database ResolveTargetDatabase(IKp2aApp app)
+    {
+      if (Group == null)
+        return null;
+
+      Database db = app.TryFindDatabaseForElement(Group);
+      if (db == null)
+        return null;
+
+      if (!db.GroupsById.TryGetValue(Group.Uuid, out PwGroup liveGroup) || !ReferenceEquals(liveGroup, Group))
+        return null;
+
+      return db;
+    }
+
+    public override System.Collections.Generic.IEnumerable<KeePassLib.Serialization.IOConnectionInfo> TargetDatabaseIocs
+    {
+      get
+      {
+        Database db = ResolveTargetDatabase(_app);
+        return db?.Ioc != null ? [db.Ioc] : System.Array.Empty<KeePassLib.Serialization.IOConnectionInfo>();
+      }
+    }
+
+    public override bool RunsSaveInBackground => ResolveTargetDatabase(_app)?.CanSaveInBackground == true;
+
+    public override void RunInBackgroundSave(IKp2aApp app)
+    {
+      Database db = ResolveTargetDatabase(app);
+      if (db == null)
+      {
+        Finish(false, "Cannot save changes. Database was closed or reloaded.");
+        return;
+      }
+
+      if (!db.CanWrite)
+      {
+        Finish(false, "Cannot save changes. File is read-only!");
+        return;
+      }
+
+      Group.Name = _name;
+      Group.IconId = _iconId;
+      Group.CustomIconUuid = _customIconId;
+      Group.Touch(true);
+
+      app.ScheduleBackgroundSave(db);
+      Finish(true);
+    }
+
     public override void Run()
     {
+      Database db = ResolveTargetDatabase(_app);
+      if (db == null)
+      {
+        Finish(false, "Cannot save changes. Database was closed or reloaded.");
+        return;
+      }
+
       // modify group:
       Group.Name = _name;
       Group.IconId = _iconId;
@@ -60,7 +117,7 @@ namespace keepass2android
       Group.Touch(true);
 
       // Commit to disk
-      SaveDb save = new SaveDb(_app, Db, operationFinishedHandler);
+      SaveDb save = new SaveDb(_app, db, operationFinishedHandler);
       save.SetStatusLogger(StatusLogger);
       save.Run();
     }
@@ -82,9 +139,10 @@ namespace keepass2android
         if (Success)
         {
           // Mark parent group dirty
-          _editGroup.App.DirtyGroups.Add(_editGroup.Group.ParentGroup);
+          if (_editGroup.Group.ParentGroup != null)
+            _editGroup.App.DirtyGroups.Add(_editGroup.Group.ParentGroup);
         }
-        else
+        else if (_editGroup.Db?.CanWrite == true)
         {
           _editGroup._app.Lock(false, false);
         }

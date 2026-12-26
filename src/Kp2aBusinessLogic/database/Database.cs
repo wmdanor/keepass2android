@@ -64,18 +64,29 @@ namespace keepass2android
 
     readonly IKp2aApp _app;
 
+    private readonly object _syncStateLock = new object();
+    private long _syncGeneration;
+    private long _activeSyncGeneration;
+
     /// <summary>
     /// Time when this database was last loaded/synchronized
     /// </summary>
     private DateTime lastSyncTime_ = DateTime.MaxValue;
     public DateTime LastSyncTime
     {
-      get => lastSyncTime_;
+      get
+      {
+        lock (_syncStateLock)
+          return lastSyncTime_;
+      }
       set
       {
-        lastSyncTime_ = value;
-        SynchronizationPending = false;
-        SynchronizationRunning = false;
+        lock (_syncStateLock)
+        {
+          lastSyncTime_ = value;
+          SynchronizationPending = false;
+          _activeSyncGeneration = 0;
+        }
       }
     }
 
@@ -87,7 +98,73 @@ namespace keepass2android
     /// <summary>
     /// True while a synchronization is running
     /// </summary>
-    public bool SynchronizationRunning { get; set; } = false;
+    public bool SynchronizationRunning
+    {
+      get
+      {
+        lock (_syncStateLock)
+          return _activeSyncGeneration != 0;
+      }
+      set
+      {
+        lock (_syncStateLock)
+        {
+          if (value)
+          {
+            if (_activeSyncGeneration == 0)
+              _activeSyncGeneration = ++_syncGeneration;
+          }
+          else
+          {
+            _activeSyncGeneration = 0;
+          }
+        }
+      }
+    }
+
+    /// <summary>
+    /// Marks a synchronization run as active and returns its unique ownership token so an
+    /// interrupted earlier sync cannot clear <see cref="SynchronizationRunning"/> for a newer sync.
+    /// </summary>
+    public long BeginSynchronization()
+    {
+      lock (_syncStateLock)
+      {
+        _activeSyncGeneration = ++_syncGeneration;
+        return _activeSyncGeneration;
+      }
+    }
+
+    /// <summary>
+    /// Clears <see cref="SynchronizationRunning"/> only if <paramref name="generation"/> is still
+    /// the active synchronization token.
+    /// </summary>
+    public void EndSynchronization(long generation)
+    {
+      if (generation == 0)
+        return;
+
+      lock (_syncStateLock)
+      {
+        if (_activeSyncGeneration == generation)
+          _activeSyncGeneration = 0;
+      }
+    }
+
+    /// <summary>
+    /// Records a successful sync timestamp and clears <see cref="SynchronizationRunning"/> only if
+    /// <paramref name="generation"/> is still the active synchronization token.
+    /// </summary>
+    public void CompleteSynchronization(long generation, DateTime syncTime)
+    {
+      lock (_syncStateLock)
+      {
+        lastSyncTime_ = syncTime;
+        SynchronizationPending = false;
+        if (_activeSyncGeneration == generation)
+          _activeSyncGeneration = 0;
+      }
+    }
 
     public Database(IDrawableFactory drawableFactory, IKp2aApp app)
     {
@@ -142,6 +219,11 @@ namespace keepass2android
     /// Indicates whether it is possible to make changes to this database
     /// </summary>
     public bool CanWrite { get; set; }
+
+    /// <summary>
+    /// True when this database can be saved in the background (excludes seed-based hardware keys).
+    /// </summary>
+    public bool CanSaveInBackground => KpDatabase?.CanSaveInBackground == true;
 
     public IDatabaseFormat DatabaseFormat
     {
@@ -305,6 +387,70 @@ namespace keepass2android
       }
       _hasTotpEntries = null;
 
+    }
+
+    /// <summary>
+    /// Creates an isolated Database snapshot whose underlying PwDatabase is cloned for background
+    /// encryption and writing without racing with subsequent UI edits.
+    /// </summary>
+    public Database CreateSaveSnapshot()
+    {
+      PwDatabase kpSnapshot = KpDatabase.CreateSaveSnapshot();
+      return new Database(DrawableFactory, _app)
+      {
+        KpDatabase = kpSnapshot,
+        Root = kpSnapshot.RootGroup,
+        DatabaseFormat = DatabaseFormat,
+        LastFileVersion = LastFileVersion,
+        CanWrite = CanWrite,
+        OtherVersion = OtherVersion?.Clone() ?? new OtherVersionState()
+      };
+    }
+
+    /// <summary>
+    /// Releases cloned object graphs held by a temporary save snapshot.
+    /// </summary>
+    public void CloseSnapshot()
+    {
+      KpDatabase?.Close();
+    }
+
+    /// <summary>
+    /// Copies the on-disk hash and fast file version produced by a completed snapshot save back onto this database.
+    /// </summary>
+    public void ApplySavedStateFrom(Database snapshot)
+    {
+      if (snapshot?.KpDatabase == null || KpDatabase == null)
+        return;
+
+      if (snapshot.KpDatabase.HashOfFileOnDisk != null)
+      {
+        byte[] hashCopy = (byte[])snapshot.KpDatabase.HashOfFileOnDisk.Clone();
+        KpDatabase.HashOfFileOnDisk = hashCopy;
+        KpDatabase.HashOfLastIO = (byte[])hashCopy.Clone();
+      }
+      if (snapshot.LastFileVersion != null)
+      {
+        LastFileVersion = snapshot.LastFileVersion;
+      }
+    }
+
+    /// <summary>
+    /// Updates a queued snapshot's expected on-disk hash/version after an earlier background save
+    /// wrote to the same target file, preventing false conflict detection on coalesced saves.
+    /// </summary>
+    public void ApplyLastWrittenFileState(byte[] hashOfFileOnDisk, string lastFileVersion)
+    {
+      if (KpDatabase != null && hashOfFileOnDisk != null)
+      {
+        byte[] hashCopy = (byte[])hashOfFileOnDisk.Clone();
+        KpDatabase.HashOfFileOnDisk = hashCopy;
+        KpDatabase.HashOfLastIO = (byte[])hashCopy.Clone();
+      }
+      if (lastFileVersion != null)
+      {
+        LastFileVersion = lastFileVersion;
+      }
     }
 
     public bool HasTotpEntries

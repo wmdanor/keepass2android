@@ -1098,59 +1098,73 @@ namespace keepass2android
       if (!ValidateBeforeSaving())
         return;
 
-      PwEntry initialEntry = State.EntryInDatabase.CloneDeep();
+      PwEntry initialEntry;
+      PwEntry newEntry;
 
-      PwEntry newEntry = State.EntryInDatabase;
-
-      //Clone history and re-assign:
-      newEntry.History = newEntry.History.CloneDeep();
-
-      //Based on KeePass Desktop
-      bool bCreateBackup = (!State.IsNew);
-      if (bCreateBackup) newEntry.CreateBackup(null);
-
-      if (State.SelectedIcon)
+      App.Kp2a.DatabasesBackgroundModificationLock.EnterReadLock();
+      try
       {
-        newEntry.IconId = State.SelectedIconId;
-        newEntry.CustomIconUuid = State.SelectedCustomIconId;
-      } //else the State.EntryInDatabase.Icon
+        lock (App.Kp2a.LiveDatabaseEditLock)
+        {
+          initialEntry = State.EntryInDatabase.CloneDeep();
 
-      UpdateEntryFromUi(newEntry);
-      newEntry.Binaries = State.Entry.Binaries;
-      newEntry.Expires = State.Entry.Expires;
-      if (newEntry.Expires)
-      {
-        newEntry.ExpiryTime = State.Entry.ExpiryTime;
+          newEntry = State.EntryInDatabase;
+
+          //Clone history and re-assign:
+          newEntry.History = newEntry.History.CloneDeep();
+
+          //Based on KeePass Desktop
+          bool bCreateBackup = (!State.IsNew);
+          if (bCreateBackup) newEntry.CreateBackup(null);
+
+          if (State.SelectedIcon)
+          {
+            newEntry.IconId = State.SelectedIconId;
+            newEntry.CustomIconUuid = State.SelectedCustomIconId;
+          } //else the State.EntryInDatabase.Icon
+
+          UpdateEntryFromUi(newEntry);
+          newEntry.Binaries = State.Entry.Binaries;
+          newEntry.Expires = State.Entry.Expires;
+          if (newEntry.Expires)
+          {
+            newEntry.ExpiryTime = State.Entry.ExpiryTime;
+          }
+
+          State.EditMode.PrepareForSaving(newEntry);
+
+
+          newEntry.Touch(true, false); // Touch *after* backup
+
+          StrUtil.NormalizeNewLines(newEntry.Strings, true);
+
+          bool bUndoBackup = false;
+          PwCompareOptions cmpOpt = (PwCompareOptions.NullEmptyEquivStd |
+                                      PwCompareOptions.IgnoreTimes);
+          if (bCreateBackup) cmpOpt |= PwCompareOptions.IgnoreLastBackup;
+          if (newEntry.EqualsEntry(initialEntry, cmpOpt, MemProtCmpMode.CustomOnly))
+          {
+            // No modifications at all => restore last mod time and undo backup
+            newEntry.LastModificationTime = initialEntry.LastModificationTime;
+            bUndoBackup = bCreateBackup;
+          }
+          else if (bCreateBackup)
+          {
+            // If only history items have been modified (deleted) => undo
+            // backup, but without restoring the last mod time
+            PwCompareOptions cmpOptNh = (cmpOpt | PwCompareOptions.IgnoreHistory);
+            if (newEntry.EqualsEntry(initialEntry, cmpOptNh, MemProtCmpMode.CustomOnly))
+              bUndoBackup = true;
+          }
+          if (bUndoBackup) newEntry.History.RemoveAt(newEntry.History.UCount - 1);
+
+          newEntry.MaintainBackups(db.KpDatabase);
+        }
       }
-
-      State.EditMode.PrepareForSaving(newEntry);
-
-
-      newEntry.Touch(true, false); // Touch *after* backup
-
-      StrUtil.NormalizeNewLines(newEntry.Strings, true);
-
-      bool bUndoBackup = false;
-      PwCompareOptions cmpOpt = (PwCompareOptions.NullEmptyEquivStd |
-                                  PwCompareOptions.IgnoreTimes);
-      if (bCreateBackup) cmpOpt |= PwCompareOptions.IgnoreLastBackup;
-      if (newEntry.EqualsEntry(initialEntry, cmpOpt, MemProtCmpMode.CustomOnly))
+      finally
       {
-        // No modifications at all => restore last mod time and undo backup
-        newEntry.LastModificationTime = initialEntry.LastModificationTime;
-        bUndoBackup = bCreateBackup;
+        App.Kp2a.DatabasesBackgroundModificationLock.ExitReadLock();
       }
-      else if (bCreateBackup)
-      {
-        // If only history items have been modified (deleted) => undo
-        // backup, but without restoring the last mod time
-        PwCompareOptions cmpOptNh = (cmpOpt | PwCompareOptions.IgnoreHistory);
-        if (newEntry.EqualsEntry(initialEntry, cmpOptNh, MemProtCmpMode.CustomOnly))
-          bUndoBackup = true;
-      }
-      if (bUndoBackup) newEntry.History.RemoveAt(newEntry.History.UCount - 1);
-
-      newEntry.MaintainBackups(db.KpDatabase);
 
       //if ( newEntry.Strings.ReadSafe (PwDefs.TitleField).Equals(State.Entry.Strings.ReadSafe (PwDefs.TitleField)) ) {
       //	SetResult(KeePass.EXIT_REFRESH);

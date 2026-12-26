@@ -672,6 +672,84 @@ namespace KeePassLib
       m_bModified = false;
     }
 
+    /// <summary>
+    /// True when this database can be saved on a background worker thread without UI interaction.
+    /// Seed-based keys (such as ChallengeXCKey) hold mutable challenge state and require an active
+    /// Activity for OnActivityResult, so they must use the blocking save path.
+    /// </summary>
+    public bool CanSaveInBackground =>
+        m_pwUserKey != null && !m_pwUserKey.ContainsType(typeof(ISeedBasedUserKey));
+
+    /// <summary>
+    /// Creates an isolated, consistent snapshot of the database suitable for background serialization
+    /// while the live database continues to be read and edited on the UI thread. Immutable payload
+    /// containers (ProtectedString, ProtectedBinary) and non-seed-based CompositeKeys are shared by reference.
+    /// </summary>
+    public PwDatabase CreateSaveSnapshot()
+    {
+      PwDatabase snapshot = new PwDatabase();
+
+      snapshot.m_pgRootGroup = m_pgRootGroup?.CloneDeep();
+      snapshot.m_vDeletedObjects = m_vDeletedObjects.CloneDeep();
+
+      snapshot.m_uuidDataCipher = m_uuidDataCipher;
+      snapshot.m_caCompression = m_caCompression;
+      snapshot.m_kdfParams = m_kdfParams != null
+          ? KdfParameters.DeserializeExt(KdfParameters.SerializeExt(m_kdfParams))
+          : KdfPool.GetDefaultParameters();
+
+      snapshot.m_pwUserKey = m_pwUserKey;
+      snapshot.m_memProtConfig = m_memProtConfig != null ? m_memProtConfig.CloneDeep() : new MemoryProtectionConfig();
+
+      snapshot.m_vCustomIcons = new List<PwCustomIcon>(m_vCustomIcons.Count);
+      foreach (PwCustomIcon icon in m_vCustomIcons)
+        snapshot.m_vCustomIcons.Add(icon.Clone());
+      snapshot.m_bUINeedsIconUpdate = m_bUINeedsIconUpdate;
+
+      snapshot.m_dtSettingsChanged = m_dtSettingsChanged;
+      snapshot.m_strName = m_strName;
+      snapshot.m_dtNameChanged = m_dtNameChanged;
+      snapshot.m_strDesc = m_strDesc;
+      snapshot.m_dtDescChanged = m_dtDescChanged;
+      snapshot.m_strDefaultUserName = m_strDefaultUserName;
+      snapshot.m_dtDefaultUserChanged = m_dtDefaultUserChanged;
+      snapshot.m_uMntncHistoryDays = m_uMntncHistoryDays;
+      snapshot.m_clr = m_clr;
+
+      snapshot.m_dtKeyLastChanged = m_dtKeyLastChanged;
+      snapshot.m_lKeyChangeRecDays = m_lKeyChangeRecDays;
+      snapshot.m_lKeyChangeForceDays = m_lKeyChangeForceDays;
+      snapshot.m_bKeyChangeForceOnce = m_bKeyChangeForceOnce;
+
+      snapshot.m_ioSource = m_ioSource != null ? m_ioSource.CloneDeep() : new IOConnectionInfo();
+      snapshot.m_bDatabaseOpened = m_bDatabaseOpened;
+      snapshot.m_bModified = m_bModified;
+
+      snapshot.m_pwLastSelectedGroup = m_pwLastSelectedGroup;
+      snapshot.m_pwLastTopVisibleGroup = m_pwLastTopVisibleGroup;
+
+      snapshot.m_bUseRecycleBin = m_bUseRecycleBin;
+      snapshot.m_pwRecycleBin = m_pwRecycleBin;
+      snapshot.m_dtRecycleBinChanged = m_dtRecycleBinChanged;
+      snapshot.m_pwEntryTemplatesGroup = m_pwEntryTemplatesGroup;
+      snapshot.m_dtEntryTemplatesChanged = m_dtEntryTemplatesChanged;
+
+      snapshot.m_nHistoryMaxItems = m_nHistoryMaxItems;
+      snapshot.m_lHistoryMaxSize = m_lHistoryMaxSize;
+
+      snapshot.m_dCustomData = m_dCustomData != null ? m_dCustomData.CloneDeep() : new StringDictionaryEx(true);
+      snapshot.m_dPublicCustomData = m_dPublicCustomData != null ? (VariantDictionary)m_dPublicCustomData.Clone() : new VariantDictionary();
+
+      snapshot.m_pbHashOfFileOnDisk = m_pbHashOfFileOnDisk != null ? (byte[])m_pbHashOfFileOnDisk.Clone() : null;
+      snapshot.m_pbHashOfLastIO = m_pbHashOfLastIO != null ? (byte[])m_pbHashOfLastIO.Clone() : null;
+
+      snapshot.m_bUseFileTransactions = m_bUseFileTransactions;
+      snapshot.m_bUseFileLocks = m_bUseFileLocks;
+      snapshot.m_strDetachBins = m_strDetachBins;
+
+      return snapshot;
+    }
+
 
     /// <summary>
     /// Closes the currently opened database. No confirmation message is shown
@@ -799,25 +877,79 @@ namespace KeePassLib
           const PwCompareOptions cmpOpt = (PwCompareOptions.IgnoreParentGroup |
                     PwCompareOptions.IgnoreLastAccess | PwCompareOptions.IgnoreHistory |
                     PwCompareOptions.NullEmptyEquivStd);
-          bool bEquals = peLocal.EqualsEntry(pe, cmpOpt, MemProtCmpMode.None);
-
-          bool bOrgBackup = !bEquals;
-          if (mm != PwMergeMethod.OverwriteExisting)
-            bOrgBackup &= (TimeUtil.CompareLastMod(pe, peLocal, true) > 0);
-          bOrgBackup &= !pe.HasBackupOfData(peLocal, false, true);
-          if (bOrgBackup) peLocal.CreateBackup(null); // Maintain at end
-
-          bool bSrcBackup = !bEquals && (mm != PwMergeMethod.OverwriteExisting);
-          bSrcBackup &= (TimeUtil.CompareLastMod(peLocal, pe, true) > 0);
-          bSrcBackup &= !peLocal.HasBackupOfData(pe, false, true);
-          if (bSrcBackup) pe.CreateBackup(null); // Maintain at end
 
           if (mm == PwMergeMethod.OverwriteExisting)
-            peLocal.AssignProperties(pe, false, false, false);
-          else if ((mm == PwMergeMethod.OverwriteIfNewer) ||
-                    (mm == PwMergeMethod.Synchronize))
           {
-            peLocal.AssignProperties(pe, true, false, false);
+            bool bEquals = peLocal.EqualsEntry(pe, cmpOpt, MemProtCmpMode.None);
+            bool bOrgBackup = !bEquals && !PwEntryMergeUtil.HasBackupWithContent(pe, peLocal, requireSameSecond: true);
+            if (bOrgBackup)
+            {
+              DateTime backupTime = PwEntryMergeUtil.FindDistinctBackupTime(
+                  peLocal.LastModificationTime, peLocal.History, pe.History, allowExactSecond: true);
+              peLocal.History.Add(PwEntryMergeUtil.CreateBackupCopyAt(peLocal, backupTime)); // Maintain at end
+            }
+            peLocal.AssignProperties(pe, false, false, false);
+          }
+          else
+          {
+            int modCmpSec = PwEntryMergeUtil.CompareUtcSeconds(pe.LastModificationTime, peLocal.LastModificationTime, true);
+            bool bContentEquals = PwEntryMergeUtil.EqualsContentAtSecondPrecision(peLocal, pe);
+
+            if (modCmpSec > 0)
+            {
+              if (!bContentEquals && !PwEntryMergeUtil.HasBackupWithContent(pe, peLocal, requireSameSecond: true, allowEarlierSecond: true))
+              {
+                DateTime backupTime = PwEntryMergeUtil.FindDistinctBackupTime(
+                    peLocal.LastModificationTime, peLocal.History, pe.History, allowExactSecond: true);
+                peLocal.History.Add(PwEntryMergeUtil.CreateBackupCopyAt(peLocal, backupTime)); // Maintain at end
+              }
+
+              if ((mm == PwMergeMethod.OverwriteIfNewer) || (mm == PwMergeMethod.Synchronize))
+                peLocal.AssignProperties(pe, false, false, false);
+            }
+            else if (modCmpSec < 0)
+            {
+              if (!bContentEquals && !PwEntryMergeUtil.HasBackupWithContent(peLocal, pe, requireSameSecond: true, allowEarlierSecond: true))
+              {
+                DateTime backupTime = PwEntryMergeUtil.FindDistinctBackupTime(
+                    pe.LastModificationTime, peLocal.History, pe.History, allowExactSecond: true);
+                peLocal.History.Add(PwEntryMergeUtil.CreateBackupCopyAt(pe, backupTime)); // Maintain at end
+              }
+            }
+            else if (!bContentEquals)
+            {
+              // Same UTC second with differing content (KDBX4 has 1-second timestamp precision).
+              // Break the tie deterministically by canonical content digest so both merge directions
+              // converge to the same winner, and preserve the losing version in History at a distinct second.
+              byte[] localDigest = PwEntryMergeUtil.ComputeContentDigest(peLocal);
+              byte[] srcDigest = PwEntryMergeUtil.ComputeContentDigest(pe);
+              bool srcWins = false;
+              if ((mm == PwMergeMethod.OverwriteIfNewer) || (mm == PwMergeMethod.Synchronize))
+              {
+                srcWins = PwEntryMergeUtil.CompareDigestsUnsigned(srcDigest, localDigest) > 0;
+              }
+
+              DateTime backupTime = PwEntryMergeUtil.FindDistinctBackupTime(
+                  peLocal.LastModificationTime, peLocal.History, pe.History, allowExactSecond: false);
+
+              if (srcWins)
+              {
+                if (!PwEntryMergeUtil.HasBackupWithContentDigest(pe, localDigest)
+                    && !PwEntryMergeUtil.HasBackupWithContentDigest(peLocal, localDigest))
+                {
+                  peLocal.History.Add(PwEntryMergeUtil.CreateBackupCopyAt(peLocal, backupTime)); // Maintain at end
+                }
+                peLocal.AssignProperties(pe, false, false, false);
+              }
+              else
+              {
+                if (!PwEntryMergeUtil.HasBackupWithContentDigest(peLocal, srcDigest)
+                    && !PwEntryMergeUtil.HasBackupWithContentDigest(pe, srcDigest))
+                {
+                  peLocal.History.Add(PwEntryMergeUtil.CreateBackupCopyAt(pe, backupTime)); // Maintain at end
+                }
+              }
+            }
           }
           // else if(mm == PwMergeMethod.KeepExisting) ...
 
@@ -1548,53 +1680,96 @@ namespace KeePassLib
         PwMergeMethod mm)
     {
       if (!pe.Uuid.Equals(peSource.Uuid)) { Debug.Assert(false); return; }
-
-      if (pe.History.UCount == peSource.History.UCount)
-      {
-        bool bEqual = true;
-        for (uint uEnum = 0; uEnum < pe.History.UCount; ++uEnum)
-        {
-          if (pe.History.GetAt(uEnum).LastModificationTime !=
-              peSource.History.GetAt(uEnum).LastModificationTime)
-          {
-            bEqual = false;
-            break;
-          }
-        }
-
-        if (bEqual) return;
-      }
-
+      if ((pe.History.UCount == 0) && (peSource.History.UCount == 0)) return;
       if ((m_slStatus != null) && !m_slStatus.ContinueWork()) return;
 
-      IDictionary<DateTime, PwEntry> dict =
-#if KeePassLibSD
-				new SortedList<DateTime, PwEntry>();
-#else
-          new SortedDictionary<DateTime, PwEntry>();
-#endif
-      foreach (PwEntry peOrg in pe.History)
+      // Phase 1: Deduplicate history items with identical canonical content digest
+      // (self-healing previously created T-1s/T duplicate conflict backups), keeping
+      // the newer whole-UTC-second timestamp for each unique content digest.
+      var uniqueByDigest = new Dictionary<string, (PwEntry Entry, byte[] Digest, long Sec, bool FromSource)>(StringComparer.Ordinal);
+
+      void ConsiderHistoryItem(PwEntry candidate, bool fromSource)
       {
-        dict[peOrg.LastModificationTime] = peOrg;
+        byte[] digest = PwEntryMergeUtil.ComputeContentDigest(candidate);
+        string digestKey = Convert.ToHexString(digest);
+        long sec = PwEntryMergeUtil.ToUtcSeconds(candidate.LastModificationTime);
+
+        if (uniqueByDigest.TryGetValue(digestKey, out var existing))
+        {
+          bool replace = (sec > existing.Sec)
+              || ((sec == existing.Sec) && fromSource && !existing.FromSource && (mm == PwMergeMethod.OverwriteExisting));
+          if (!replace)
+            return;
+        }
+
+        PwEntry owned = fromSource ? candidate.CloneDeep() : candidate;
+        if (owned.History.UCount > 0)
+          owned.History.Clear();
+        uniqueByDigest[digestKey] = (owned, digest, sec, fromSource);
       }
 
+      foreach (PwEntry peOrg in pe.History)
+        ConsiderHistoryItem(peOrg, fromSource: false);
       foreach (PwEntry peSrc in peSource.History)
+        ConsiderHistoryItem(peSrc, fromSource: true);
+
+      // Phase 2: Preserve every distinct content digest even if two items share the
+      // same whole UTC second S. The highest-digest item claims S; any lower-digest
+      // colliding items shift deterministically to earlier free whole UTC seconds.
+      var placedBySec = new SortedDictionary<long, (PwEntry Entry, byte[] Digest)>();
+      var displaced = new List<(PwEntry Entry, byte[] Digest, long OriginalSec)>();
+
+      foreach (var item in uniqueByDigest.Values)
       {
-        DateTime dt = peSrc.LastModificationTime;
-        if (dict.ContainsKey(dt))
+        if (!placedBySec.TryGetValue(item.Sec, out var incumbent))
         {
-          if (mm == PwMergeMethod.OverwriteExisting)
-            dict[dt] = peSrc.CloneDeep();
+          placedBySec[item.Sec] = (item.Entry, item.Digest);
+          continue;
         }
-        else dict[dt] = peSrc.CloneDeep();
+
+        if (PwEntryMergeUtil.CompareDigestsUnsigned(item.Digest, incumbent.Digest) > 0)
+        {
+          displaced.Add((incumbent.Entry, incumbent.Digest, item.Sec));
+          placedBySec[item.Sec] = (item.Entry, item.Digest);
+        }
+        else
+        {
+          displaced.Add((item.Entry, item.Digest, item.Sec));
+        }
+      }
+
+      if (displaced.Count > 0)
+      {
+        displaced.Sort((x, y) =>
+        {
+          int secCmp = y.OriginalSec.CompareTo(x.OriginalSec);
+          return secCmp != 0 ? secCmp : PwEntryMergeUtil.CompareDigestsUnsigned(y.Digest, x.Digest);
+        });
+
+        var occupiedSeconds = new HashSet<long>(placedBySec.Keys);
+        foreach (var item in displaced)
+        {
+          DateTime distinctTime = PwEntryMergeUtil.FindDistinctBackupTime(
+              item.Entry.LastModificationTime, occupiedSeconds, allowExactSecond: false);
+          long placedSec = PwEntryMergeUtil.ToUtcSeconds(distinctTime);
+          while (occupiedSeconds.Contains(placedSec) && distinctTime < DateTime.MaxValue.AddSeconds(-1))
+          {
+            distinctTime = distinctTime.AddSeconds(1);
+            placedSec = PwEntryMergeUtil.ToUtcSeconds(distinctTime);
+          }
+
+          item.Entry.LastModificationTime = distinctTime;
+          occupiedSeconds.Add(placedSec);
+          placedBySec[placedSec] = (item.Entry, item.Digest);
+        }
       }
 
       pe.History.Clear();
-      foreach (KeyValuePair<DateTime, PwEntry> kvpCur in dict)
+      foreach (var kvpCur in placedBySec)
       {
-        Debug.Assert(kvpCur.Value.Uuid.Equals(pe.Uuid));
-        Debug.Assert(kvpCur.Value.History.UCount == 0);
-        pe.History.Add(kvpCur.Value);
+        Debug.Assert(kvpCur.Value.Entry.Uuid.Equals(pe.Uuid));
+        Debug.Assert(kvpCur.Value.Entry.History.UCount == 0);
+        pe.History.Add(kvpCur.Value.Entry);
       }
     }
 

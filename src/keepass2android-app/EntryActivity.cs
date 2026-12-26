@@ -133,22 +133,63 @@ namespace keepass2android
       }
     }
 
+    private byte[] _renderedEntryDigest;
+    private bool _recreateRequested;
+
+    private static byte[] ComputeDisplayedEntryDigest(PwEntry entry)
+    {
+      App.Kp2a.DatabasesBackgroundModificationLock.EnterReadLock();
+      try
+      {
+        return PwEntryMergeUtil.ComputeRenderFingerprint(entry);
+      }
+      finally
+      {
+        App.Kp2a.DatabasesBackgroundModificationLock.ExitReadLock();
+      }
+    }
+
     private void OnDataUpdated()
     {
-      if (Entry == null)
+      if (_recreateRequested || IsFinishing || IsDestroyed)
+        return;
+
+      var db = App.Kp2a.CurrentDb;
+      if (db == null || Entry == null)
       {
         return;
       }
 
       var entryUId = Entry.Uuid;
-      if (!App.Kp2a.CurrentDb.EntriesById.ContainsKey(entryUId))
+      if (!db.EntriesById.TryGetValue(entryUId, out var currentEntry) || currentEntry == null)
       {
         Finish();
         return;
       }
-      var newEntry = App.Kp2a.CurrentDb.EntriesById[entryUId];
-      if (!newEntry.EqualsEntry(Entry, PwCompareOptions.None, MemProtCmpMode.Full))
+
+      PwEntry targetEntry = currentEntry;
+      bool instanceReplaced;
+      if (_historyIndex >= 0)
       {
+        if (_historyIndex >= currentEntry.History.UCount)
+        {
+          Finish();
+          return;
+        }
+        targetEntry = currentEntry.History.GetAt((uint)_historyIndex);
+        instanceReplaced = !ReferenceEquals(currentEntry, _historyParentEntry);
+      }
+      else
+      {
+        instanceReplaced = !ReferenceEquals(currentEntry, Entry);
+      }
+
+      byte[] currentDigest = ComputeDisplayedEntryDigest(targetEntry);
+      if (instanceReplaced
+          || _renderedEntryDigest == null
+          || !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(_renderedEntryDigest, currentDigest))
+      {
+        _recreateRequested = true;
         Recreate();
       }
 
@@ -550,10 +591,22 @@ namespace keepass2android
           && prefs.GetBoolean(GetString(Resource.String.TanExpiresOnUse_key), Resources.GetBoolean(Resource.Boolean.TanExpiresOnUse_default))
           && ((Entry.Expires == false) || Entry.ExpiryTime > DateTime.Now))
       {
-        PwEntry backupEntry = Entry.CloneDeep();
-        Entry.ExpiryTime = DateTime.Now;
-        Entry.Expires = true;
-        Entry.Touch(true);
+        PwEntry backupEntry;
+        App.Kp2a.DatabasesBackgroundModificationLock.EnterReadLock();
+        try
+        {
+          lock (App.Kp2a.LiveDatabaseEditLock)
+          {
+            backupEntry = Entry.CloneDeep();
+            Entry.ExpiryTime = DateTime.Now;
+            Entry.Expires = true;
+            Entry.Touch(true);
+          }
+        }
+        finally
+        {
+          App.Kp2a.DatabasesBackgroundModificationLock.ExitReadLock();
+        }
         RequiresRefresh();
         UpdateEntry update = new UpdateEntry(App.Kp2a, backupEntry, Entry, null);
         BlockingOperationStarter pt = new BlockingOperationStarter(App.Kp2a, update);
@@ -1050,6 +1103,7 @@ namespace keepass2android
 
     protected void FillData()
     {
+      _renderedEntryDigest = ComputeDisplayedEntryDigest(Entry);
       _protectedTextViews = new List<ProtectedTextviewGroup>();
       ImageView iv = (ImageView)FindViewById(Resource.Id.icon);
       if (iv != null)
@@ -1191,6 +1245,7 @@ namespace keepass2android
 
     protected override void OnDestroy()
     {
+      _renderedEntryDigest = null;
       NotifyPluginsOnClose();
       if (_pluginActionReceiver != null)
         UnregisterReceiver(_pluginActionReceiver);
@@ -1623,24 +1678,35 @@ namespace keepass2android
 
     public void AddUrlToEntry(string url, Action<IEntryActivityHost> finishAction)
     {
-      PwEntry initialEntry = Entry.CloneDeep();
-
-      PwEntry newEntry = Entry;
-      newEntry.History = newEntry.History.CloneDeep();
-      newEntry.CreateBackup(null);
-
-      newEntry.Touch(true, false); // Touch *after* backup
-
-      //if there is no URL in the entry, set that field. If it's already in use, use an additional (not existing) field
-      if (!url.StartsWith(KeePass.AndroidAppScheme) && String.IsNullOrEmpty(newEntry.Strings.ReadSafe(PwDefs.UrlField)))
+      PwEntry initialEntry;
+      PwEntry newEntry;
+      App.Kp2a.DatabasesBackgroundModificationLock.EnterReadLock();
+      try
       {
-        newEntry.Strings.Set(PwDefs.UrlField, new ProtectedString(false, url));
+        lock (App.Kp2a.LiveDatabaseEditLock)
+        {
+          initialEntry = Entry.CloneDeep();
+
+          newEntry = Entry;
+          newEntry.History = newEntry.History.CloneDeep();
+          newEntry.CreateBackup(null);
+
+          newEntry.Touch(true, false); // Touch *after* backup
+
+          //if there is no URL in the entry, set that field. If it's already in use, use an additional (not existing) field
+          if (!url.StartsWith(KeePass.AndroidAppScheme) && String.IsNullOrEmpty(newEntry.Strings.ReadSafe(PwDefs.UrlField)))
+          {
+            newEntry.Strings.Set(PwDefs.UrlField, new ProtectedString(false, url));
+          }
+          else
+          {
+            Util.SetNextFreeUrlField(newEntry, url);
+          }
+        }
       }
-      else
+      finally
       {
-        Util.SetNextFreeUrlField(newEntry, url);
-
-
+        App.Kp2a.DatabasesBackgroundModificationLock.ExitReadLock();
       }
 
       //save the entry:
@@ -1680,14 +1746,27 @@ namespace keepass2android
         return;
       }
 
-      PwEntry initialEntry = Entry.CloneDeep();
+      PwEntry initialEntry;
+      PwEntry newEntry;
+      App.Kp2a.DatabasesBackgroundModificationLock.EnterReadLock();
+      try
+      {
+        lock (App.Kp2a.LiveDatabaseEditLock)
+        {
+          initialEntry = Entry.CloneDeep();
 
-      PwEntry newEntry = Entry;
-      newEntry.History = newEntry.History.CloneDeep();
-      newEntry.CreateBackup(null);
+          newEntry = Entry;
+          newEntry.History = newEntry.History.CloneDeep();
+          newEntry.CreateBackup(null);
 
-      newEntry.Touch(true, false); // Touch *after* backup
-      newEntry.Binaries.Set(name, new ProtectedBinary(false, data));
+          newEntry.Touch(true, false); // Touch *after* backup
+          newEntry.Binaries.Set(name, new ProtectedBinary(false, data));
+        }
+      }
+      finally
+      {
+        App.Kp2a.DatabasesBackgroundModificationLock.ExitReadLock();
+      }
 
       ActionOnOperationFinished closeOrShowError = new ActionInContextInstanceOnOperationFinished(ContextInstanceId, App.Kp2a, (success, message, context) =>
       {

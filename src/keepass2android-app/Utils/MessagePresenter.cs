@@ -30,10 +30,14 @@ namespace keepass2android.Utils
     public string Text { get; set; }
     public MessageSeverity Severity { get; set; }
     public bool ShowOnSubsequentScreens { get; set; } = true;
+    public string ActionText { get; set; }
+    public Action Action { get; set; }
   }
   public interface IMessagePresenter
   {
     void ShowMessage(Message message);
+
+    void ClearPendingMessages();
 
     List<Message> PendingMessages
     {
@@ -47,6 +51,11 @@ namespace keepass2android.Utils
     public void ShowMessage(Message message)
     {
       PendingMessages.Add(message);
+    }
+
+    public void ClearPendingMessages()
+    {
+      PendingMessages.Clear();
     }
 
     public List<Message> PendingMessages
@@ -65,6 +74,10 @@ namespace keepass2android.Utils
       {
         Toast.MakeText(App.Context, message.Text, ToastLength.Long).Show();
       });
+    }
+
+    public void ClearPendingMessages()
+    {
     }
 
     public List<Message> PendingMessages => new();
@@ -114,6 +127,24 @@ namespace keepass2android.Utils
       ShowSnackbarNow(message);
       nextSnackbarShowTime = DateTime.Now.Add(chainingTime);
 
+    }
+
+    public void ClearPendingMessages()
+    {
+      queuedMessages.Clear();
+      lastMessage = default;
+      if (snackbar != null)
+      {
+        try
+        {
+          snackbar.Dismiss();
+        }
+        catch (Exception e)
+        {
+          Kp2aLog.LogUnexpectedError(e);
+        }
+        snackbar = null;
+      }
     }
 
     public List<Message> PendingMessages

@@ -55,6 +55,17 @@ namespace keepass2android
     /// The version for which the user entered a password, None after canceling, or null if they were not asked yet
     /// </summary>
     public UnreadableVersion? Answered { get; set; }
+
+    public OtherVersionState Clone()
+    {
+      return new OtherVersionState
+      {
+        MasterKey = MasterKey,
+        IsMasterKeyEntered = IsMasterKeyEntered,
+        Unreadable = Unreadable,
+        Answered = Answered
+      };
+    }
   }
 
   public enum UnreadableVersion

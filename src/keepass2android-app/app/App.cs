@@ -172,6 +172,7 @@ namespace keepass2android
       _lastUserVerificationElapsedMs = null;
       keepass2android.modern.Core.PasswordHealthEvaluator.ClearCache();
       keepass2android.modern.OtherPasswordDialog.Dismiss();
+      UiThreadHandler.Post(() => MessagePresenter.ClearPendingMessages());
       if (OpenDatabases.Any())
       {
         if (QuickUnlockEnabled && allowQuickUnlock &&
@@ -185,6 +186,21 @@ namespace keepass2android
             LastOpenedEntry = null;
             if (!lockWasTriggeredByTimeout)
               LastViewedElementFullIdForRestore = null;
+            // Dismiss any visible prompt dialog so it cannot appear over QuickUnlock,
+            // keeping the pending question to re-show once unlocked.
+            YesNoCancelQuestion? quickLockQuestion;
+            lock (_openDatabasesLock)
+            {
+              quickLockQuestion = _currentlyPendingYesNoCancelQuestion;
+            }
+            if (quickLockQuestion != null)
+            {
+              UiThreadHandler.Post(() =>
+              {
+                quickLockQuestion.DismissDialogOnly();
+                _isShowingUserInputDialog = false;
+              });
+            }
             BroadcastDatabaseAction(LocaleManager.LocalizedAppContext, Strings.ActionLockDatabase);
           }
           else
@@ -198,22 +214,54 @@ namespace keepass2android
 
           BroadcastDatabaseAction(LocaleManager.LocalizedAppContext, Strings.ActionCloseDatabase);
 
-          // Couldn't quick-lock, so unload database(s) instead
-          _openAttempts.Clear();
-          _openDatabases.Clear();
+          Database[] closingDatabases;
+          List<YesNoCancelQuestion> questionsToCancel = new List<YesNoCancelQuestion>();
+          lock (_openDatabasesLock)
+          {
+            closingDatabases = _openDatabases.ToArray();
+            // Couldn't quick-lock, so unload database(s) instead
+            _openAttempts.Clear();
+            _openDatabases.Clear();
 
-          _currentDatabase = null;
+            _currentDatabase = null;
+
+            // Atomically drain all pending/queued user prompts together with _openDatabases so
+            // AskYesNoCancel can never race past Full Lock and strand a background save or retain
+            // a decrypted snapshot across lock.
+            if (_currentlyPendingYesNoCancelQuestion != null)
+            {
+              questionsToCancel.Add(_currentlyPendingYesNoCancelQuestion);
+              _currentlyPendingYesNoCancelQuestion = null;
+            }
+            while (_queuedYesNoCancelQuestions.Count > 0)
+            {
+              questionsToCancel.Add(_queuedYesNoCancelQuestions.Dequeue());
+            }
+          }
+
+          // Notify save coordinator after clearing OpenDatabases so any pending/in-flight
+          // background save finishes writing cleanly to storage (or KeepUnmergedCopy) without
+          // blocking the lock screen or showing conflict prompts.
+          foreach (Database closingDb in closingDatabases)
+          {
+            if (closingDb?.Ioc != null)
+              _saveCoordinator?.OnDatabaseClosed(closingDb.Ioc, CreateSaveSnapshotSafe, closingDb);
+          }
+
           LastOpenedEntry = null;
           LastViewedElementFullIdForRestore = null;
           QuickLocked = false;
 
-          if (_currentlyPendingYesNoCancelQuestion is { } question)
+          if (questionsToCancel.Count > 0)
           {
-            _currentlyPendingYesNoCancelQuestion = null;
             UiThreadHandler.Post(() =>
             {
-              OnUserInputDialogClose();
-              question.Cancel();
+              _isShowingUserInputDialog = false;
+              ShowAllActiveProgressDialogs();
+              foreach (var question in questionsToCancel)
+              {
+                question.Cancel();
+              }
             });
           }
 
@@ -256,7 +304,7 @@ namespace keepass2android
 
     public Database LoadDatabase(IOConnectionInfo ioConnectionInfo, MemoryStream memoryStream,
         CompositeKey compositeKey, IKp2aStatusLogger statusLogger, IDatabaseFormat databaseFormat, bool makeCurrent,
-        IDatabaseModificationWatcher modificationWatcher)
+        IDatabaseModificationWatcher modificationWatcher, bool replaceOnly = false)
     {
 
 
@@ -282,7 +330,10 @@ namespace keepass2android
         throw new Java.Lang.InterruptedException();
       }
 
-      _openAttempts.Add(ioConnectionInfo);
+      lock (_openDatabasesLock)
+      {
+        _openAttempts.Add(ioConnectionInfo);
+      }
       var newDb = new Database(new DrawableFactory(), this);
       newDb.LoadData(this, ioConnectionInfo, memoryStream, compositeKey, statusLogger, databaseFormat);
 
@@ -290,31 +341,35 @@ namespace keepass2android
 
       try
       {
-
-
-
-        if ((_currentDatabase == null) || makeCurrent) _currentDatabase = newDb;
-
-        bool replacedOpenDatabase = false;
-        for (int i = 0; i < _openDatabases.Count; i++)
+        lock (_openDatabasesLock)
         {
-          if (_openDatabases[i].Ioc.IsSameFileAs(ioConnectionInfo))
+          bool replacedOpenDatabase = false;
+          for (int i = 0; i < _openDatabases.Count; i++)
           {
-            if (_currentDatabase == _openDatabases[i])
+            if (_openDatabases[i].Ioc.IsSameFileAs(ioConnectionInfo))
             {
-              _currentDatabase = newDb;
+              if (_currentDatabase == _openDatabases[i] || makeCurrent)
+              {
+                _currentDatabase = newDb;
+              }
+
+              replacedOpenDatabase = true;
+              _openDatabases[i] = newDb;
+
+              break;
+            }
+          }
+
+          if (!replacedOpenDatabase)
+          {
+            if (replaceOnly)
+            {
+              throw new InvalidOperationException("The database was closed while it was loaded again.");
             }
 
-            replacedOpenDatabase = true;
-            _openDatabases[i] = newDb;
-
-            break;
+            if ((_currentDatabase == null) || makeCurrent) _currentDatabase = newDb;
+            _openDatabases.Add(newDb);
           }
-        }
-
-        if (!replacedOpenDatabase)
-        {
-          _openDatabases.Add(newDb);
         }
       }
       finally
@@ -368,6 +423,11 @@ namespace keepass2android
             .Commit();
       }
 
+      if (!replaceOnly && !(GetFileStorage(ioConnectionInfo) is CachingFileStorage))
+      {
+        MergeUnmergedCopiesForNonCachedDatabase(newDb, GetFileStorage(ioConnectionInfo));
+      }
+
       TimeoutHelper.ResumingApp();
 
       UpdateOngoingNotification();
@@ -379,23 +439,36 @@ namespace keepass2android
 
     public void CloseDatabase(Database db)
     {
+      bool shouldLockAll = false;
+      lock (_openDatabasesLock)
+      {
+        if (!_openDatabases.Contains(db))
+          throw new Exception("Cannot close database which is not open!");
+        if (_openDatabases.Count == 1)
+        {
+          shouldLockAll = true;
+        }
+        else
+        {
+          if (LastOpenedEntry != null && db.EntriesById.ContainsKey(LastOpenedEntry.Uuid))
+          {
+            LastOpenedEntry = null;
+          }
 
-      if (!_openDatabases.Contains(db))
-        throw new Exception("Cannot close database which is not open!");
-      if (_openDatabases.Count == 1)
+          _openDatabases.Remove(db);
+          if (_currentDatabase == db)
+            _currentDatabase = _openDatabases.First();
+        }
+      }
+
+      if (shouldLockAll)
       {
         Lock(false);
         return;
       }
 
-      if (LastOpenedEntry != null && db.EntriesById.ContainsKey(LastOpenedEntry.Uuid))
-      {
-        LastOpenedEntry = null;
-      }
-
-      _openDatabases.Remove(db);
-      if (_currentDatabase == db)
-        _currentDatabase = _openDatabases.First();
+      if (db?.Ioc != null)
+        _saveCoordinator?.OnDatabaseClosed(db.Ioc, CreateSaveSnapshotSafe, db);
 
       UpdateOngoingNotification();
       //TODO broadcast event so affected activities can close/update? 
@@ -487,6 +560,7 @@ namespace keepass2android
     public FileDbHelper FileDbHelper;
     private List<IFileStorage> _fileStorages;
 
+    private readonly object _openDatabasesLock = new object();
     private readonly List<IOConnectionInfo> _openAttempts = new List<IOConnectionInfo>(); //stores which files have been attempted to open. Used to avoid that we repeatedly try to load files which failed to load.
     private readonly List<Database> _openDatabases = new List<Database>();
 
@@ -497,7 +571,10 @@ namespace keepass2android
     {
       get
       {
-        return _openDatabases;
+        lock (_openDatabasesLock)
+        {
+          return _openDatabases.ToArray();
+        }
       }
     }
 
@@ -509,18 +586,24 @@ namespace keepass2android
 
     public void RegisterOpenAttempt(IOConnectionInfo ioc)
     {
-      _openAttempts.Add(ioc);
+      lock (_openDatabasesLock)
+      {
+        _openAttempts.Add(ioc);
+      }
     }
 
 
     public bool AttemptedToOpenBefore(IOConnectionInfo ioc)
     {
-      foreach (var attemptedIoc in _openAttempts)
+      lock (_openDatabasesLock)
       {
-        if (attemptedIoc.IsSameFileAs(ioc))
-          return true;
+        foreach (var attemptedIoc in _openAttempts)
+        {
+          if (attemptedIoc.IsSameFileAs(ioc))
+            return true;
+        }
+        return false;
       }
-      return false;
     }
 
 
@@ -554,12 +637,21 @@ namespace keepass2android
 
     public Database CurrentDb
     {
-      get { return _currentDatabase; }
+      get
+      {
+        lock (_openDatabasesLock)
+        {
+          return _currentDatabase;
+        }
+      }
       set
       {
-        if (!OpenDatabases.Contains(value))
-          throw new Exception("Cannot set database as current. Not in list of opened databases!");
-        _currentDatabase = value;
+        lock (_openDatabasesLock)
+        {
+          if (!_openDatabases.Contains(value))
+            throw new Exception("Cannot set database as current. Not in list of opened databases!");
+          _currentDatabase = value;
+        }
       }
     }
 
@@ -611,6 +703,7 @@ namespace keepass2android
     private bool _isShowingUserInputDialog = false;
     private IMessagePresenter? _messagePresenter;
     private YesNoCancelQuestion? _currentlyPendingYesNoCancelQuestion = null;
+    private readonly Queue<YesNoCancelQuestion> _queuedYesNoCancelQuestions = new Queue<YesNoCancelQuestion>();
     private Context? _activeContext;
 
     private void AskForReload(Activity activity, Action<bool> actionOnResult)
@@ -726,6 +819,7 @@ namespace keepass2android
     class YesNoCancelQuestion
     {
       private AlertDialog? _dialog;
+      private int _resolved;
       public UiStringKey TitleKey { get; set; }
       public UiStringKey MessageKey { get; set; }
       public UiStringKey YesString { get; set; }
@@ -736,24 +830,44 @@ namespace keepass2android
       public EventHandler DismissHandler { get; set; }
       public string MessageSuffix { get; set; }
 
-      /// <summary>Closes the question without an answer, so that nothing keeps the database after locking</summary>
-      public void Cancel()
+      /// <summary>Hides any visible dialog without cancelling the question (e.g. on QuickLock).</summary>
+      public void DismissDialogOnly()
       {
+        var dialog = _dialog;
+        if (dialog == null)
+          return;
+        _dialog = null;
         try
         {
-          _dialog?.Dismiss();
+          dialog.Dismiss();
         }
         catch (Exception e)
         {
           Kp2aLog.LogUnexpectedError(e);
         }
+      }
+
+      /// <summary>Closes the question without an answer, so that nothing keeps the database after locking</summary>
+      public void Cancel()
+      {
+        if (System.Threading.Interlocked.Exchange(ref _resolved, 1) != 0)
+          return;
+        DismissDialogOnly();
         CancelHandler?.Invoke(this, null);
       }
 
-      public bool TryShow(IKp2aApp app, Action onUserInputDialogClose, Action onUserInputDialogShow)
+      public bool TryShow(IKp2aApp app, Action onUserInputDialogClose, Action onUserInputDialogShow, Action onShowFailed)
       {
-        //while the app is locked, it waits until the activity behind the lock screen is active again
-        if (app.ActiveContext is Activity activity && !App.Kp2a.QuickLocked)
+        if (System.Threading.Volatile.Read(ref _resolved) != 0)
+          return true;
+
+        // While the app is locked or transitioning away from a finishing/destroyed activity, wait
+        // until an unlocked foreground activity is active again so no dialog appears on the lock screen.
+        if (app.ActiveContext is Activity { IsFinishing: false, IsDestroyed: false } activity
+            && App.Kp2a.DatabaseIsUnlocked
+            && !App.Kp2a.QuickLocked
+            && activity is not PasswordActivity
+            && activity is not QuickUnlock)
         {
           if (_dialog is { IsShowing: true })
           {
@@ -778,8 +892,11 @@ namespace keepass2android
           // and to show progress dialog after yesNoCancel dialog is closed
           EventHandler<DialogClickEventArgs> yesHandlerWithShow = (sender, args) =>
           {
+            if (System.Threading.Interlocked.Exchange(ref _resolved, 1) != 0)
+              return;
+            _dialog = null;
             onUserInputDialogClose();
-            YesHandler.Invoke(sender, args);
+            YesHandler?.Invoke(sender, args);
           };
           string yesText = app.GetResourceString(YesString);
           builder.SetPositiveButton(yesText, yesHandlerWithShow);
@@ -788,6 +905,9 @@ namespace keepass2android
           {
             EventHandler<DialogClickEventArgs> noHandlerWithShow = (sender, args) =>
             {
+              if (System.Threading.Interlocked.Exchange(ref _resolved, 1) != 0)
+                return;
+              _dialog = null;
               onUserInputDialogClose();
               NoHandler.Invoke(sender, args);
             };
@@ -801,6 +921,9 @@ namespace keepass2android
           {
             EventHandler<DialogClickEventArgs> cancelHandlerWithShow = (sender, args) =>
             {
+              if (System.Threading.Interlocked.Exchange(ref _resolved, 1) != 0)
+                return;
+              _dialog = null;
               onUserInputDialogClose();
               CancelHandler.Invoke(sender, args);
             };
@@ -815,8 +938,14 @@ namespace keepass2android
           {
             _dialog.SetOnDismissListener(new Util.DismissListener(() =>
             {
+              if (_dialog == null)
+                return;
+              if (System.Threading.Interlocked.Exchange(ref _resolved, 1) != 0)
+                return;
+              var dismissedDialog = _dialog;
+              _dialog = null;
               onUserInputDialogClose();
-              DismissHandler(_dialog, EventArgs.Empty);
+              DismissHandler(dismissedDialog, EventArgs.Empty);
             }));
           }
           else
@@ -833,6 +962,9 @@ namespace keepass2android
           catch (Exception e)
           {
             Kp2aLog.LogUnexpectedError(e);
+            _dialog = null;
+            onShowFailed();
+            return false;
           }
 
 
@@ -871,7 +1003,7 @@ namespace keepass2android
       {
         throw new Java.Lang.InterruptedException();
       }
-      _currentlyPendingYesNoCancelQuestion = new YesNoCancelQuestion()
+      var question = new YesNoCancelQuestion()
       {
         TitleKey = titleKey,
         MessageKey = messageKey,
@@ -884,11 +1016,62 @@ namespace keepass2android
         MessageSuffix = messageSuffix
       };
 
-      UiThreadHandler.Post(() =>
+      bool shouldCancelImmediately;
+      bool shouldShowNow = false;
+      lock (_openDatabasesLock)
       {
-        _currentlyPendingYesNoCancelQuestion?.TryShow(this, OnUserInputDialogClose, OnUserInputDialogShow);
-      });
+        if (!_openDatabases.Any())
+        {
+          // Vault is already full-locked: cancel immediately instead of storing a prompt that
+          // TryShow will never display while locked (avoiding deadlock & secret retention).
+          shouldCancelImmediately = true;
+        }
+        else
+        {
+          shouldCancelImmediately = false;
+          if (_currentlyPendingYesNoCancelQuestion == null)
+          {
+            _currentlyPendingYesNoCancelQuestion = question;
+            shouldShowNow = true;
+          }
+          else
+          {
+            // Queue concurrent prompts instead of overwriting an active prompt (e.g. a background
+            // SaveDb conflict prompt waiting on user confirmation).
+            _queuedYesNoCancelQuestions.Enqueue(question);
+          }
+        }
+      }
 
+      if (shouldCancelImmediately)
+      {
+        question.Cancel();
+        return;
+      }
+
+      if (shouldShowNow)
+      {
+        UiThreadHandler.Post(TryShowCurrentPendingQuestion);
+      }
+
+    }
+
+    private void TryShowCurrentPendingQuestion()
+    {
+      YesNoCancelQuestion? question;
+      lock (_openDatabasesLock)
+      {
+        question = _currentlyPendingYesNoCancelQuestion;
+      }
+
+      if (question == null)
+        return;
+
+      question.TryShow(
+          this,
+          () => OnUserInputDialogClose(question),
+          OnUserInputDialogShow,
+          OnUserInputDialogShowFailed);
     }
 
     /// <summary>
@@ -924,15 +1107,43 @@ namespace keepass2android
       HideAllActiveProgressDialogs();
     }
 
+    private void OnUserInputDialogShowFailed()
+    {
+      _isShowingUserInputDialog = false;
+      ShowAllActiveProgressDialogs();
+    }
+
     /// <summary>
     /// Show previously hidden progress dialogs after user interaction with dialog finished
     /// </summary>
-    private void OnUserInputDialogClose()
+    private void OnUserInputDialogClose(YesNoCancelQuestion? completedQuestion = null)
     {
       _isShowingUserInputDialog = false;
-      _currentlyPendingYesNoCancelQuestion = null;
+      bool hasNextQuestion = false;
+      lock (_openDatabasesLock)
+      {
+        if (completedQuestion == null || ReferenceEquals(_currentlyPendingYesNoCancelQuestion, completedQuestion))
+        {
+          if (_openDatabases.Any() && _queuedYesNoCancelQuestions.Count > 0)
+          {
+            _currentlyPendingYesNoCancelQuestion = _queuedYesNoCancelQuestions.Dequeue();
+            hasNextQuestion = true;
+          }
+          else
+          {
+            _currentlyPendingYesNoCancelQuestion = null;
+          }
+        }
+      }
 
-      ShowAllActiveProgressDialogs();
+      if (hasNextQuestion)
+      {
+        UiThreadHandler.Post(TryShowCurrentPendingQuestion);
+      }
+      else
+      {
+        ShowAllActiveProgressDialogs();
+      }
     }
 
     public Handler UiThreadHandler
@@ -1265,9 +1476,11 @@ namespace keepass2android
 
     internal void OnTerminate()
     {
-
-      _openDatabases.Clear();
-      _currentDatabase = null;
+      lock (_openDatabasesLock)
+      {
+        _openDatabases.Clear();
+        _currentDatabase = null;
+      }
 
       if (FileDbHelper != null && FileDbHelper.IsOpen())
       {
@@ -1357,9 +1570,12 @@ namespace keepass2android
     public Database CreateNewDatabase(bool makeCurrent)
     {
       Database newDatabase = new Database(new DrawableFactory(), this);
-      if ((_currentDatabase == null) || makeCurrent)
-        _currentDatabase = newDatabase;
-      _openDatabases.Add(newDatabase);
+      lock (_openDatabasesLock)
+      {
+        if ((_currentDatabase == null) || makeCurrent)
+          _currentDatabase = newDatabase;
+        _openDatabases.Add(newDatabase);
+      }
       return newDatabase;
     }
 
@@ -1529,7 +1745,9 @@ namespace keepass2android
       get
       {
         var prefs = PreferenceManager.GetDefaultSharedPreferences(LocaleManager.LocalizedAppContext);
-        return prefs.GetBoolean(LocaleManager.LocalizedAppContext.GetString(Resource.String.SyncOfflineCacheInBackground_key), false);
+        return SyncPreferencesPolicy.ReadSyncInBackground(
+            prefs.GetBoolean,
+            LocaleManager.LocalizedAppContext.GetString(Resource.String.SyncOfflineCacheInBackground_key));
       }
       set
       {
@@ -1541,11 +1759,456 @@ namespace keepass2android
       }
     }
 
+    private readonly object _backgroundSyncServiceLock = new object();
+    private bool _backgroundSyncStartPending;
+    private bool _backgroundSyncStopRequested;
+    private BackgroundSyncService? _runningBackgroundSyncService;
+
     public void StartBackgroundSyncService()
     {
-      Intent intent = new Intent(App.Context, typeof(BackgroundSyncService));
-      intent.SetAction(BackgroundSyncService.ActionStart);
-      App.Context.StartService(intent);
+      lock (_backgroundSyncServiceLock)
+      {
+        _backgroundSyncStopRequested = false;
+        if (_backgroundSyncStartPending || _runningBackgroundSyncService != null)
+          return;
+        _backgroundSyncStartPending = true;
+      }
+
+      try
+      {
+        Intent intent = new Intent(App.Context, typeof(BackgroundSyncService));
+        intent.SetAction(BackgroundSyncService.ActionStart);
+        ContextCompat.StartForegroundService(App.Context, intent);
+      }
+      catch (Exception e)
+      {
+        lock (_backgroundSyncServiceLock)
+        {
+          _backgroundSyncStartPending = false;
+          _backgroundSyncStopRequested = false;
+        }
+        Kp2aLog.LogUnexpectedError(e);
+      }
+    }
+
+    public void StopBackgroundSyncServiceIfIdle()
+    {
+      RequestStopBackgroundSyncService(onlyIfIdle: true);
+    }
+
+    internal void RequestStopBackgroundSyncService(bool onlyIfIdle)
+    {
+      if (onlyIfIdle && (OperationRunner.Instance.HasActiveWork || HasActiveBackgroundSaves))
+        return;
+
+      bool shouldCallStopService;
+      lock (_backgroundSyncServiceLock)
+      {
+        if (_backgroundSyncStartPending)
+        {
+          // Wait until OnStartCommand finishes StartForeground() before stopping, otherwise
+          // Android can terminate the app with ForegroundServiceDidNotStartInTimeException.
+          _backgroundSyncStopRequested = true;
+          return;
+        }
+        shouldCallStopService = _runningBackgroundSyncService != null || _activeContext is BackgroundSyncService;
+      }
+
+      if (shouldCallStopService)
+      {
+        try
+        {
+          App.Context.StopService(new Intent(App.Context, typeof(BackgroundSyncService)));
+        }
+        catch (Exception e)
+        {
+          Kp2aLog.LogUnexpectedError(e);
+        }
+      }
+    }
+
+    internal bool OnBackgroundSyncServiceForegroundStarted(BackgroundSyncService service)
+    {
+      bool shouldStop;
+      lock (_backgroundSyncServiceLock)
+      {
+        _backgroundSyncStartPending = false;
+        bool stopRequested = _backgroundSyncStopRequested;
+        _backgroundSyncStopRequested = false;
+        shouldStop = stopRequested || (!OperationRunner.Instance.HasActiveWork && !HasActiveBackgroundSaves);
+        _runningBackgroundSyncService = shouldStop ? null : service;
+      }
+      return shouldStop;
+    }
+
+    internal void OnBackgroundSyncServiceStartFailed()
+    {
+      lock (_backgroundSyncServiceLock)
+      {
+        _backgroundSyncStartPending = false;
+        _backgroundSyncStopRequested = false;
+      }
+    }
+
+    internal void OnBackgroundSyncServiceStopped(BackgroundSyncService service)
+    {
+      lock (_backgroundSyncServiceLock)
+      {
+        if (ReferenceEquals(_runningBackgroundSyncService, service))
+          _runningBackgroundSyncService = null;
+      }
+    }
+
+    private readonly object _saveCoordinatorInitLock = new object();
+    private BackgroundSaveCoordinator? _saveCoordinator;
+
+    public BackgroundSaveCoordinator SaveCoordinator
+    {
+      get
+      {
+        if (_saveCoordinator != null)
+          return _saveCoordinator;
+
+        lock (_saveCoordinatorInitLock)
+        {
+          if (_saveCoordinator == null)
+          {
+            var coordinator = new BackgroundSaveCoordinator(
+                ExecuteBackgroundSave,
+                snapshot => snapshot.CloseSnapshot(),
+                (snapshot, hash, fileVersion) => snapshot.ApplyLastWrittenFileState(hash, fileVersion),
+                CreateSaveSnapshotSafe,
+                PreserveSnapshotOnLockFailure);
+            coordinator.StatusChanged += (_, _) =>
+                keepass2android.modern.ModernSyncStatusTracker.NotifySaveStateChanged();
+            coordinator.SaveFailed += OnBackgroundSaveFailed;
+            coordinator.SubsequentSyncRequested += StartSyncAfterBackgroundSave;
+            coordinator.ActiveSavesChanged += OnActiveBackgroundSavesChanged;
+            _saveCoordinator = coordinator;
+          }
+          return _saveCoordinator;
+        }
+      }
+    }
+
+    private CachingFileStorage GetUnmergedCopyStorage()
+    {
+      return new CachingFileStorage(new LocalFileStorage(this), LocaleManager.LocalizedAppContext, this);
+    }
+
+    private bool PreserveSnapshotOnLockFailure(Database snapshot)
+    {
+      if (snapshot?.Ioc == null || snapshot.KpDatabase == null || snapshot.DatabaseFormat == null)
+        return false;
+
+      try
+      {
+        GetUnmergedCopyStorage().KeepUnmergedCopy(
+            snapshot.Ioc,
+            stream => snapshot.DatabaseFormat.Save(snapshot.KpDatabase, stream));
+        Kp2aLog.Log("Saved encrypted unmerged copy after post-lock save failure.");
+        return true;
+      }
+      catch (Exception ex)
+      {
+        Kp2aLog.LogUnexpectedError(ex);
+        return false;
+      }
+    }
+
+    private void MergeUnmergedCopiesForNonCachedDatabase(Database db, IFileStorage fileStorage)
+    {
+      if (db?.Ioc == null)
+        return;
+
+      string[] copies;
+      try
+      {
+        copies = GetUnmergedCopyStorage().GetUnmergedCopies(db.Ioc);
+      }
+      catch (Exception ex)
+      {
+        Kp2aLog.LogUnexpectedError(ex);
+        return;
+      }
+
+      if (copies.Length == 0)
+        return;
+
+      var mergedPaths = new List<string>();
+      DatabasesBackgroundModificationLock.EnterWriteLock();
+      try
+      {
+        foreach (string path in copies)
+        {
+          try
+          {
+            db.MergeOtherVersion(new MemoryStream(File.ReadAllBytes(path)), true);
+            mergedPaths.Add(path);
+          }
+          catch (Exception ex)
+          {
+            Kp2aLog.Log("Could not open the unmerged copy: " + ex.Message);
+            db.OtherVersion.Unreadable = UnreadableVersion.UnmergedCopy;
+          }
+        }
+        if (mergedPaths.Count > 0)
+          db.UpdateGlobals();
+      }
+      finally
+      {
+        DatabasesBackgroundModificationLock.ExitWriteLock();
+      }
+
+      if (mergedPaths.Count == 0)
+        return;
+
+      MarkAllGroupsAsDirty();
+
+      if (!db.CanWrite)
+      {
+        OnBackgroundSaveFailed(db, "Cannot save recovered changes. File is read-only!");
+        return;
+      }
+
+      try
+      {
+        // Guard against overwriting an external change made after the file was opened/preloaded.
+        byte[] expectedHash = db.KpDatabase.HashOfFileOnDisk;
+        if (expectedHash != null)
+        {
+          byte[] remoteBytes;
+          using (Stream remoteStream = fileStorage.OpenFileForRead(db.Ioc))
+          using (var ms = new MemoryStream())
+          {
+            remoteStream.CopyTo(ms);
+            remoteBytes = ms.ToArray();
+          }
+          if (!System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                  System.Security.Cryptography.SHA256.HashData(remoteBytes), expectedHash))
+          {
+            DatabasesBackgroundModificationLock.EnterWriteLock();
+            try
+            {
+              db.MergeOtherVersion(new MemoryStream(remoteBytes));
+              db.UpdateGlobals();
+            }
+            finally
+            {
+              DatabasesBackgroundModificationLock.ExitWriteLock();
+            }
+            MarkAllGroupsAsDirty();
+          }
+        }
+
+        db.SaveData(fileStorage);
+        db.LastFileVersion = fileStorage.GetCurrentFileVersionFast(db.Ioc);
+        MarkExternalSaveSucceeded(db);
+        foreach (string path in mergedPaths)
+        {
+          File.Delete(path);
+        }
+        db.OtherVersion.Answered = null;
+      }
+      catch (Exception ex)
+      {
+        Kp2aLog.LogUnexpectedError(ex);
+        OnBackgroundSaveFailed(db, Util.GetErrorMessage(ex));
+      }
+    }
+
+    public bool HasActiveBackgroundSaves => _saveCoordinator?.HasActiveSaves == true;
+
+    public bool HasPendingOrFailedSave(IOConnectionInfo ioc)
+    {
+      return _saveCoordinator?.HasPendingOrFailedSave(ioc) == true;
+    }
+
+    private Database CreateSaveSnapshotSafe(Database db)
+    {
+      DatabasesBackgroundModificationLock.EnterReadLock();
+      try
+      {
+        lock (LiveDatabaseEditLock)
+        {
+          return db.CreateSaveSnapshot();
+        }
+      }
+      finally
+      {
+        DatabasesBackgroundModificationLock.ExitReadLock();
+      }
+    }
+
+    public void ScheduleBackgroundSave(Database db, bool showDatabaseIocInStatus = false)
+    {
+      if (db == null || !db.CanSaveInBackground)
+        return;
+
+      SaveCoordinator.EnqueueSave(db, showDatabaseIocInStatus);
+    }
+
+    public void RetryBackgroundSave(Database db)
+    {
+      if (db == null || !DatabaseIsUnlocked || QuickLocked || !OpenDatabases.Contains(db))
+        return;
+
+      var saveStatus = SaveCoordinator.GetStatus(db.Ioc);
+      if (saveStatus.ChangesLost && !saveStatus.HasFailedSave)
+        return;
+
+      if (!db.CanSaveInBackground)
+      {
+        var save = new SaveDb(this, db, new ActionOnOperationFinished(this, (ok, msg, ctx) =>
+        {
+          if (ok)
+            MarkExternalSaveSucceeded(db);
+          else
+            OnOperationFinishedHandler.DisplayMessage(ctx, msg, true);
+        }));
+        OperationRunner.Instance.Run(this, save, runBlocking: true);
+        return;
+      }
+
+      SaveCoordinator.RetrySave(db, CreateSaveSnapshotSafe);
+    }
+
+    public void WaitForPendingSaves(IOConnectionInfo ioc = null, bool interruptible = false)
+    {
+      if (_saveCoordinator == null)
+        return;
+
+      _saveCoordinator.WaitForPendingSaves(
+          ioc,
+          timeout: null,
+          isInterrupted: interruptible ? () => Java.Lang.Thread.Interrupted() : null,
+          onInterrupted: interruptible ? () => throw new Java.Lang.InterruptedException() : null);
+    }
+
+    public void MarkExternalSaveSucceeded(Database db)
+    {
+      if (_saveCoordinator == null || db == null)
+        return;
+
+      _saveCoordinator.MarkExternalSaveSucceeded(db, db.KpDatabase?.HashOfFileOnDisk, db.LastFileVersion);
+    }
+
+    private BackgroundSaveResult ExecuteBackgroundSave(BackgroundSaveRequest req)
+    {
+      using var done = new ManualResetEventSlim(false);
+      bool success = false;
+      string? errorMessage = null;
+
+      var saveDb = new SaveDb(this, req.Snapshot, req.LiveDatabase, new ActionOnOperationFinished(this,
+          (ok, message, _) =>
+          {
+            success = ok;
+            errorMessage = message;
+            done.Set();
+          }))
+      {
+        DeferSubsequentSync = true,
+        ShowDatabaseIocInStatus = req.ShowDatabaseIocInStatus
+      };
+
+      try
+      {
+        saveDb.Run();
+      }
+      catch (Exception ex)
+      {
+        Kp2aLog.LogUnexpectedError(ex);
+        if (!done.IsSet)
+        {
+          success = false;
+          errorMessage = ex.Message;
+          done.Set();
+        }
+      }
+      done.Wait();
+
+      return new BackgroundSaveResult
+      {
+        Success = success,
+        ErrorMessage = errorMessage,
+        RequiresSubsequentSync = saveDb.RequiresSubsequentSync,
+        SavedAfterLock = saveDb.SavedAfterLock,
+        MergedOtherVersion = saveDb.MergedOtherVersion,
+        WrittenHashOfFileOnDisk = req.Snapshot.KpDatabase?.HashOfFileOnDisk,
+        WrittenFileVersion = req.Snapshot.LastFileVersion
+      };
+    }
+
+    private void OnBackgroundSaveFailed(Database db, string error)
+    {
+      if (!DatabaseIsUnlocked || QuickLocked)
+        return;
+
+      // Capture only the non-secret IOC so the snackbar action never pins a closed Database/MasterKey.
+      IOConnectionInfo? failedIoc = db?.Ioc?.CloneDeep();
+      if (failedIoc == null)
+        return;
+
+      var ctx = LocaleManager.LocalizedAppContext;
+      string bannerText = ctx.GetString(Resource.String.modern_save_failed_banner, error);
+      string retryLabel = ctx.GetString(Resource.String.modern_save_retry);
+
+      UiThreadHandler.Post(() =>
+      {
+        if (!DatabaseIsUnlocked
+            || QuickLocked
+            || _activeContext is PasswordActivity
+            || _activeContext is QuickUnlock)
+          return;
+
+        MessagePresenter.ShowMessage(new Message
+        {
+          Text = bannerText,
+          Severity = MessageSeverity.Error,
+          ShowOnSubsequentScreens = false,
+          ActionText = retryLabel,
+          Action = () =>
+          {
+            if (!DatabaseIsUnlocked || QuickLocked)
+              return;
+            Database? openDb = OpenDatabases.FirstOrDefault(d => d.Ioc.IsSameFileAs(failedIoc));
+            if (openDb != null)
+              RetryBackgroundSave(openDb);
+          }
+        });
+      });
+    }
+
+    private void StartSyncAfterBackgroundSave(Database db)
+    {
+      if (db == null || !OpenDatabases.Contains(db))
+        return;
+
+      keepass2android.modern.ModernSyncStatusTracker.ReportSyncStarted(db);
+
+      var syncTask = new SynchronizeCachedDatabase(this, db, new ActionOnOperationFinished(this,
+          (success, message, context) =>
+          {
+            OnSyncAfterSaveFinished(context, db, success, message);
+          }), new BackgroundDatabaseModificationLocker(this));
+      OperationRunner.Instance.Run(this, syncTask);
+    }
+
+    private void OnActiveBackgroundSavesChanged(bool hasActiveSaves)
+    {
+      if (hasActiveSaves)
+      {
+        Context? ctx = _activeContext;
+        bool isBackgrounded = ctx == null || ctx.ApplicationContext == ctx;
+        if (isBackgrounded)
+        {
+          StartBackgroundSyncService();
+        }
+      }
+      else
+      {
+        StopBackgroundSyncServiceIfIdle();
+      }
     }
 
     /// <summary>
@@ -1663,7 +2326,26 @@ namespace keepass2android
     {
       try
       {
-        foreach (var db in OpenDatabases)
+        if (element == null)
+          return null;
+
+        Database[] openDatabases = OpenDatabases.ToArray();
+        // Prefer exact object identity so edits succeed when two open databases contain copies
+        // sharing the same UUID (e.g., vault and backup copy open simultaneously).
+        foreach (var db in openDatabases)
+        {
+          if ((element is PwEntry entry && entry.Uuid != null
+                  && db.EntriesById.TryGetValue(entry.Uuid, out PwEntry liveEntry)
+                  && ReferenceEquals(liveEntry, entry))
+              || (element is PwGroup group && group.Uuid != null
+                  && db.GroupsById.TryGetValue(group.Uuid, out PwGroup liveGroup)
+                  && ReferenceEquals(liveGroup, group)))
+          {
+            return db;
+          }
+        }
+
+        foreach (var db in openDatabases)
         {
           //we compare UUIDs and not by reference. this is more robust and works with history items as well
           if (db.Elements.Any(e => e.Uuid?.Equals(element.Uuid) == true))
@@ -1795,7 +2477,7 @@ namespace keepass2android
       {
         _activeContext = value;
         OperationRunner.Instance.SetNewActiveContext(App.Kp2a);
-        _currentlyPendingYesNoCancelQuestion?.TryShow(this, OnUserInputDialogClose, OnUserInputDialogShow);
+        TryShowCurrentPendingQuestion();
       }
     }
 
@@ -1804,6 +2486,13 @@ namespace keepass2android
     /// </summary>
     /// Activities can acquire a reader lock if they want to make sure that no background operation is modifying the database while they are open.
     public ReaderWriterLockSlim DatabasesBackgroundModificationLock { get; } = new ReaderWriterLockSlim(LockRecursionPolicy.SupportsRecursion);
+
+    /// <summary>
+    /// Short-lived lock protecting in-place UI edits to live database entries/groups so the
+    /// background save worker never snapshots a half-applied mutation. Always acquire after
+    /// <see cref="DatabasesBackgroundModificationLock"/> read lock.
+    /// </summary>
+    public object LiveDatabaseEditLock { get; } = new object();
 
     public bool CancelBackgroundOperations()
     {
@@ -1981,8 +2670,7 @@ namespace keepass2android
 
     private void StopBackgroundSyncService()
     {
-      // Not StartService: Android may still regard the app as in the background here, and would then crash it
-      Context.StopService(new Intent(Context, typeof(BackgroundSyncService)));
+      Kp2a.RequestStopBackgroundSyncService(onlyIfIdle: false);
     }
 
     private void CreateNotificationChannels()

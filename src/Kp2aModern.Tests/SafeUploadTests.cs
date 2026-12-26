@@ -47,6 +47,7 @@ namespace Kp2aModern.Tests
 
     public void Dispose()
     {
+      Java.Lang.Thread.OnSleepMs = null;
       Java.Lang.Thread.OnInterruptedCheck = () => { };
       Directory.Delete(_folder, true);
     }
@@ -151,8 +152,8 @@ namespace Kp2aModern.Tests
       var result = Sync();
       Assert.False(result.Success);
       Assert.Equal(nameof(UiStringKey.source_file_keeps_changing), result.Message);
-      Assert.Equal(4, uploads);
-      Assert.Equal(new[] { "shared", "change 4" }, OnServer);
+      Assert.Equal(6, uploads);
+      Assert.Equal(new[] { "shared", "change 6" }, OnServer);
       Assert.True(_app.Storage().HasLocalChanges(_app.Database.Ioc));
       Assert.False(_app.Database.SynchronizationRunning);
     }
@@ -345,9 +346,56 @@ namespace Kp2aModern.Tests
       string copy = _app.Storage().GetUnmergedCopies(_app.Database.Ioc).Single();
       File.WriteAllBytes(copy[..^1] + "1", Text("second copy"));
 
+      int savesBefore = _app.Database.SaveCount;
       Assert.True(EnterPasswordAndSync("").Success);
       Assert.Equal(new[] { "#5new", "from phone", "second copy", "shared" }, OnServer);
       Assert.Empty(_app.Storage().GetUnmergedCopies(_app.Database.Ioc));
+      // Both merged copies are saved in a single cache write, then uploaded without another SaveDb.
+      Assert.Equal(1, _app.Database.SaveCount - savesBefore);
+    }
+
+    [Fact]
+    public void SeveralUnmergedCopiesAreMergedWithOneCacheSaveAndUnreadableCopyIsKept()
+    {
+      _app.Storage().OpenFileForRead(_app.Database.Ioc).Dispose();
+      string cacheBase = Directory.GetFiles(_folder, "*.cache", SearchOption.AllDirectories).Single();
+      File.WriteAllBytes(cacheBase + ".unmerged0", Text("copy-a", "shared"));
+      File.WriteAllBytes(cacheBase + ".unmerged1", Text("copy-b", "shared"));
+      File.WriteAllBytes(cacheBase + ".unmerged2", Text("copy-c", "shared"));
+      File.WriteAllBytes(cacheBase + ".unmerged3", Text("#9wrong-key", "unreachable"));
+
+      int savesBefore = _app.Database.SaveCount;
+      Assert.True(Sync().Success);
+      // Only 1 save writes all 3 readable copies; remote matches baseVersion so no second SaveDb runs.
+      Assert.Equal(1, _app.Database.SaveCount - savesBefore);
+      Assert.Equal(new[] { "copy-a", "copy-b", "copy-c", "shared" }, OnServer);
+      Assert.Equal(new[] { cacheBase + ".unmerged3" }, _app.Storage().GetUnmergedCopies(_app.Database.Ioc));
+      Assert.Equal(UnreadableVersion.UnmergedCopy, _app.Database.OtherVersion.Unreadable);
+    }
+
+    [Fact]
+    public void FailedCacheSaveDuringUnmergedCopyMergeKeepsAllCopiesOnDisk()
+    {
+      _app.Storage().OpenFileForRead(_app.Database.Ioc).Dispose();
+      string cacheBase = Directory.GetFiles(_folder, "*.cache", SearchOption.AllDirectories).Single();
+      string copy0 = cacheBase + ".unmerged0";
+      string copy1 = cacheBase + ".unmerged1";
+      File.WriteAllBytes(copy0, Text("copy-0", "shared"));
+      File.WriteAllBytes(copy1, Text("copy-1", "shared"));
+
+      _app.Database.UseFileTransaction = false;
+      // Lock the cache path by turning the temp writing path into a directory so SaveData throws.
+      string writingDir = cacheBase + ".writing";
+      Directory.CreateDirectory(writingDir);
+      try
+      {
+        Assert.False(Sync().Success);
+        Assert.Equal(new[] { copy0, copy1 }, _app.Storage().GetUnmergedCopies(_app.Database.Ioc));
+      }
+      finally
+      {
+        Directory.Delete(writingDir);
+      }
     }
 
     [Fact]
@@ -851,6 +899,450 @@ namespace Kp2aModern.Tests
       Assert.True(_app.Storage().HasOwnVersion(_app.Database.Ioc));
     }
 
+    [Fact]
+    public void KnownRemoteVersionIsWrittenAsBaseVersionWithCache()
+    {
+      // PR #38 Follow-up 1: a save based on server version V1 must record V1 as the cache base
+      // version even if the cache's base version was already updated to a newer server version V2,
+      // so the next sync merges V2 instead of overwriting it.
+      byte[] v1 = Text("shared", "v1");
+      byte[] v2 = Text("shared", "v1", "from desktop v2");
+      string v1Hash = Convert.ToHexString(SHA256.HashData(v1));
+
+      _server.Content = v2;
+      _app.Storage().SeedLocalCache(_app.Database.Ioc, v2);
+      string v2Hash = Convert.ToHexString(SHA256.HashData(v2));
+      Assert.Equal(v2Hash, _app.Storage().GetBaseVersionHash(_app.Database.Ioc));
+
+      // Save content that only merged v1 (not v2) while offline / unable to upload.
+      _app.Database.Lines = new SortedSet<string> { "shared", "v1", "from phone" };
+      var storage = _app.Storage();
+      storage.IsOffline = true;
+      storage.SetKnownRemoteVersion(v1Hash);
+      _app.Database.SaveData(storage);
+
+      Assert.Equal(v1Hash, _app.Storage().GetBaseVersionHash(_app.Database.Ioc));
+      Assert.True(_app.Storage().HasLocalChanges(_app.Database.Ioc));
+
+      // Subsequent sync must detect v2 != v1 and merge v2 rather than overwriting v2!
+      Assert.True(Sync().Success);
+      Assert.Equal(new[] { "from desktop v2", "from phone", "shared", "v1" }, OnServer);
+    }
+
+    [Fact]
+    public void FullLockBetweenCacheWriteAndReplacementDoesNotReopenDatabase()
+    {
+      // PR #38 Follow-up 2: a full lock happening after SeedLocalCacheIfUnchanged (after
+      // watcher.BeforeModifyDatabases) and before DB list replacement must never re-add the closed DB.
+      _server.Content = Text("from desktop", "shared");
+      Database open = _app.Database;
+      _app.AfterCacheWriteBeforeReplacingDatabase = () => _app.IsLocked = true;
+
+      Assert.Equal((false, ""), Sync());
+      Assert.True(_app.IsLocked);
+      Assert.Empty(_app.OpenDatabases);
+      Assert.Same(open, _app.Database);
+      Assert.False(open.SynchronizationRunning);
+    }
+
+    [Fact]
+    public void FileReplacedBetweenTwoDownloadsKeepsOwnVersionForMerge()
+    {
+      // PR #38 Follow-up 3: after our own upload, if another device replaces the file between the
+      // initial hash check (download 1) and UpdateCacheFromRemote (download 2), the second download
+      // repeats the own-version check, preserves .ownversion and local cache, and flags sync needed.
+      _app.Database.Lines.Add("from phone");
+      _app.Database.SaveData(_app.Storage());
+      Assert.True(_app.Storage().HasOwnVersion(_app.Database.Ioc));
+
+      int downloads = 0;
+      _server.BeforeRead = () =>
+      {
+        if (++downloads == 1)
+        {
+          // After download 1 has captured our uploaded bytes, another device replaces the server file
+          // with a version that missed our upload before download 2 runs.
+          _server.Content = Text("shared", "from desktop");
+        }
+      };
+
+      var storage = _app.Storage();
+      using (var reader = new StreamReader(storage.OpenFileForRead(_app.Database.Ioc)))
+      {
+        Assert.Equal("from phone\nshared", reader.ReadToEnd());
+      }
+      Assert.Equal(2, downloads);
+      Assert.True(storage.CacheDiffersFromRemoteAfterLastRead);
+      Assert.True(_app.Storage().HasOwnVersion(_app.Database.Ioc));
+
+      // Next sync merges our preserved upload back with the other device's change.
+      _server.BeforeRead = () => { };
+      Assert.True(Sync().Success);
+      Assert.Equal(new[] { "from desktop", "from phone", "shared" }, OnServer);
+    }
+
+    [Fact]
+    public void ConflictMergeRemoteUploadFailureReportsFailureAndKeepsLocalChanges()
+    {
+      // Bug 2: when a conflict merge writes to local cache but the remote SFTP upload throws a
+      // non-conflict exception, SynchronizeCachedDatabase must fail with that error (not report
+      // "Synchronized database successfully") while preserving the merged DB in cache for retry.
+      EditOffline("from phone");
+      _server.Content = Text("shared", "from desktop");
+      _server.BeforeReplace = () => throw new IOException("SFTP connection reset during upload");
+
+      var failedResult = Sync();
+
+      Assert.False(failedResult.Success);
+      Assert.Contains("SFTP connection reset during upload", failedResult.Message);
+      Assert.DoesNotContain(nameof(UiStringKey.SynchronizedDatabaseSuccessfully), failedResult.Message);
+      Assert.False(_app.Database.SynchronizationRunning);
+      Assert.Equal(DateTime.MaxValue, _app.Database.LastSyncTime);
+      Assert.True(_app.Storage().HasLocalChanges(_app.Database.Ioc));
+      Assert.Equal(1, _app.ExternalSaveSucceededCount);
+      Assert.Equal(new[] { "from desktop", "from phone", "shared" }, _app.Database.Lines);
+      Assert.Equal(new[] { "shared", "from desktop" }, OnServer);
+
+      // Once connectivity returns, a retry uploads the merged local cache cleanly.
+      _server.BeforeReplace = () => { };
+      var retryResult = Sync();
+      Assert.True(retryResult.Success);
+      Assert.False(_app.Storage().HasLocalChanges(_app.Database.Ioc));
+      Assert.NotEqual(DateTime.MaxValue, _app.Database.LastSyncTime);
+      Assert.Equal(new[] { "from desktop", "from phone", "shared" }, OnServer);
+    }
+
+    [Fact]
+    public void ReloadOnlySyncSetsLastSyncTimeOnReloadedDatabase()
+    {
+      // Bug 4: when remote-only changes reload the database into a fresh Database instance,
+      // LastSyncTime must be recorded on the reloaded instance rather than only the discarded one.
+      Database original = _app.Database;
+      _server.Content = Text("shared", "from desktop");
+
+      var result = Sync();
+
+      Assert.True(result.Success);
+      Assert.NotSame(original, _app.Database);
+      Assert.NotEqual(DateTime.MaxValue, _app.Database.LastSyncTime);
+      Assert.False(_app.Database.SynchronizationRunning);
+      Assert.False(original.SynchronizationRunning);
+    }
+
+    [Fact]
+    public void OverlappingSyncsForSameIocSerializeAndSupersededInterruptDoesNotClearNewerSyncRunning()
+    {
+      // Bug 4: if CancelAll() interrupts Sync #1 while it is still inside remote I/O and Sync #2
+      // starts immediately for the same IOC, Sync #2 must wait for Sync #1 to exit rather than
+      // running concurrently, and Sync #1's OnInterrupted() must not clear Sync #2's SynchronizationRunning.
+      _server.Content = Text("shared", "from desktop");
+
+      using var sync1InRead = new ManualResetEventSlim(false);
+      using var releaseSync1 = new ManualResetEventSlim(false);
+      using var sync2EnteredRun = new ManualResetEventSlim(false);
+      using var sync2Done = new ManualResetEventSlim(false);
+
+      int activeReads = 0;
+      int maxConcurrentReads = 0;
+      int readCalls = 0;
+      bool sync1FinishedCallbackCalled = false;
+      bool sync2Success = false;
+      bool syncRunningObservedWhileSync2Waits = false;
+      bool syncRunningObservedAfterSync1Interrupted = false;
+
+      _server.BeforeRead = () =>
+      {
+        int current = Interlocked.Increment(ref activeReads);
+        int previousMax;
+        do
+        {
+          previousMax = maxConcurrentReads;
+          if (current <= previousMax) break;
+        } while (Interlocked.CompareExchange(ref maxConcurrentReads, current, previousMax) != previousMax);
+
+        try
+        {
+          int call = Interlocked.Increment(ref readCalls);
+          if (call == 1)
+          {
+            sync1InRead.Set();
+            Assert.True(releaseSync1.Wait(TimeSpan.FromSeconds(10)));
+            // Simulate CancelAll() interrupting Sync #1 while inside remote I/O
+            Java.Lang.Thread.InterruptCurrent();
+            throw new Java.IO.InterruptedIOException();
+          }
+          else
+          {
+            syncRunningObservedAfterSync1Interrupted = _app.Database.SynchronizationRunning;
+          }
+        }
+        finally
+        {
+          Interlocked.Decrement(ref activeReads);
+        }
+      };
+
+      var sync1Thread = new System.Threading.Thread(() =>
+      {
+        new SynchronizeCachedDatabase(_app, _app.Database, new ActionOnOperationFinished(_app, (_, _, _) =>
+        {
+          sync1FinishedCallbackCalled = true;
+        }), new BackgroundDatabaseModificationLocker(_app)).Run();
+      });
+      sync1Thread.Start();
+
+      Assert.True(sync1InRead.Wait(TimeSpan.FromSeconds(10)));
+
+      var sync2Thread = new System.Threading.Thread(() =>
+      {
+        sync2EnteredRun.Set();
+        new SynchronizeCachedDatabase(_app, _app.Database, new ActionOnOperationFinished(_app, (success, _, _) =>
+        {
+          sync2Success = success;
+          sync2Done.Set();
+        }), new BackgroundDatabaseModificationLocker(_app)).Run();
+      });
+      sync2Thread.Start();
+
+      Assert.True(sync2EnteredRun.Wait(TimeSpan.FromSeconds(10)));
+      // Give Sync #2 time to call BeginSynchronization() and block on the per-IOC sync gate
+      System.Threading.Thread.Sleep(150);
+      Assert.Equal(1, Volatile.Read(ref readCalls));
+      syncRunningObservedWhileSync2Waits = _app.Database.SynchronizationRunning;
+
+      // Let Sync #1 unwind with InterruptedIOException; Sync #2 must then proceed cleanly
+      releaseSync1.Set();
+      Assert.True(sync1Thread.Join(TimeSpan.FromSeconds(10)));
+      Assert.True(sync2Done.Wait(TimeSpan.FromSeconds(10)));
+      Assert.True(sync2Thread.Join(TimeSpan.FromSeconds(10)));
+
+      Assert.Equal(1, maxConcurrentReads);
+      Assert.Equal(2, readCalls);
+      Assert.False(sync1FinishedCallbackCalled);
+      Assert.True(syncRunningObservedWhileSync2Waits);
+      Assert.True(syncRunningObservedAfterSync1Interrupted);
+      Assert.True(sync2Success);
+      Assert.False(_app.Database.SynchronizationRunning);
+    }
+
+    [Fact]
+    public void SyncMergeInterruptedAfterLockReleaseSkipsRemoteUpload()
+    {
+      // Bug 4: if a sync merge SaveDb is interrupted right after releasing the modification lock,
+      // it must exit without uploading to remote storage or reporting success.
+      EditOffline("from phone");
+      _server.Content = Text("shared", "from desktop");
+
+      int replaceCalls = 0;
+      _server.BeforeReplace = () => Interlocked.Increment(ref replaceCalls);
+
+      bool finishCalled = false;
+      var interruptingWatcher = new InterruptAfterMergeWatcher(new BackgroundDatabaseModificationLocker(_app));
+      new SynchronizeCachedDatabase(_app, _app.Database, new ActionOnOperationFinished(_app, (_, _, _) =>
+      {
+        finishCalled = true;
+      }), interruptingWatcher).Run();
+
+      Assert.Equal(0, replaceCalls);
+      Assert.False(finishCalled);
+      Assert.False(_app.Database.SynchronizationRunning);
+      Assert.Equal(new[] { "shared", "from desktop" }, OnServer);
+    }
+
+    [Fact]
+    public void SyncMergeUploadInterruptedDoesNotReportFailure()
+    {
+      // L9: InterruptedIOException thrown during conflict-merge remote upload must behave
+      // like WasInterrupted (no error Finish callback, no supervisor warning, sync cleared).
+      EditOffline("from phone");
+      _server.Content = Text("shared", "from desktop");
+
+      int replaceCalls = 0;
+      _server.BeforeReplace = () =>
+      {
+        Interlocked.Increment(ref replaceCalls);
+        throw new Java.IO.InterruptedIOException();
+      };
+
+      bool finishCalled = false;
+      new SynchronizeCachedDatabase(_app, _app.Database, new ActionOnOperationFinished(_app, (success, msg, _) =>
+      {
+        finishCalled = true;
+      }), new BackgroundDatabaseModificationLocker(_app)).Run();
+
+      Assert.Equal(1, replaceCalls);
+      Assert.False(finishCalled);
+      Assert.Equal(0, _app.Warnings);
+      Assert.False(_app.Database.SynchronizationRunning);
+      Assert.Equal(1, _app.ExternalSaveSucceededCount);
+      Assert.True(_app.Storage().HasLocalChanges(_app.Database.Ioc));
+      Assert.Contains("from phone", _app.Database.Lines);
+      Assert.Contains("from desktop", _app.Database.Lines);
+
+      // Next sync uploads the already-merged cache cleanly
+      _server.BeforeReplace = () => { };
+      Assert.True(Sync().Success);
+      Assert.Contains("from phone", OnServer);
+      Assert.Contains("from desktop", OnServer);
+    }
+
+    /// <summary>
+    /// Executable specification for Root Cause #1 at the sync-orchestration layer: after Android
+    /// uploads its own version and Desktop re-saves the remote file with refreshed volatile metadata
+    /// (changing the remote SHA-256 hash while still containing all Android changes so
+    /// <c>NeedsMergeWith</c> returns false), <see cref="SynchronizeCachedDatabase"/> MUST reload
+    /// cleanly with zero merges, zero saves, and zero uploads (breaking the ping-pong loop).
+    /// </summary>
+    [Fact]
+    public void Spec_SyncFixedPoint_RemoteRefreshWithContainedChangesPerformsZeroMergesAndZeroUploads()
+    {
+      _app.Database.Lines.Add("from phone");
+      _app.Database.SaveData(_app.Storage());
+      Assert.True(_app.Storage().HasOwnVersion(_app.Database.Ioc));
+      Assert.False(_app.Storage().HasLocalChanges(_app.Database.Ioc));
+
+      // Desktop opens and re-saves the vault with a refreshed volatile timestamp (different remote hash,
+      // but all phone changes are contained so NeedsMergeWith == false).
+      _server.Content = Text("shared", "from phone", "desktop metadata refresh");
+      int uploads = 0;
+      _server.BeforeReplace = () => uploads++;
+      Database originalDb = _app.Database;
+      int savesBefore = originalDb.SaveCount;
+
+      var result = Sync();
+      Assert.True(result.Success);
+      Assert.Equal(0, uploads);
+      Assert.Equal(savesBefore, originalDb.SaveCount);
+      Assert.Equal(0, _app.Database.SaveCount);
+      Assert.NotSame(originalDb, _app.Database);
+      Assert.False(_app.Storage().HasLocalChanges(_app.Database.Ioc));
+      Assert.False(_app.Storage().HasOwnVersion(_app.Database.Ioc));
+      Assert.False(_app.Database.SynchronizationRunning);
+    }
+
+    /// <summary>
+    /// Executable specification for Root Cause #5: when Desktop and Android collide on simultaneous
+    /// SFTP uploads (producing repeated <see cref="SourceFileChangedException"/>), Android MUST
+    /// wait a randomized cryptographic backoff delay in [150, 600) ms before retrying up to 5 times,
+    /// re-merging each concurrent remote update and converging cleanly to Synced without manual
+    /// intervention or a stuck Error state.
+    /// </summary>
+    [Theory]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void Spec_SimultaneousUploadRace_RetriesWithBackoffAndConvergesWithoutManualIntervention(int consecutiveCollisions)
+    {
+      // Verify the production cryptographic backoff generator stays strictly within [150, 600) ms
+      for (int i = 0; i < 32; ++i)
+      {
+        int sample = SynchronizeCachedDatabase.DefaultRetryBackoffDelayMs();
+        Assert.InRange(sample, SynchronizeCachedDatabase.RetryBackoffMinMs, SynchronizeCachedDatabase.RetryBackoffMaxExclusiveMs - 1);
+      }
+
+      EditOffline("from phone");
+
+      int uploadAttempts = 0;
+      _server.BeforeReplace = () =>
+      {
+        int attempt = ++uploadAttempts;
+        if (attempt <= consecutiveCollisions)
+        {
+          // Simulate Desktop replacing the remote file just before Android's conditional replace
+          _server.Content = Text(OnServer.Append("from desktop " + attempt).ToArray());
+        }
+      };
+
+      var requestedBackoffs = new List<int>();
+      var sleptDurations = new List<long>();
+      Java.Lang.Thread.OnSleepMs = ms => sleptDurations.Add(ms);
+
+      using var done = new ManualResetEventSlim();
+      (bool Success, string Message) result = default;
+      var sync = new SynchronizeCachedDatabase(_app, _app.Database, new ActionOnOperationFinished(_app, (success, message, _) =>
+      {
+        result = (success, message);
+        done.Set();
+      }), new BackgroundDatabaseModificationLocker(_app));
+      sync.RetryBackoffDelayMsProvider = () =>
+      {
+        int delay = SynchronizeCachedDatabase.DefaultRetryBackoffDelayMs();
+        requestedBackoffs.Add(delay);
+        return delay;
+      };
+      sync.Run();
+
+      Assert.True(done.Wait(TimeSpan.FromSeconds(10)), "Synchronization did not finish");
+      Assert.True(result.Success);
+      Assert.Equal(consecutiveCollisions + 1, uploadAttempts);
+      Assert.Equal(consecutiveCollisions, requestedBackoffs.Count);
+      Assert.Equal(requestedBackoffs.Select(d => (long)d), sleptDurations);
+      Assert.All(requestedBackoffs, d => Assert.InRange(
+          d, SynchronizeCachedDatabase.RetryBackoffMinMs, SynchronizeCachedDatabase.RetryBackoffMaxExclusiveMs - 1));
+      Assert.False(_app.Storage().HasLocalChanges(_app.Database.Ioc));
+      Assert.False(_app.Database.SynchronizationRunning);
+      Assert.Contains("from phone", OnServer);
+      Assert.Contains("shared", OnServer);
+      for (int i = 1; i <= consecutiveCollisions; ++i)
+        Assert.Contains("from desktop " + i, OnServer);
+    }
+
+    [Fact]
+    public void Spec_SimultaneousUploadRace_BackoffRespectsZeroDelayOverrideAndThreadInterruption()
+    {
+      // 0ms override skips Thread.Sleep completely (instant unit test mode)
+      EditOffline("from phone");
+      int attempts = 0;
+      _server.BeforeReplace = () =>
+      {
+        if (++attempts == 1)
+          _server.Content = Text("shared", "from desktop 1");
+      };
+
+      var sleptDurations = new List<long>();
+      Java.Lang.Thread.OnSleepMs = ms => sleptDurations.Add(ms);
+
+      bool success = false;
+      var sync = new SynchronizeCachedDatabase(_app, _app.Database, new ActionOnOperationFinished(_app, (ok, _, _) => success = ok),
+          new BackgroundDatabaseModificationLocker(_app));
+      sync.RetryBackoffDelayMsProvider = () => 0;
+      sync.Run();
+
+      Assert.True(success);
+      Assert.Empty(sleptDurations);
+
+      // Interruption during backoff exits cleanly without calling Finish() or uploading again
+      EditOffline("from phone 2");
+      int interruptedAttempts = 0;
+      _server.BeforeReplace = () =>
+      {
+        interruptedAttempts++;
+        _server.Content = Text("shared", "from desktop 2");
+      };
+      Java.Lang.Thread.OnSleepMs = _ => Java.Lang.Thread.InterruptCurrent();
+
+      bool finishCalled = false;
+      var interruptedSync = new SynchronizeCachedDatabase(_app, _app.Database,
+          new ActionOnOperationFinished(_app, (_, _, _) => finishCalled = true),
+          new BackgroundDatabaseModificationLocker(_app));
+      interruptedSync.RetryBackoffDelayMsProvider = () => 250;
+      interruptedSync.Run();
+
+      Assert.Equal(1, interruptedAttempts);
+      Assert.False(finishCalled);
+      Assert.False(_app.Database.SynchronizationRunning);
+      Assert.True(_app.Storage().HasLocalChanges(_app.Database.Ioc));
+    }
+
+    private sealed class InterruptAfterMergeWatcher(IDatabaseModificationWatcher inner) : IDatabaseModificationWatcher
+    {
+      public void BeforeModifyDatabases() => inner.BeforeModifyDatabases();
+      public void AfterModifyDatabases()
+      {
+        inner.AfterModifyDatabases();
+        Java.Lang.Thread.InterruptCurrent();
+      }
+    }
+
     private sealed class App : IKp2aApp, ICacheSupervisor
     {
       private readonly Context _context;
@@ -874,13 +1366,16 @@ namespace Kp2aModern.Tests
       }
 
       public Database LoadDatabase(IOConnectionInfo ioc, MemoryStream data, CompositeKey key, IKp2aStatusLogger logger,
-        IDatabaseFormat format, bool makeCurrent, IDatabaseModificationWatcher watcher)
+        IDatabaseFormat format, bool makeCurrent, IDatabaseModificationWatcher watcher, bool replaceOnly = false)
       {
         var opened = Database.Open(data, key);
         BeforeReplacingDatabase();
         watcher.BeforeModifyDatabases();
         try
         {
+          AfterCacheWriteBeforeReplacingDatabase();
+          if (replaceOnly && IsLocked)
+            throw new InvalidOperationException("The database was closed while it was loaded again.");
           return Database = new Database
           {
             Ioc = ioc, Lines = opened.Lines, MasterKey = key, MasterKeyChanged = opened.MasterKeyChanged
@@ -893,10 +1388,16 @@ namespace Kp2aModern.Tests
       }
 
       public Action BeforeReplacingDatabase { get; set; } = () => { };
+      public Action AfterCacheWriteBeforeReplacingDatabase { get; set; } = () => { };
       public ReaderWriterLockSlim DatabasesBackgroundModificationLock { get; } =
         new ReaderWriterLockSlim(LockRecursionPolicy.SupportsRecursion);
+      public object LiveDatabaseEditLock { get; } = new object();
 
       public void CloseDatabase(Database database) => IsLocked = true;
+      public bool HasPendingOrFailedSave(IOConnectionInfo ioc) => false;
+      public void WaitForPendingSaves(IOConnectionInfo? ioc = null, bool interruptible = false) { }
+      public int ExternalSaveSucceededCount { get; private set; }
+      public void MarkExternalSaveSucceeded(Database db) => ExternalSaveSucceededCount++;
 
       public int Warnings { get; private set; }
       public int Questions { get; private set; }

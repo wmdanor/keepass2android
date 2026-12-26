@@ -25,19 +25,72 @@ namespace keepass2android
   public class UpdateEntry : OperationWithFinishHandler
   {
     private readonly IKp2aApp _app;
+    private readonly PwEntry _updatedEntry;
 
     public UpdateEntry(IKp2aApp app, PwEntry oldE, PwEntry newE, OnOperationFinishedHandler operationFinishedHandler) : base(app, operationFinishedHandler)
     {
       _app = app;
+      _updatedEntry = newE;
 
       _operationFinishedHandler = new AfterUpdate(oldE, newE, app, operationFinishedHandler);
     }
 
+    private Database ResolveTargetDatabase(IKp2aApp app)
+    {
+      if (_updatedEntry == null)
+        return null;
+
+      Database db = app.TryFindDatabaseForElement(_updatedEntry);
+      if (db == null)
+        return null;
+
+      if (!db.EntriesById.TryGetValue(_updatedEntry.Uuid, out PwEntry liveEntry) || !ReferenceEquals(liveEntry, _updatedEntry))
+        return null;
+
+      return db;
+    }
+
+    public override System.Collections.Generic.IEnumerable<KeePassLib.Serialization.IOConnectionInfo> TargetDatabaseIocs
+    {
+      get
+      {
+        Database db = ResolveTargetDatabase(_app);
+        return db?.Ioc != null ? [db.Ioc] : System.Array.Empty<KeePassLib.Serialization.IOConnectionInfo>();
+      }
+    }
+
+    public override bool RunsSaveInBackground => ResolveTargetDatabase(_app)?.CanSaveInBackground == true;
+
+    public override void RunInBackgroundSave(IKp2aApp app)
+    {
+      Database db = ResolveTargetDatabase(app);
+      if (db == null)
+      {
+        Finish(false, "Cannot save changes. Database was closed or reloaded.");
+        return;
+      }
+
+      if (!db.CanWrite)
+      {
+        Finish(false, "Cannot save changes. File is read-only!");
+        return;
+      }
+
+      app.ScheduleBackgroundSave(db);
+      Finish(true);
+    }
 
     public override void Run()
     {
+      Database db = ResolveTargetDatabase(_app);
+      if (db == null)
+      {
+        Finish(false, "Cannot save changes. Database was closed or reloaded.");
+        return;
+      }
+
       // Commit to disk
-      SaveDb save = new SaveDb(_app, _app.CurrentDb, operationFinishedHandler);
+      SaveDb save = new SaveDb(_app, db, operationFinishedHandler);
       save.SetStatusLogger(StatusLogger);
       save.Run();
     }

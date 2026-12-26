@@ -51,27 +51,37 @@ namespace keepass2android.services
 
     public override StartCommandResult OnStartCommand(Intent intent, StartCommandFlags flags, int startId)
     {
-      if (intent?.Action == ActionStop)
-      {
-        Log.Debug(Tag, "OnStartCommand: STOP");
-        StopForeground(StopForegroundFlags.Remove);
-        StopSelf();
-        return StartCommandResult.NotSticky;
-      }
-
       Log.Debug(Tag, "OnStartCommand");
       try
       {
         _cts = new CancellationTokenSource();
         CreateNotificationChannel();
         StartForeground(NotificationId, BuildNotification());
+        if (intent?.Action == ActionStop || App.Kp2a.OnBackgroundSyncServiceForegroundStarted(this))
+        {
+          Log.Debug(Tag, intent?.Action == ActionStop ? "OnStartCommand: STOP" : "OnStartCommand: self-stopping");
+          if (intent?.Action == ActionStop)
+            App.Kp2a.OnBackgroundSyncServiceForegroundStarted(this);
+          CloseNotification();
+          StopForeground(StopForegroundFlags.Remove);
+          StopSelf();
+          return StartCommandResult.NotSticky;
+        }
         App.Kp2a.ActiveContext = this;
         return StartCommandResult.Sticky;
       }
       catch (Exception ex)
       {
         Log.Error(Tag, ex.ToString());
-        StopForeground(StopForegroundFlags.Remove);
+        App.Kp2a.OnBackgroundSyncServiceStartFailed();
+        try
+        {
+          StopForeground(StopForegroundFlags.Remove);
+        }
+        catch (Exception stopEx)
+        {
+          Log.Error(Tag, stopEx.ToString());
+        }
         StopSelf();
         return StartCommandResult.NotSticky;
       }
@@ -148,6 +158,7 @@ namespace keepass2android.services
     {
       base.OnDestroy();
       Log.Debug(Tag, "OnDestroy");
+      App.Kp2a.OnBackgroundSyncServiceStopped(this);
       if (_cts != null)
       {
         _cts.Cancel();
@@ -171,6 +182,10 @@ namespace keepass2android.services
 
     public void Hide()
     {
+      if (App.Kp2a.HasActiveBackgroundSaves)
+      {
+        return;
+      }
       CloseNotification();
       StopSelf();
       StopForeground(StopForegroundFlags.Remove);

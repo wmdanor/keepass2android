@@ -44,6 +44,7 @@ CREATED_PASS = "DeltaE2ePass2026"
 CREATED_URL = "https://delta.example.test"
 EDITED_TITLE = "Delta Edited Entry"
 KEPT_TITLE = "Delta Kept Entry"
+SECOND_QUICK_TITLE = "Beta Quick Edited"
 LAST_TITLE = "Delta Last Entry"
 LINK_HINT = "https://example.com or androidapp://com.example.app"
 REMOVE_LINK = "Remove website or app"
@@ -217,10 +218,15 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         nodes = self.device.dump_nodes()
         self.assertFalse(find_nodes(nodes, text=unexpected))
         if not find_nodes(nodes, short_id="password_edit"):
+            # FileSelectActivity may still be redirecting automatically to PasswordActivity
+            time.sleep(0.8)
+            nodes = self.device.dump_nodes()
+            self.assertFalse(find_nodes(nodes, text=unexpected))
+        if not find_nodes(nodes, short_id="password_edit"):
             recent = find_nodes(nodes, text_contains="e2e_test_vault.kdbx")
             if recent:
                 self.device.tap_node(recent[0])
-            else:
+            elif find_nodes(nodes, short_id="start_open_file"):
                 self._open_fixture_via_system_file_picker()
         self._unlock_on_password_screen(password, clear_first=True)
 
@@ -465,8 +471,9 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
 
         self._check_long_message_is_short_and_readable()
 
-        # Save new entry
-        self.device.tap(short_id="btn_edit_save", timeout=10.0, description="Save new entry")
+        # Save new entry: edit screen must close immediately without blocking on encryption/upload
+        self.device.tap(short_id="btn_edit_save", timeout=10.0, settle_s=0, description="Save new entry")
+        self.device.wait_until_gone(short_id="modern_edit_title", timeout=6.0, poll_interval=0.1)
 
         # Wait to return to ModernVaultActivity (or ModernEntryActivity -> back to vault)
         self.device.wait_for(
@@ -485,7 +492,8 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
 
         edit_title_node = self.device.wait_for(short_id="modern_edit_title", timeout=12.0)
         self.device.enter_text(edit_title_node, EDITED_TITLE, clear_first=True, hide_keyboard=True)
-        self.device.tap(short_id="btn_edit_save", timeout=10.0, description="Save edited entry")
+        self.device.tap(short_id="btn_edit_save", timeout=10.0, settle_s=0, description="Save edited entry")
+        self.device.wait_until_gone(short_id="modern_edit_title", timeout=6.0, poll_interval=0.1)
 
         # Wait for save to settle and verify edited title appears in vault list
         self.device.wait_for(text=EDITED_TITLE, timeout=20.0)
@@ -598,10 +606,11 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         # Switch to Browse tab
         self.device.tap(short_id="nav_modern_browse", timeout=10.0, description="Browse tab")
         time.sleep(0.6)
-        work_folder_node = self.device.scroll_to_find(text=WORK_FOLDER, max_swipes=4)
+        self.device.scroll_to_find(text=WORK_FOLDER, max_swipes=4)
+        time.sleep(0.5)
 
         # Drill into 'Work Apps' folder -> Gamma Portal is listed, breadcrumb shown
-        self.device.tap_node(work_folder_node)
+        self.device.tap(text=WORK_FOLDER, timeout=8.0, description="Work Apps folder")
         filter_label = self.device.wait_for(
             short_id="modern_filter_label",
             timeout=10.0,
@@ -809,41 +818,63 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         self._assert_no_fatal_crashes()
 
     # ------------------------------------------------------------------
-    # Test 10: An edit is not lost if the app is locked while it asks whether to merge
+    # Test 10: Two quick edits close immediately and survive an immediate lock + unlock
     # ------------------------------------------------------------------
-    def test_10_lock_during_merge_question_keeps_edit(self) -> None:
+    def test_10_non_blocking_save_immediate_lock_and_two_quick_edits(self) -> None:
         question = "Merge changes?"
-        self.device.tap(text=EDITED_TITLE, timeout=10.0, description="Open entry")
-        self.device.tap(short_id="btn_detail_edit", timeout=12.0, description="Edit entry")
+
+        # Quick edit 1: rename Delta Edited Entry -> Delta Kept Entry
+        self.device.tap(text=EDITED_TITLE, timeout=10.0, description="Open first entry for quick edit")
+        self.device.tap(short_id="btn_detail_edit", timeout=12.0, description="Edit first entry")
         title = self.device.wait_for(short_id="modern_edit_title", timeout=12.0)
         self.device.enter_text(title, KEPT_TITLE, clear_first=True, hide_keyboard=True)
+        self.device.tap(short_id="btn_edit_save", timeout=10.0, settle_s=0, description="Save first quick edit")
+        self.device.wait_until_gone(short_id="modern_edit_title", timeout=6.0, poll_interval=0.1)
 
+        # Immediately navigate back and start quick edit 2 without waiting for save/sync to finish
+        nodes = self.device.dump_nodes()
+        if find_nodes(nodes, short_id="btn_detail_back"):
+            self.device.tap(short_id="btn_detail_back", timeout=8.0, description="Back to vault list")
+        self.device.wait_for(short_id="modern_recycler_view", timeout=12.0)
+
+        self.device.tap(text=BETA_TITLE, timeout=10.0, description="Open second entry for quick edit")
+        self.device.tap(short_id="btn_detail_edit", timeout=12.0, description="Edit second entry")
+        title2 = self.device.wait_for(short_id="modern_edit_title", timeout=12.0)
+        self.device.enter_text(title2, SECOND_QUICK_TITLE, clear_first=True, hide_keyboard=True)
+
+        # Another device replaces the vault file right before our second save + immediate lock
         other = self._replace_vault_like_another_device(E2EConfig.fixture_path)
-        self.device.tap(short_id="btn_edit_save", timeout=10.0, description="Save entry")
-        self.device.wait_for(text=question, timeout=20.0)
-        self.device.capture_screenshot("07_merge_question")
+        self.device.tap(short_id="btn_edit_save", timeout=10.0, settle_s=0, description="Save second quick edit")
+        self.device.wait_until_gone(short_id="modern_edit_title", timeout=6.0, poll_interval=0.1)
 
-        # Quick lock: the question must not be on the lock screen. The emulator has no screen lock, so the
-        # app only offers to close the database, which locks it completely.
+        # Lock immediately while background save/sync may still be running: no merge prompt or entry
+        # content may appear on the lock screen.
         self.device.shell("su", "0", "am", "broadcast", "-a", "keepass2android.keepasswm.lock_database_by_timeout")
         close_button = self.device.wait_for(short_id="QuickUnlock_buttonCloseDb", timeout=15.0)
         time.sleep(1.0)
-        self.assertFalse(find_nodes(self.device.dump_nodes(), text=question))
-        self.device.capture_screenshot("08_quick_lock_during_question")
+        locked_nodes = self.device.dump_nodes()
+        self.assertFalse(find_nodes(locked_nodes, text=question))
+        self.assertFalse(find_nodes(locked_nodes, text=KEPT_TITLE))
+        self.assertFalse(find_nodes(locked_nodes, text=SECOND_QUICK_TITLE))
+        self.device.capture_screenshot("08_quick_lock_after_save")
         self.device.tap_node(close_button)
         self.device.wait_until_gone(short_id="QuickUnlock_buttonCloseDb", timeout=12.0)
 
         self._reopen_closed_vault(FIXTURE_MASTER_PASSWORD, question)
 
-        # The synchronization after unlocking merges the edit and uploads it
-        self.device.wait_for(text=KEPT_TITLE, timeout=40.0, description="Edit kept while locking")
+        # Wait for the vault list and verify both quick edits + remote entry survived and uploaded
+        self.device.wait_for(short_id="modern_recycler_view", timeout=30.0)
+        self.device.wait_for(text=KEPT_TITLE, timeout=40.0, description="First quick edit kept after immediate lock")
+        self.device.wait_for(
+            text=SECOND_QUICK_TITLE, timeout=20.0, description="Second quick edit kept after immediate lock"
+        )
         self.device.wait_for(text=ALPHA_TITLE, timeout=10.0)
         self._wait_for_upload(other)
         self.device.capture_screenshot("09_edit_kept")
         self._assert_no_fatal_crashes()
 
     # ------------------------------------------------------------------
-    # Test 11: Another device changed the master password, and the edit is merged while saving
+    # Test 11: Another device changed the master password; background sync asks for the new password
     # ------------------------------------------------------------------
     def test_11_save_after_password_change_on_another_device(self) -> None:
         dialog_title = "Different master password"
@@ -855,10 +886,11 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         other = self._replace_vault_like_another_device(
             E2EConfig.fixture_path.with_name("e2e_changed_password.kdbx")
         )
-        self.device.tap(short_id="btn_edit_save", timeout=10.0, description="Save entry")
-        self.device.tap(text="Yes, merge", timeout=20.0, description="Merge")
+        self.device.tap(short_id="btn_edit_save", timeout=10.0, settle_s=0, description="Save entry")
+        self.device.wait_until_gone(short_id="modern_edit_title", timeout=6.0, poll_interval=0.1)
 
-        # The edit is saved on the phone, and the synchronization afterwards asks for the new password
+        # With background sync ON by default, the edit is saved locally to cache and background
+        # synchronization directly asks for the new password without a blocking "Merge changes?" dialog.
         self.device.wait_for(text=dialog_title, timeout=30.0)
         self.device.capture_screenshot("10_other_master_password")
         field = self.device.wait_for(
@@ -877,6 +909,7 @@ class KeePassWmAndroidE2ETests(unittest.TestCase):
         self.device.wait_until_gone(short_id="QuickUnlock_buttonCloseDb", timeout=12.0)
         self._reopen_closed_vault(CHANGED_MASTER_PASSWORD, dialog_title)
         self.device.wait_for(text=LAST_TITLE, timeout=40.0, description="Edit after the password change")
+        self.device.wait_for(text=SECOND_QUICK_TITLE, timeout=15.0)
         self.device.wait_for(text=ALPHA_TITLE, timeout=10.0)
         self._assert_no_fatal_crashes()
 

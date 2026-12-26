@@ -65,6 +65,7 @@ namespace keepass2android.modern
     private bool _holdsReadLock;
     private bool _isNew = true;
     private bool _modified;
+    private bool _saveSubmitted;
     private bool _userPickedIcon;
     private PwEntry? _existingEntry;
     private PwGroup _targetGroup = null!;
@@ -1663,6 +1664,9 @@ namespace keepass2android.modern
 
     private void SaveEntry()
     {
+      if (_saveSubmitted)
+        return;
+
       var db = App.Kp2a.CurrentDb;
       if (db == null || !db.CanWrite)
         return;
@@ -1700,52 +1704,87 @@ namespace keepass2android.modern
         }
       }
 
-      // Lazy materialization of KeePassXC built-in template happens ONLY when saving
-      if (!string.IsNullOrEmpty(_activeBuiltInTemplateId))
+      string? matErr = null;
+      bool materializeFailed = false;
+      PwEntry? initialEntry = null;
+      PwEntry targetEntry = null!;
+
+      App.Kp2a.DatabasesBackgroundModificationLock.EnterReadLock();
+      try
       {
-        var materialized = ModernTemplateDbAdapter.MaterializeBuiltInTemplateInMemory(
-            db, App.Kp2a, _activeBuiltInTemplateId, out string? matErr);
-        if (materialized == null)
+        lock (App.Kp2a.LiveDatabaseEditLock)
         {
-          App.Kp2a.ShowMessage(this, matErr ?? "Failed to create built-in template", MessageSeverity.Error);
-          return;
+          // Lazy materialization of KeePassXC built-in template happens ONLY when saving
+          if (!string.IsNullOrEmpty(_activeBuiltInTemplateId))
+          {
+            var materialized = ModernTemplateDbAdapter.MaterializeBuiltInTemplateInMemory(
+                db, App.Kp2a, _activeBuiltInTemplateId, out matErr);
+            if (materialized == null)
+            {
+              materializeFailed = true;
+            }
+            else
+            {
+              _activeTemplateUuid = materialized.Uuid;
+              _activeBuiltInTemplateId = null;
+            }
+          }
+
+          if (!materializeFailed)
+          {
+            initialEntry = _existingEntry?.CloneDeep();
+            targetEntry = _existingEntry ?? new PwEntry(true, true);
+
+            if (!_isNew && _existingEntry != null)
+            {
+              targetEntry.History = targetEntry.History.CloneDeep();
+              targetEntry.CreateBackup(null);
+            }
+
+            ApplyDraftToEntry(db, targetEntry, title);
+            targetEntry.Touch(true, false);
+            StrUtil.NormalizeNewLines(targetEntry.Strings, true);
+
+            if (!_isNew && initialEntry != null)
+            {
+              PwCompareOptions cmpOpt = PwCompareOptions.NullEmptyEquivStd | PwCompareOptions.IgnoreTimes | PwCompareOptions.IgnoreLastBackup;
+              if (targetEntry.EqualsEntry(initialEntry, cmpOpt, MemProtCmpMode.CustomOnly))
+              {
+                targetEntry.LastModificationTime = initialEntry.LastModificationTime;
+                targetEntry.History.RemoveAt(targetEntry.History.UCount - 1);
+              }
+              targetEntry.MaintainBackups(db.KpDatabase);
+            }
+          }
         }
-        _activeTemplateUuid = materialized.Uuid;
-        _activeBuiltInTemplateId = null;
       }
-
-      PwEntry? initialEntry = _existingEntry?.CloneDeep();
-      PwEntry targetEntry = _existingEntry ?? new PwEntry(true, true);
-
-      if (!_isNew && _existingEntry != null)
+      finally
       {
-        targetEntry.History = targetEntry.History.CloneDeep();
-        targetEntry.CreateBackup(null);
+        App.Kp2a.DatabasesBackgroundModificationLock.ExitReadLock();
       }
 
-      ApplyDraftToEntry(db, targetEntry, title);
-      targetEntry.Touch(true, false);
-      StrUtil.NormalizeNewLines(targetEntry.Strings, true);
-
-      if (!_isNew && initialEntry != null)
+      if (materializeFailed)
       {
-        PwCompareOptions cmpOpt = PwCompareOptions.NullEmptyEquivStd | PwCompareOptions.IgnoreTimes | PwCompareOptions.IgnoreLastBackup;
-        if (targetEntry.EqualsEntry(initialEntry, cmpOpt, MemProtCmpMode.CustomOnly))
-        {
-          targetEntry.LastModificationTime = initialEntry.LastModificationTime;
-          targetEntry.History.RemoveAt(targetEntry.History.UCount - 1);
-        }
-        targetEntry.MaintainBackups(db.KpDatabase);
+        App.Kp2a.ShowMessage(this, matErr ?? "Failed to create built-in template", MessageSeverity.Error);
+        return;
       }
 
+      _saveSubmitted = true;
+      _modified = false;
       SetResult(KeePass.ExitRefreshTitle);
 
       var closeOrShowError = new ActionInContextInstanceOnOperationFinished(ContextInstanceId, App.Kp2a, (success, message, context) =>
       {
         if (success)
+        {
           (context as Activity)?.Finish();
+        }
         else
+        {
+          if (context is ModernEntryEditActivity editAct)
+            editAct._saveSubmitted = false;
           OnOperationFinishedHandler.DisplayMessage(context, message, true);
+        }
       });
 
       var afterAddEntry = new ActionInContextInstanceOnOperationFinished(ContextInstanceId, App.Kp2a, (success, message, context) =>

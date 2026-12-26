@@ -42,9 +42,23 @@ namespace keepass2android
     public void Run()
     {
       _app.CancelBackgroundOperations();
+      if (_task.RunsSaveInBackground)
+      {
+        _app.DatabasesBackgroundModificationLock.EnterReadLock();
+        try
+        {
+          lock (_app.LiveDatabaseEditLock)
+          {
+            _task.RunInBackgroundSave(_app);
+          }
+        }
+        finally
+        {
+          _app.DatabasesBackgroundModificationLock.ExitReadLock();
+        }
+        return;
+      }
       OperationRunner.Instance.Run(_app, _task, true);
-
-
     }
 
 

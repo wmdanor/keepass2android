@@ -111,6 +111,7 @@ namespace keepass2android
     source_file_missing_restore,
     source_file_missing_not_restored,
     source_file_keeps_changing,
-    master_password_changed_not_synchronized
+    master_password_changed_not_synchronized,
+    saving_database_cancelled
   }
 }

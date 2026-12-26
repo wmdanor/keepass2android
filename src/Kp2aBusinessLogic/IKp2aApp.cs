@@ -66,10 +66,12 @@ namespace keepass2android
 
     /// <summary>
     /// Loads the specified data as the currently open database, as unlocked.
+    /// When <paramref name="replaceOnly"/> is true, only replaces an already-open database
+    /// matching <paramref name="ioConnectionInfo"/> and throws if it was closed in the meantime.
     /// </summary>
     Database LoadDatabase(IOConnectionInfo ioConnectionInfo, MemoryStream memoryStream, CompositeKey compKey,
         IKp2aStatusLogger statusLogger, IDatabaseFormat databaseFormat, bool makeCurrent,
-        IDatabaseModificationWatcher modificationWatcher);
+        IDatabaseModificationWatcher modificationWatcher, bool replaceOnly = false);
 
 
     HashSet<PwGroup> DirtyGroups { get; }
@@ -85,6 +87,7 @@ namespace keepass2android
     void CloseDatabase(Database db);
 
     Database FindDatabaseForElement(IStructureItem element);
+    Database TryFindDatabaseForElement(IStructureItem element);
 
     /// <summary>
     /// Tell the app that the file from ioc was opened with keyfile.
@@ -164,8 +167,16 @@ namespace keepass2android
 
     bool SyncInBackgroundPreference { get; set; }
     void StartBackgroundSyncService();
+    void StopBackgroundSyncServiceIfIdle();
+
+    void ScheduleBackgroundSave(Database db, bool showDatabaseIocInStatus = false);
+    bool HasPendingOrFailedSave(IOConnectionInfo ioc);
+    bool HasActiveBackgroundSaves { get; }
+    void WaitForPendingSaves(IOConnectionInfo ioc = null, bool interruptible = false);
+    void MarkExternalSaveSucceeded(Database db);
 
     ReaderWriterLockSlim DatabasesBackgroundModificationLock { get; }
+    object LiveDatabaseEditLock { get; }
     bool CancelBackgroundOperations();
 
     /// <summary>

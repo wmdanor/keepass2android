@@ -16,7 +16,9 @@ This file is part of Keepass2Android, Copyright 2013 Philipp Crocoll. This file 
   */
 
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using Android.App;
 using Android.Content;
@@ -44,11 +46,35 @@ namespace keepass2android
   {
     private readonly IKp2aApp _app;
     private readonly Database _db;
+    private readonly Database _liveDb;
     private readonly bool _dontSave;
     private readonly IDatabaseModificationWatcher _modificationWatcher;
     private bool requiresSubsequentSync = false; //if true, we need to sync the file after saving.
 
     public bool DoNotSetStatusLoggerMessage = false;
+
+    /// <summary>
+    /// When true, the caller (BackgroundSaveCoordinator) triggers a single background sync after
+    /// coalesced saves drain instead of starting one inside FinishWithSuccess.
+    /// </summary>
+    public bool DeferSubsequentSync { get; set; }
+
+    /// <summary>
+    /// True when this save requires a subsequent background synchronization.
+    /// </summary>
+    public bool RequiresSubsequentSync => requiresSubsequentSync || (OrigFileChangedDuringSave && _streamForOrigFile == null);
+
+    /// <summary>
+    /// True when the changes were written via KeepChangesAfterLock because the vault was locked
+    /// before or during a conflict resolution.
+    /// </summary>
+    public bool SavedAfterLock { get; private set; }
+
+    /// <summary>
+    /// True when this save merged another/remote version before writing, meaning pre-merge
+    /// coalesced snapshots do not yet contain the merged external changes.
+    /// </summary>
+    public bool MergedOtherVersion { get; private set; }
 
     /// <summary>
     /// stream for reading the data from the original file. If this is set to a non-null value, we know we need to sync
@@ -65,6 +91,17 @@ namespace keepass2android
     /// in the meantime. Another synchronization is required then.
     /// </summary>
     public bool OrigFileChangedDuringSave { get; private set; }
+
+    /// <summary>
+    /// Non-conflict remote upload exception when the local cache write succeeded but uploading
+    /// to remote storage failed.
+    /// </summary>
+    public Exception RemoteSaveException { get; private set; }
+
+    /// <summary>
+    /// True when a cancellable sync merge save was interrupted before writing to storage.
+    /// </summary>
+    public bool WasInterrupted { get; private set; }
 
     private Java.Lang.Thread _workerThread;
 
@@ -107,7 +144,48 @@ namespace keepass2android
       SyncInBackground = _app.SyncInBackgroundPreference;
     }
 
+    /// <summary>
+    /// Constructor for saving an isolated snapshot in the background while keeping the live open
+    /// database updated with saved file hashes and any merged remote changes.
+    /// </summary>
+    public SaveDb(IKp2aApp app, Database snapshotDb, Database liveDb, OnOperationFinishedHandler operationFinishedHandler, IDatabaseModificationWatcher modificationWatcher = null)
+        : this(app, snapshotDb, operationFinishedHandler, modificationWatcher)
+    {
+      _liveDb = liveDb;
+    }
+
     public bool ShowDatabaseIocInStatus { get; set; }
+
+    private bool _mergedIntoLiveDb;
+
+    public override IEnumerable<IOConnectionInfo> TargetDatabaseIocs =>
+        _db?.Ioc != null ? [_db.Ioc] : Array.Empty<IOConnectionInfo>();
+
+    public override bool RunsSaveInBackground => !_dontSave && _streamForOrigFile == null && _db?.CanSaveInBackground == true;
+
+    public override void RunInBackgroundSave(IKp2aApp app)
+    {
+      if (_dontSave)
+      {
+        Finish(true);
+        return;
+      }
+
+      if (_db == null || !app.OpenDatabases.Contains(_db))
+      {
+        Finish(false, "Cannot save changes. Database is no longer open.");
+        return;
+      }
+
+      if (!_db.CanWrite)
+      {
+        Finish(false, "Cannot save changes. File is read-only!");
+        return;
+      }
+
+      app.ScheduleBackgroundSave(_db, ShowDatabaseIocInStatus);
+      Finish(true);
+    }
 
     public override void Run()
     {
@@ -180,39 +258,70 @@ namespace keepass2android
             {
               MergeAndFinish(fileStorage, ioc);
             }
+            else if (!_app.OpenDatabases.Any(db => db.Ioc.IsSameFileAs(ioc)))
+            {
+              // Never show a conflict prompt on the lock screen: preserve changes cleanly after lock.
+              KeepChangesAfterLock(fileStorage, ioc);
+              SavedAfterLock = true;
+              Finish(true);
+            }
             else
             {
 
 
               //ask user...
+              int promptHandled = 0;
               _app.AskYesNoCancel(UiStringKey.TitleSyncQuestion, UiStringKey.MessageSyncQuestion,
                   UiStringKey.YesSynchronize,
                   UiStringKey.NoOverwrite,
                   //yes = sync
                   (sender, args) =>
                   {
+                    if (System.Threading.Interlocked.Exchange(ref promptHandled, 1) != 0)
+                      return;
                     Action runHandler = () => { MergeAndFinish(fileStorage, ioc); };
                     RunInWorkerThread(runHandler);
                   },
                   //no = overwrite
                   (sender, args) =>
                   {
+                    if (System.Threading.Interlocked.Exchange(ref promptHandled, 1) != 0)
+                      return;
+                    bool isLocked = !_app.OpenDatabases.Any(db => db.Ioc.IsSameFileAs(ioc));
                     RunInWorkerThread(() =>
                                       {
-                                        PerformSaveWithoutCheck(fileStorage, ioc);
-                                        FinishWithSuccess();
+                                        if (isLocked)
+                                        {
+                                          KeepChangesAfterLock(fileStorage, ioc);
+                                          SavedAfterLock = true;
+                                          Finish(true);
+                                        }
+                                        else
+                                        {
+                                          PerformSaveWithoutCheck(fileStorage, ioc);
+                                          FinishWithSuccess();
+                                        }
                                       });
                   },
                   //cancel 
                   (sender, args) =>
                   {
+                    if (System.Threading.Interlocked.Exchange(ref promptHandled, 1) != 0)
+                      return;
                     //also called if the app is locked completely before the user answers
                     bool isLocked = !_app.OpenDatabases.Any(db => db.Ioc.IsSameFileAs(ioc));
                     RunInWorkerThread(() =>
                     {
                       if (isLocked)
+                      {
                         KeepChangesAfterLock(fileStorage, ioc);
-                      Finish(false);
+                        SavedAfterLock = true;
+                        Finish(true);
+                      }
+                      else
+                      {
+                        Finish(false, _app.GetResourceString(UiStringKey.saving_database_cancelled));
+                      }
                     });
                   }
                   );
@@ -252,20 +361,23 @@ namespace keepass2android
     private void FinishWithSuccess()
     {
       //a synchronization which called us repeats itself
-      if (requiresSubsequentSync || (OrigFileChangedDuringSave && _streamForOrigFile == null))
+      if (RequiresSubsequentSync)
       {
-        var syncTask = new SynchronizeCachedDatabase(_app, _db, new ActionOnOperationFinished(_app,
-            (success, message, context) =>
-            {
-              _app.OnSyncAfterSaveFinished(context, _db, success, message);
-            }), new BackgroundDatabaseModificationLocker(_app)
-        );
-        OperationRunner.Instance.Run(_app, syncTask);
+        if (!DeferSubsequentSync)
+        {
+          Database syncTarget = _liveDb ?? _db;
+          var syncTask = new SynchronizeCachedDatabase(_app, syncTarget, new ActionOnOperationFinished(_app,
+              (success, message, context) =>
+              {
+                _app.OnSyncAfterSaveFinished(context, syncTarget, success, message);
+              }), new BackgroundDatabaseModificationLocker(_app)
+          );
+          OperationRunner.Instance.Run(_app, syncTask);
+        }
       }
-      else if (!OrigFileChangedDuringSave)
+      else if (!OrigFileChangedDuringSave && !SavedAfterLock && RemoteSaveException == null && _streamForOrigFile == null)
       {
-        _db.LastSyncTime = DateTime.Now;
-
+        (_liveDb ?? _db).LastSyncTime = DateTime.Now;
       }
       Finish(true);
     }
@@ -276,12 +388,14 @@ namespace keepass2android
       //in the hashing function would solve this but increases complexity. I currently assume the files are 
       //small.
 
+      bool isCancellableSync = _streamForOrigFile != null;
       try
       {
         _modificationWatcher.BeforeModifyDatabases();
       }
       catch (Java.Lang.InterruptedException)
       {
+        WasInterrupted = true;
         // leave without Finish()
         return;
       }
@@ -306,11 +420,28 @@ namespace keepass2android
 
       }
 
-      PerformSaveWithoutCheck(fileStorage, ioc);
-      new Handler(Looper.MainLooper).Post(() =>
+      if (isCancellableSync && Java.Lang.Thread.Interrupted())
       {
-        _db.UpdateGlobals();
-      });
+        WasInterrupted = true;
+        if (_liveDb == null || ReferenceEquals(_liveDb, _db))
+        {
+          new Handler(Looper.MainLooper).Post(() =>
+          {
+            _db.UpdateGlobals();
+          });
+        }
+        // leave without Finish() or remote upload; local merged state remains in memory
+        return;
+      }
+
+      PerformSaveWithoutCheck(fileStorage, ioc);
+      if (_liveDb == null || ReferenceEquals(_liveDb, _db))
+      {
+        new Handler(Looper.MainLooper).Post(() =>
+        {
+          _db.UpdateGlobals();
+        });
+      }
 
       FinishWithSuccess();
     }
@@ -360,11 +491,55 @@ namespace keepass2android
       {
         origFile.CopyTo(stream);
       }
-      stream.Position = 0;
-      _origFileHash = CalculateHash(stream);
+      byte[] remoteBytes = stream.ToArray();
+      _origFileHash = MemUtil.ByteArrayToHexString(SHA256.HashData(remoteBytes));
 
-      _db.MergeOtherVersion(stream);
+      _db.MergeOtherVersion(new MemoryStream(remoteBytes));
+      MergedOtherVersion = true;
 
+      // When saving a snapshot in the background, also merge the other version's changes into
+      // the still-open live database so subsequent edits include them and the UI stays current.
+      if (_liveDb != null && !ReferenceEquals(_liveDb, _db) && _app.OpenDatabases.Contains(_liveDb))
+      {
+        _mergedIntoLiveDb = MergeIntoLiveDatabase(_liveDb, remoteBytes);
+      }
+    }
+
+    private bool MergeIntoLiveDatabase(Database liveDb, byte[] remoteBytes)
+    {
+      bool writeLockAcquired = false;
+      while (_app.OpenDatabases.Contains(liveDb))
+      {
+        if (_app.DatabasesBackgroundModificationLock.TryEnterWriteLock(TimeSpan.FromMilliseconds(100)))
+        {
+          writeLockAcquired = true;
+          break;
+        }
+      }
+
+      if (!writeLockAcquired)
+        return false;
+
+      try
+      {
+        if (!_app.OpenDatabases.Contains(liveDb))
+          return false;
+        liveDb.MergeOtherVersion(new MemoryStream(remoteBytes));
+      }
+      finally
+      {
+        _app.DatabasesBackgroundModificationLock.ExitWriteLock();
+      }
+
+      new Handler(Looper.MainLooper).Post(() =>
+      {
+        if (_app.OpenDatabases.Contains(liveDb))
+        {
+          liveDb.UpdateGlobals();
+          _app.MarkAllGroupsAsDirty();
+        }
+      });
+      return true;
     }
 
     private Stream GetStreamForBaseFile(IFileStorage fileStorage, IOConnectionInfo ioc)
@@ -405,9 +580,16 @@ namespace keepass2android
       CachingFileStorage cachingFileStorage = fileStorage as CachingFileStorage;
       if (_origFileHash != null)
         cachingFileStorage?.SetKnownRemoteVersion(_origFileHash);
+      if (_streamForOrigFile != null && cachingFileStorage != null)
+        cachingFileStorage.WarnWhenSaveToRemoteFails = false;
       _db.SaveData(fileStorage);
       OrigFileChangedDuringSave = cachingFileStorage?.SourceFileChangedBeforeWrite == true;
+      RemoteSaveException = cachingFileStorage?.LastRemoteSaveException;
       _db.LastFileVersion = fileStorage.GetCurrentFileVersionFast(ioc);
+      if (_liveDb != null && !ReferenceEquals(_liveDb, _db) && (!MergedOtherVersion || _mergedIntoLiveDb))
+      {
+        _liveDb.ApplySavedStateFrom(_db);
+      }
     }
 
     private static string CalculateHash(MemoryStream stream)
