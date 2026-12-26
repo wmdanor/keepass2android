@@ -418,5 +418,126 @@ namespace KeePassLibTests
       Assert.Contains(merged.History, h => h.Strings.ReadSafe(PwDefs.TitleField) == "Earlier History" && h.LastModificationTime == occupiedSecond);
       Assert.Contains(merged.History, h => h.Strings.ReadSafe(PwDefs.TitleField) == loserTitle && h.LastModificationTime == tieSecond.AddSeconds(-2));
     }
+
+    [Fact]
+    public void MultiLineNoteNormalizedForWindowsMatchesSavedCopyAndDoesNotLoop()
+    {
+      // Matches EntryEditActivity / ModernEntryEditActivity saving multi-line notes in RAM
+      _entry.Strings.Set(PwDefs.NotesField, new ProtectedString(false, "line 1\nline 2\nline 3"));
+      KeePassLib.Utility.StrUtil.NormalizeNewLines(_entry.Strings, true);
+      _entry.LastModificationTime = Start.AddSeconds(10);
+
+      PwDatabase saved = Copy(_phone);
+      PwEntry savedEntry = Find(saved, _entry);
+      Assert.Equal("line 1\r\nline 2\r\nline 3", _entry.Strings.ReadSafe(PwDefs.NotesField));
+      Assert.Equal("line 1\nline 2\nline 3", savedEntry.Strings.ReadSafe(PwDefs.NotesField));
+
+      Assert.True(DatabaseComparison.ContainsAllChanges(saved, _phone));
+      Assert.True(DatabaseComparison.ContainsAllChanges(_phone, saved));
+      Assert.True(System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+          PwEntryMergeUtil.ComputeContentDigest(_entry),
+          PwEntryMergeUtil.ComputeContentDigest(savedEntry)));
+
+      uint historyBefore = _entry.History.UCount;
+      _phone.MergeIn(saved, PwMergeMethod.Synchronize, null);
+      Assert.Equal(historyBefore, _entry.History.UCount);
+
+      // Two open devices each edit a different multi-line note in the same second and sync twice
+      PwDatabase phone = Copy(_phone);
+      PwDatabase desktop = Copy(_phone);
+      PwEntry phoneEntry = Find(phone, _entry);
+      PwEntry desktopEntry = AddEntry(desktop, desktop.RootGroup, "Desktop MultiLine", 1);
+      desktopEntry.Strings.Set(PwDefs.NotesField, new ProtectedString(false, "alpha\nbeta"));
+      KeePassLib.Utility.StrUtil.NormalizeNewLines(desktopEntry.Strings, true);
+      desktopEntry.LastModificationTime = Start.AddSeconds(20);
+      phoneEntry.Strings.Set(PwDefs.NotesField, new ProtectedString(false, "line 1\nline 2\nupdated"));
+      KeePassLib.Utility.StrUtil.NormalizeNewLines(phoneEntry.Strings, true);
+      phoneEntry.LastModificationTime = Start.AddSeconds(20);
+
+      phone.MergeIn(Copy(desktop), PwMergeMethod.Synchronize, null);
+      desktop.MergeIn(Copy(phone), PwMergeMethod.Synchronize, null);
+      PwDatabase serverAfterSync = Copy(desktop);
+      Assert.True(DatabaseComparison.ContainsAllChanges(serverAfterSync, phone));
+      Assert.True(DatabaseComparison.ContainsAllChanges(serverAfterSync, desktop));
+      uint phoneHistAfterSync = Find(phone, _entry).History.UCount;
+      phone.MergeIn(serverAfterSync, PwMergeMethod.Synchronize, null);
+      Assert.Equal(phoneHistAfterSync, Find(phone, _entry).History.UCount);
+    }
+
+    [Fact]
+    public void ControlCharsAndProtectedMultiLineStringsCanonicalizeWithoutDemotion()
+    {
+      _entry.Strings.Set(PwDefs.NotesField, new ProtectedString(false, "\u0001line 1\rline 2\uFFFE\uFFFF\tline 3"));
+      _entry.Strings.Set(PwDefs.UrlField, new ProtectedString(false, "\u0002"));
+      _entry.OverrideUrl = "https://example.com/\u0003a\r\nb";
+      _entry.Tags = new List<string> { "tag\r\none\u0004" };
+      _entry.AutoType.DefaultSequence = "{USERNAME}\r\n{PASSWORD}\u0005";
+
+      byte[] secretCrLf = System.Text.Encoding.UTF8.GetBytes("line1\r\nline2");
+      byte[] secretLf = System.Text.Encoding.UTF8.GetBytes("line1\nline2");
+      var protectedCrLf = new ProtectedString(true, secretCrLf);
+      var protectedLf = new ProtectedString(true, secretLf);
+      Array.Clear(secretCrLf, 0, secretCrLf.Length);
+      Array.Clear(secretLf, 0, secretLf.Length);
+      _entry.Strings.Set(PwDefs.PasswordField, protectedCrLf);
+
+      PwDatabase roundTripped = Copy(_phone);
+      PwEntry rtEntry = Find(roundTripped, _entry);
+      rtEntry.Strings.Set(PwDefs.PasswordField, protectedLf);
+      rtEntry.Strings.Remove(PwDefs.UrlField);
+
+      var plainTextField = typeof(ProtectedString).GetField(
+          "m_strPlainText",
+          System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+      Assert.NotNull(plainTextField);
+
+      Assert.True(PwEntryMergeUtil.EqualsContentAtSecondPrecision(_entry, rtEntry));
+      Assert.True(System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+          PwEntryMergeUtil.ComputeContentDigest(_entry),
+          PwEntryMergeUtil.ComputeContentDigest(rtEntry)));
+      Assert.Null(plainTextField!.GetValue(protectedCrLf));
+      Assert.Null(plainTextField.GetValue(protectedLf));
+      Assert.True(DatabaseComparison.ContainsAllChanges(roundTripped, _phone));
+    }
+
+    [Fact]
+    public void RepeatedMergeOfOlderVersionWithOccupiedSecondDoesNotDuplicateHistory()
+    {
+      DateTime t2 = Start.AddSeconds(2);
+      DateTime t4 = Start.AddSeconds(4);
+
+      // Database A has an edit at t+2s (now in History) and a newer edit at t+4s
+      PwDatabase dbA = Copy(_phone);
+      PwEntry entryA = Find(dbA, _entry);
+      entryA.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "A at t2"));
+      entryA.LastModificationTime = t2;
+      entryA.CreateBackup(null);
+      entryA.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "A at t4"));
+      entryA.LastModificationTime = t4;
+
+      // Database B has a different edit at the same t+2s
+      PwDatabase dbB = Copy(_phone);
+      PwEntry entryB = Find(dbB, _entry);
+      entryB.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "B at t2"));
+      entryB.LastModificationTime = t2;
+
+      // Repeated merges of B into A (modCmpSec < 0) must add B's shifted backup only once
+      dbA.MergeIn(Copy(dbB), PwMergeMethod.Synchronize, null);
+      Assert.Equal(1, entryA.History.Count(h => h.Strings.ReadSafe(PwDefs.TitleField) == "B at t2"));
+      dbA.MergeIn(Copy(dbB), PwMergeMethod.Synchronize, null);
+      Assert.Equal(1, entryA.History.Count(h => h.Strings.ReadSafe(PwDefs.TitleField) == "B at t2"));
+
+      // Symmetric modCmpSec > 0 check: merging A (newer) into B (older) twice must not duplicate B's backup
+      PwDatabase dbB2 = Copy(dbB);
+      PwEntry entryB2 = Find(dbB2, _entry);
+      dbB2.MergeIn(Copy(dbA), PwMergeMethod.Synchronize, null);
+      Assert.Equal(1, entryB2.History.Count(h => h.Strings.ReadSafe(PwDefs.TitleField) == "B at t2"));
+      // Also test when A already holds B shifted to t+1s and another older-B copy is merged in
+      PwDatabase dbB3 = Copy(dbB);
+      Find(dbB3, _entry).Strings.Set(PwDefs.TitleField, new ProtectedString(false, "B at t2"));
+      Find(dbB3, _entry).LastModificationTime = t2;
+      dbB3.MergeIn(Copy(dbA), PwMergeMethod.Synchronize, null);
+      Assert.Equal(1, Find(dbB3, _entry).History.Count(h => h.Strings.ReadSafe(PwDefs.TitleField) == "B at t2"));
+    }
   }
 }

@@ -1148,6 +1148,43 @@ namespace Kp2aModern.Tests
       Assert.Equal(new[] { "shared", "from desktop" }, OnServer);
     }
 
+    [Fact]
+    public void SyncMergeUploadInterruptedDoesNotReportFailure()
+    {
+      // L9: InterruptedIOException thrown during conflict-merge remote upload must behave
+      // like WasInterrupted (no error Finish callback, no supervisor warning, sync cleared).
+      EditOffline("from phone");
+      _server.Content = Text("shared", "from desktop");
+
+      int replaceCalls = 0;
+      _server.BeforeReplace = () =>
+      {
+        Interlocked.Increment(ref replaceCalls);
+        throw new Java.IO.InterruptedIOException();
+      };
+
+      bool finishCalled = false;
+      new SynchronizeCachedDatabase(_app, _app.Database, new ActionOnOperationFinished(_app, (success, msg, _) =>
+      {
+        finishCalled = true;
+      }), new BackgroundDatabaseModificationLocker(_app)).Run();
+
+      Assert.Equal(1, replaceCalls);
+      Assert.False(finishCalled);
+      Assert.Equal(0, _app.Warnings);
+      Assert.False(_app.Database.SynchronizationRunning);
+      Assert.Equal(1, _app.ExternalSaveSucceededCount);
+      Assert.True(_app.Storage().HasLocalChanges(_app.Database.Ioc));
+      Assert.Contains("from phone", _app.Database.Lines);
+      Assert.Contains("from desktop", _app.Database.Lines);
+
+      // Next sync uploads the already-merged cache cleanly
+      _server.BeforeReplace = () => { };
+      Assert.True(Sync().Success);
+      Assert.Contains("from phone", OnServer);
+      Assert.Contains("from desktop", OnServer);
+    }
+
     private sealed class InterruptAfterMergeWatcher(IDatabaseModificationWatcher inner) : IDatabaseModificationWatcher
     {
       public void BeforeModifyDatabases() => inner.BeforeModifyDatabases();

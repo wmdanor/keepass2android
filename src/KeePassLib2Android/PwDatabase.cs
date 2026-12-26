@@ -897,7 +897,7 @@ namespace KeePassLib
 
             if (modCmpSec > 0)
             {
-              if (!bContentEquals && !PwEntryMergeUtil.HasBackupWithContent(pe, peLocal, requireSameSecond: true))
+              if (!bContentEquals && !PwEntryMergeUtil.HasBackupWithContent(pe, peLocal, requireSameSecond: true, allowEarlierSecond: true))
               {
                 DateTime backupTime = PwEntryMergeUtil.FindDistinctBackupTime(
                     peLocal.LastModificationTime, peLocal.History, pe.History, allowExactSecond: true);
@@ -909,7 +909,7 @@ namespace KeePassLib
             }
             else if (modCmpSec < 0)
             {
-              if (!bContentEquals && !PwEntryMergeUtil.HasBackupWithContent(peLocal, pe, requireSameSecond: true))
+              if (!bContentEquals && !PwEntryMergeUtil.HasBackupWithContent(peLocal, pe, requireSameSecond: true, allowEarlierSecond: true))
               {
                 DateTime backupTime = PwEntryMergeUtil.FindDistinctBackupTime(
                     pe.LastModificationTime, peLocal.History, pe.History, allowExactSecond: true);

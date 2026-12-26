@@ -651,6 +651,11 @@ namespace keepass2android.Io
       catch (Exception e)
       {
         LastRemoteSaveException = e;
+        if (e is Java.Lang.InterruptedException || e is Java.IO.InterruptedIOException)
+        {
+          Kp2aLog.Log("interrupted while saving to remote " + GetDisplayName(ioc));
+          return false;
+        }
         Kp2aLog.Log("couldn't save to remote " + GetDisplayName(ioc));
         Kp2aLog.Log(e.ToString());
         //notify the supervisor so it might display a warning or schedule a retry

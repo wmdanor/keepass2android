@@ -337,6 +337,13 @@ namespace keepass2android
                   {
                     origFileChanged = true;
                   }
+                  else if (_saveDb.RemoteSaveException is Java.Lang.InterruptedException
+                           || _saveDb.RemoteSaveException is Java.IO.InterruptedIOException)
+                  {
+                    // Local cache persisted the merged DB cleanly, and uploading was interrupted.
+                    _app.MarkExternalSaveSucceeded(_database);
+                    OnInterrupted();
+                  }
                   else if (_saveDb.RemoteSaveException != null)
                   {
                     // Local cache persisted the merged DB cleanly, but uploading to remote failed.

@@ -84,7 +84,7 @@ namespace KeePassLib
       if (!a.Uuid.Equals(b.Uuid)) return false;
       if (!ProtectedStringDictionariesEqual(a.Strings, b.Strings)) return false;
       if (!ProtectedBinaryDictionariesEqual(a.Binaries, b.Binaries)) return false;
-      if (!a.AutoType.Equals(b.AutoType)) return false;
+      if (!AutoTypeEqualsCanonical(a.AutoType, b.AutoType)) return false;
 
       if (a.IconId != b.IconId) return false;
       if (!a.CustomIconUuid.Equals(b.CustomIconUuid)) return false;
@@ -95,23 +95,31 @@ namespace KeePassLib
       if (a.Expires != b.Expires) return false;
       if (CompareUtcSeconds(a.ExpiryTime, b.ExpiryTime, false) != 0) return false;
 
-      if (a.OverrideUrl != b.OverrideUrl) return false;
+      if (CanonicalizePlainText(a.OverrideUrl) != CanonicalizePlainText(b.OverrideUrl)) return false;
       if (a.QualityCheck != b.QualityCheck) return false;
-      if (!MemUtil.ListsEqual<string>(a.Tags, b.Tags)) return false;
+      if (!CanonicalStringListsEqual(a.Tags, b.Tags)) return false;
       if (!a.CustomData.Equals(b.CustomData)) return false;
 
       return true;
     }
 
-    public static bool HasBackupWithContent(PwEntry entry, PwEntry candidate, bool requireSameSecond)
+    public static bool HasBackupWithContent(
+        PwEntry entry,
+        PwEntry candidate,
+        bool requireSameSecond,
+        bool allowEarlierSecond = false)
     {
       if (entry == null || candidate == null)
         return false;
 
       foreach (PwEntry hist in entry.History)
       {
-        if (requireSameSecond && CompareUtcSeconds(hist.LastModificationTime, candidate.LastModificationTime, true) != 0)
-          continue;
+        if (requireSameSecond)
+        {
+          int cmp = CompareUtcSeconds(hist.LastModificationTime, candidate.LastModificationTime, true);
+          if (allowEarlierSecond ? cmp > 0 : cmp != 0)
+            continue;
+        }
         if (EqualsContentAtSecondPrecision(hist, candidate))
           return true;
       }
@@ -129,7 +137,7 @@ namespace KeePassLib
       if (entry == null) throw new ArgumentNullException(nameof(entry));
 
       using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-      AppendEntryContent(hash, entry, includeProtectionFlags: false, nullEmptyEquivStd: true);
+      AppendEntryContent(hash, entry, includeProtectionFlags: false, nullEmptyEquivStd: true, canonicalizeText: true);
       return hash.GetHashAndReset();
     }
 
@@ -143,7 +151,7 @@ namespace KeePassLib
       if (entry == null) throw new ArgumentNullException(nameof(entry));
 
       using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-      AppendEntryContent(hash, entry, includeProtectionFlags: true, nullEmptyEquivStd: false);
+      AppendEntryContent(hash, entry, includeProtectionFlags: true, nullEmptyEquivStd: false, canonicalizeText: false);
 
       bool hasParent = entry.ParentGroup != null;
       AppendBool(hash, hasParent);
@@ -156,7 +164,7 @@ namespace KeePassLib
       foreach (PwEntry hist in entry.History)
       {
         AppendInt64(hash, TimeUtil.ToUtc(hist.LastModificationTime, true).Ticks);
-        AppendEntryContent(hash, hist, includeProtectionFlags: true, nullEmptyEquivStd: false);
+        AppendEntryContent(hash, hist, includeProtectionFlags: true, nullEmptyEquivStd: false, canonicalizeText: false);
       }
 
       return hash.GetHashAndReset();
@@ -219,6 +227,80 @@ namespace KeePassLib
       return copy;
     }
 
+    private static string CanonicalizePlainText(string value)
+    {
+      if (string.IsNullOrEmpty(value))
+        return string.Empty;
+      return StrUtil.SafeXmlString(StrUtil.NormalizeNewLines(value, false));
+    }
+
+    private static bool CanonicalStringListsEqual(List<string> a, List<string> b)
+    {
+      if (a.Count != b.Count)
+        return false;
+      for (int i = 0; i < a.Count; ++i)
+      {
+        if (!string.Equals(CanonicalizePlainText(a[i]), CanonicalizePlainText(b[i]), StringComparison.Ordinal))
+          return false;
+      }
+      return true;
+    }
+
+    private static bool AutoTypeEqualsCanonical(AutoTypeConfig a, AutoTypeConfig b)
+    {
+      if (ReferenceEquals(a, b))
+        return true;
+      if (a == null || b == null)
+        return false;
+      if (a.Enabled != b.Enabled)
+        return false;
+      if (a.ObfuscationOptions != b.ObfuscationOptions)
+        return false;
+      if (!string.Equals(CanonicalizePlainText(a.DefaultSequence), CanonicalizePlainText(b.DefaultSequence), StringComparison.Ordinal))
+        return false;
+      if (a.AssociationsCount != b.AssociationsCount)
+        return false;
+      for (int i = 0; i < a.AssociationsCount; ++i)
+      {
+        AutoTypeAssociation assocA = a.GetAt(i);
+        AutoTypeAssociation assocB = b.GetAt(i);
+        if (!string.Equals(CanonicalizePlainText(assocA.WindowName), CanonicalizePlainText(assocB.WindowName), StringComparison.Ordinal))
+          return false;
+        if (!string.Equals(CanonicalizePlainText(assocA.Sequence), CanonicalizePlainText(assocB.Sequence), StringComparison.Ordinal))
+          return false;
+      }
+      return true;
+    }
+
+    // Normalizes CRLF/CR to LF and strips XML 1.0 invalid characters (matching
+    // StrUtil.SafeXmlString + XML EOL normalization) directly on UTF-8 bytes so
+    // ProtectedString secrets are never demoted to managed strings.
+    private static int CanonicalizeUtf8Into(byte[] src, byte[] dst)
+    {
+      int outLen = 0;
+      for (int i = 0; i < src.Length; ++i)
+      {
+        byte b = src[i];
+        if (b == (byte)'\r')
+        {
+          if (i + 1 < src.Length && src[i + 1] == (byte)'\n')
+            ++i;
+          dst[outLen++] = (byte)'\n';
+          continue;
+        }
+        if (b < 0x20 && b != (byte)'\t' && b != (byte)'\n')
+          continue;
+        if (b == 0xEF && i + 2 < src.Length && src[i + 1] == 0xBF
+            && (src[i + 2] == 0xBE || src[i + 2] == 0xBF))
+        {
+          i += 2;
+          continue;
+        }
+        dst[outLen++] = b;
+      }
+      return outLen;
+    }
+
     private static bool ProtectedStringDictionariesEqual(ProtectedStringDictionary a, ProtectedStringDictionary b)
     {
       foreach (KeyValuePair<string, ProtectedString> kvp in a)
@@ -239,7 +321,7 @@ namespace KeePassLib
           continue;
         if (!PwDefs.IsStandardField(kvp.Key))
           return false;
-        if (!kvp.Value.IsEmpty)
+        if (!ProtectedStringsEqual(kvp.Value, ProtectedString.Empty))
           return false;
       }
 
@@ -253,14 +335,20 @@ namespace KeePassLib
 
       byte[] bytesA = (a ?? ProtectedString.Empty).ReadUtf8();
       byte[] bytesB = (b ?? ProtectedString.Empty).ReadUtf8();
+      byte[] canonA = bytesA.Length > 0 ? new byte[bytesA.Length] : Array.Empty<byte>();
+      byte[] canonB = bytesB.Length > 0 ? new byte[bytesB.Length] : Array.Empty<byte>();
       try
       {
-        return CryptographicOperations.FixedTimeEquals(bytesA, bytesB);
+        int lenA = CanonicalizeUtf8Into(bytesA, canonA);
+        int lenB = CanonicalizeUtf8Into(bytesB, canonB);
+        return CryptographicOperations.FixedTimeEquals(canonA.AsSpan(0, lenA), canonB.AsSpan(0, lenB));
       }
       finally
       {
         MemUtil.ZeroByteArray(bytesA);
         MemUtil.ZeroByteArray(bytesB);
+        MemUtil.ZeroByteArray(canonA);
+        MemUtil.ZeroByteArray(canonB);
       }
     }
 
@@ -307,7 +395,8 @@ namespace KeePassLib
         IncrementalHash hash,
         PwEntry entry,
         bool includeProtectionFlags,
-        bool nullEmptyEquivStd)
+        bool nullEmptyEquivStd,
+        bool canonicalizeText)
     {
       AppendBytes(hash, entry.Uuid.UuidBytes);
 
@@ -320,21 +409,50 @@ namespace KeePassLib
       }
       stringEntries.Sort((x, y) => StringComparer.Ordinal.Compare(x.Key, y.Key));
 
-      AppendInt32(hash, stringEntries.Count);
-      foreach (KeyValuePair<string, ProtectedString> kvp in stringEntries)
+      var canonicalStrings = new List<(string Key, bool IsProtected, byte[] Bytes, int Length)>(stringEntries.Count);
+      try
       {
-        AppendString(hash, kvp.Key);
-        if (includeProtectionFlags)
-          AppendBool(hash, kvp.Value.IsProtected);
-        byte[] utf8 = kvp.Value.ReadUtf8();
-        try
+        foreach (KeyValuePair<string, ProtectedString> kvp in stringEntries)
         {
-          AppendBytes(hash, utf8);
+          byte[] utf8 = kvp.Value.ReadUtf8();
+          if (canonicalizeText)
+          {
+            byte[] canon = utf8.Length > 0 ? new byte[utf8.Length] : Array.Empty<byte>();
+            int canonLen;
+            try
+            {
+              canonLen = CanonicalizeUtf8Into(utf8, canon);
+            }
+            finally
+            {
+              MemUtil.ZeroByteArray(utf8);
+            }
+            if (nullEmptyEquivStd && PwDefs.IsStandardField(kvp.Key) && canonLen == 0)
+            {
+              MemUtil.ZeroByteArray(canon);
+              continue;
+            }
+            canonicalStrings.Add((kvp.Key, kvp.Value.IsProtected, canon, canonLen));
+          }
+          else
+          {
+            canonicalStrings.Add((kvp.Key, kvp.Value.IsProtected, utf8, utf8.Length));
+          }
         }
-        finally
+
+        AppendInt32(hash, canonicalStrings.Count);
+        foreach (var item in canonicalStrings)
         {
-          MemUtil.ZeroByteArray(utf8);
+          AppendString(hash, item.Key);
+          if (includeProtectionFlags)
+            AppendBool(hash, item.IsProtected);
+          AppendBytes(hash, item.Bytes, item.Length);
         }
+      }
+      finally
+      {
+        foreach (var item in canonicalStrings)
+          MemUtil.ZeroByteArray(item.Bytes);
       }
 
       var binaryEntries = new List<KeyValuePair<string, ProtectedBinary>>();
@@ -359,14 +477,16 @@ namespace KeePassLib
         }
       }
 
+      string Text(string value) => canonicalizeText ? CanonicalizePlainText(value) : (value ?? string.Empty);
+
       AppendBool(hash, entry.AutoType.Enabled);
       AppendInt32(hash, (int)entry.AutoType.ObfuscationOptions);
-      AppendString(hash, entry.AutoType.DefaultSequence ?? string.Empty);
+      AppendString(hash, Text(entry.AutoType.DefaultSequence));
       AppendInt32(hash, entry.AutoType.AssociationsCount);
       foreach (AutoTypeAssociation assoc in entry.AutoType.Associations)
       {
-        AppendString(hash, assoc.WindowName ?? string.Empty);
-        AppendString(hash, assoc.Sequence ?? string.Empty);
+        AppendString(hash, Text(assoc.WindowName));
+        AppendString(hash, Text(assoc.Sequence));
       }
 
       AppendInt32(hash, (int)entry.IconId);
@@ -378,13 +498,13 @@ namespace KeePassLib
       AppendBool(hash, entry.Expires);
       AppendInt64(hash, ToUtcSeconds(entry.ExpiryTime));
 
-      AppendString(hash, entry.OverrideUrl ?? string.Empty);
+      AppendString(hash, Text(entry.OverrideUrl));
       AppendBool(hash, entry.QualityCheck);
 
       List<string> tags = entry.Tags;
       AppendInt32(hash, tags.Count);
       foreach (string tag in tags)
-        AppendString(hash, tag ?? string.Empty);
+        AppendString(hash, Text(tag));
 
       var customDataEntries = new List<KeyValuePair<string, string>>();
       foreach (KeyValuePair<string, string> kvp in entry.CustomData)
@@ -420,15 +540,20 @@ namespace KeePassLib
 
     private static void AppendBytes(IncrementalHash hash, byte[] bytes)
     {
+      AppendBytes(hash, bytes, bytes?.Length ?? 0);
+    }
+
+    private static void AppendBytes(IncrementalHash hash, byte[] bytes, int length)
+    {
       if (bytes == null)
       {
         AppendInt32(hash, -1);
         return;
       }
 
-      AppendInt32(hash, bytes.Length);
-      if (bytes.Length > 0)
-        hash.AppendData(bytes);
+      AppendInt32(hash, length);
+      if (length > 0)
+        hash.AppendData(bytes.AsSpan(0, length));
     }
 
     private static void AppendString(IncrementalHash hash, string value)
