@@ -64,18 +64,29 @@ namespace keepass2android
 
     readonly IKp2aApp _app;
 
+    private readonly object _syncStateLock = new object();
+    private long _syncGeneration;
+    private long _activeSyncGeneration;
+
     /// <summary>
     /// Time when this database was last loaded/synchronized
     /// </summary>
     private DateTime lastSyncTime_ = DateTime.MaxValue;
     public DateTime LastSyncTime
     {
-      get => lastSyncTime_;
+      get
+      {
+        lock (_syncStateLock)
+          return lastSyncTime_;
+      }
       set
       {
-        lastSyncTime_ = value;
-        SynchronizationPending = false;
-        SynchronizationRunning = false;
+        lock (_syncStateLock)
+        {
+          lastSyncTime_ = value;
+          SynchronizationPending = false;
+          _activeSyncGeneration = 0;
+        }
       }
     }
 
@@ -87,7 +98,73 @@ namespace keepass2android
     /// <summary>
     /// True while a synchronization is running
     /// </summary>
-    public bool SynchronizationRunning { get; set; } = false;
+    public bool SynchronizationRunning
+    {
+      get
+      {
+        lock (_syncStateLock)
+          return _activeSyncGeneration != 0;
+      }
+      set
+      {
+        lock (_syncStateLock)
+        {
+          if (value)
+          {
+            if (_activeSyncGeneration == 0)
+              _activeSyncGeneration = ++_syncGeneration;
+          }
+          else
+          {
+            _activeSyncGeneration = 0;
+          }
+        }
+      }
+    }
+
+    /// <summary>
+    /// Marks a synchronization run as active and returns its unique ownership token so an
+    /// interrupted earlier sync cannot clear <see cref="SynchronizationRunning"/> for a newer sync.
+    /// </summary>
+    public long BeginSynchronization()
+    {
+      lock (_syncStateLock)
+      {
+        _activeSyncGeneration = ++_syncGeneration;
+        return _activeSyncGeneration;
+      }
+    }
+
+    /// <summary>
+    /// Clears <see cref="SynchronizationRunning"/> only if <paramref name="generation"/> is still
+    /// the active synchronization token.
+    /// </summary>
+    public void EndSynchronization(long generation)
+    {
+      if (generation == 0)
+        return;
+
+      lock (_syncStateLock)
+      {
+        if (_activeSyncGeneration == generation)
+          _activeSyncGeneration = 0;
+      }
+    }
+
+    /// <summary>
+    /// Records a successful sync timestamp and clears <see cref="SynchronizationRunning"/> only if
+    /// <paramref name="generation"/> is still the active synchronization token.
+    /// </summary>
+    public void CompleteSynchronization(long generation, DateTime syncTime)
+    {
+      lock (_syncStateLock)
+      {
+        lastSyncTime_ = syncTime;
+        SynchronizationPending = false;
+        if (_activeSyncGeneration == generation)
+          _activeSyncGeneration = 0;
+      }
+    }
 
     public Database(IDrawableFactory drawableFactory, IKp2aApp app)
     {

@@ -269,5 +269,154 @@ namespace KeePassLibTests
       _phone.NameChanged = DateTime.UtcNow.AddMinutes(1);
       Assert.False(IsContainedIn(desktop));
     }
+
+    [Fact]
+    public void InPlaceMergeInChangesRenderFingerprintWithoutDemotingProtectedStrings()
+    {
+      byte[] secretUtf8 = System.Text.Encoding.UTF8.GetBytes("TopSecretPassword!");
+      var protectedPassword = new ProtectedString(true, secretUtf8);
+      Array.Clear(secretUtf8, 0, secretUtf8.Length);
+      _entry.Strings.Set(PwDefs.PasswordField, protectedPassword);
+
+      var plainTextField = typeof(ProtectedString).GetField(
+          "m_strPlainText",
+          System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+      Assert.NotNull(plainTextField);
+
+      byte[] beforeDigest = PwEntryMergeUtil.ComputeRenderFingerprint(_entry);
+      Assert.Null(plainTextField!.GetValue(protectedPassword));
+
+      // Touch(false) only updates LastAccessTime/UsageCount and must not force a view reload
+      _entry.Touch(false);
+      Assert.True(System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+          beforeDigest, PwEntryMergeUtil.ComputeRenderFingerprint(_entry)));
+      Assert.Null(plainTextField.GetValue(protectedPassword));
+
+      // Simulate background sync merging a newer remote edit into _entry in place
+      PwDatabase remote = Copy(_phone);
+      PwEntry remoteEntry = Find(remote, _entry);
+      remoteEntry.CreateBackup(null);
+      remoteEntry.Strings.Set(PwDefs.NotesField, new ProtectedString(false, "Updated on desktop"));
+      remoteEntry.LastModificationTime = Start.AddMinutes(5);
+
+      _phone.MergeIn(remote, PwMergeMethod.Synchronize, null);
+
+      // PwDatabase.MergeIn mutates the existing PwEntry instance in place
+      PwEntry afterEntry = Find(_phone, _entry);
+      Assert.Same(_entry, afterEntry);
+
+      byte[] afterDigest = PwEntryMergeUtil.ComputeRenderFingerprint(afterEntry);
+      Assert.False(System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(beforeDigest, afterDigest));
+    }
+
+    [Fact]
+    public void SameSecondConcurrentEditsConvergeDeterministicallyAndPreserveLoserInBothDirections()
+    {
+      DateTime tieSecond = Start.AddSeconds(10);
+
+      PwDatabase phone = Copy(_phone);
+      PwDatabase desktop = Copy(_phone);
+
+      PwEntry phoneEntry = Find(phone, _entry);
+      phoneEntry.CreateBackup(null);
+      phoneEntry.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "Phone Same-Second Edit"));
+      phoneEntry.Strings.Set(PwDefs.PasswordField, new ProtectedString(true, System.Text.Encoding.UTF8.GetBytes("phone-secret")));
+      // Sub-second ticks in RAM while remote KDBX4 has whole-second .000 ticks
+      phoneEntry.LastModificationTime = tieSecond.AddMilliseconds(750);
+
+      PwEntry desktopEntry = Find(desktop, _entry);
+      desktopEntry.CreateBackup(null);
+      desktopEntry.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "Desktop Same-Second Edit"));
+      desktopEntry.Strings.Set(PwDefs.PasswordField, new ProtectedString(true, System.Text.Encoding.UTF8.GetBytes("desktop-secret")));
+      desktopEntry.LastModificationTime = tieSecond;
+
+      // Bug 3b: DatabaseComparison must NOT treat differing same-second edits as contained
+      Assert.False(DatabaseComparison.ContainsAllChanges(desktop, phone));
+      Assert.False(DatabaseComparison.ContainsAllChanges(phone, desktop));
+
+      // Merge in BOTH directions and verify identical winner + preserved loser
+      PwDatabase phoneMerged = Copy(phone);
+      phoneMerged.MergeIn(Copy(desktop), PwMergeMethod.Synchronize, null);
+
+      PwDatabase desktopMerged = Copy(desktop);
+      desktopMerged.MergeIn(Copy(phone), PwMergeMethod.Synchronize, null);
+
+      PwEntry mergedFromPhone = Find(phoneMerged, _entry);
+      PwEntry mergedFromDesktop = Find(desktopMerged, _entry);
+
+      string winnerTitle = mergedFromPhone.Strings.ReadSafe(PwDefs.TitleField);
+      Assert.Equal(winnerTitle, mergedFromDesktop.Strings.ReadSafe(PwDefs.TitleField));
+      Assert.Equal(
+          mergedFromPhone.Strings.ReadSafe(PwDefs.PasswordField),
+          mergedFromDesktop.Strings.ReadSafe(PwDefs.PasswordField));
+
+      string loserTitle = winnerTitle == "Phone Same-Second Edit"
+          ? "Desktop Same-Second Edit"
+          : "Phone Same-Second Edit";
+
+      // Both directions preserve the original base entry AND the losing same-second edit at tieSecond - 1s
+      Assert.Contains(mergedFromPhone.History, h => h.Strings.ReadSafe(PwDefs.TitleField) == loserTitle && h.LastModificationTime == tieSecond.AddSeconds(-1));
+      Assert.Contains(mergedFromDesktop.History, h => h.Strings.ReadSafe(PwDefs.TitleField) == loserTitle && h.LastModificationTime == tieSecond.AddSeconds(-1));
+      Assert.Contains(mergedFromPhone.History, h => h.Strings.ReadSafe(PwDefs.TitleField) == "Entry");
+      Assert.Contains(mergedFromDesktop.History, h => h.Strings.ReadSafe(PwDefs.TitleField) == "Entry");
+
+      // Post-merge comparison must see both original edits as contained (no endless merge loop)
+      PwDatabase persistedMerged = Copy(phoneMerged);
+      Assert.True(DatabaseComparison.ContainsAllChanges(persistedMerged, phone));
+      Assert.True(DatabaseComparison.ContainsAllChanges(persistedMerged, desktop));
+
+      // A later edit to the winning entry must not clobber the tie-break loser in History
+      mergedFromPhone.CreateBackup(null);
+      mergedFromPhone.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "Later Edit"));
+      mergedFromPhone.LastModificationTime = tieSecond.AddMinutes(5);
+      PwDatabase afterLaterMerge = Copy(mergedFromPhone.ParentGroup != null ? phoneMerged : phoneMerged);
+      afterLaterMerge.MergeIn(persistedMerged, PwMergeMethod.Synchronize, null);
+      PwEntry finalEntry = Find(afterLaterMerge, _entry);
+      Assert.Equal("Later Edit", finalEntry.Strings.ReadSafe(PwDefs.TitleField));
+      Assert.Contains(finalEntry.History, h => h.Strings.ReadSafe(PwDefs.TitleField) == winnerTitle);
+      Assert.Contains(finalEntry.History, h => h.Strings.ReadSafe(PwDefs.TitleField) == loserTitle);
+    }
+
+    [Fact]
+    public void SameSecondEqualContentWithSubSecondDifferenceDoesNotCreateSpuriousHistory()
+    {
+      _entry.LastModificationTime = Start.AddMilliseconds(400);
+      PwDatabase roundTripped = Copy(_phone);
+      uint historyBefore = _entry.History.UCount;
+
+      _phone.MergeIn(roundTripped, PwMergeMethod.Synchronize, null);
+
+      Assert.Equal(historyBefore, _entry.History.UCount);
+    }
+
+    [Fact]
+    public void SameSecondTieWithOccupiedPreviousSecondUsesEarlierFreeSecond()
+    {
+      DateTime tieSecond = Start.AddSeconds(10);
+      DateTime occupiedSecond = tieSecond.AddSeconds(-1);
+
+      // Existing history entry occupies tieSecond - 1s
+      _entry.CreateBackup(null);
+      _entry.History.GetAt(_entry.History.UCount - 1).LastModificationTime = occupiedSecond;
+      _entry.History.GetAt(_entry.History.UCount - 1).Strings.Set(PwDefs.TitleField, new ProtectedString(false, "Earlier History"));
+
+      PwDatabase phone = Copy(_phone);
+      PwDatabase desktop = Copy(_phone);
+
+      PwEntry phoneEntry = Find(phone, _entry);
+      phoneEntry.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "Phone Tie"));
+      phoneEntry.LastModificationTime = tieSecond;
+
+      PwEntry desktopEntry = Find(desktop, _entry);
+      desktopEntry.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "Desktop Tie"));
+      desktopEntry.LastModificationTime = tieSecond;
+
+      phone.MergeIn(desktop, PwMergeMethod.Synchronize, null);
+
+      PwEntry merged = Find(phone, _entry);
+      string loserTitle = merged.Strings.ReadSafe(PwDefs.TitleField) == "Phone Tie" ? "Desktop Tie" : "Phone Tie";
+      Assert.Contains(merged.History, h => h.Strings.ReadSafe(PwDefs.TitleField) == "Earlier History" && h.LastModificationTime == occupiedSecond);
+      Assert.Contains(merged.History, h => h.Strings.ReadSafe(PwDefs.TitleField) == loserTitle && h.LastModificationTime == tieSecond.AddSeconds(-2));
+    }
   }
 }

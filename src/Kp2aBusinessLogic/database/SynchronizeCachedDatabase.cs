@@ -16,7 +16,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
+using System.Threading;
 using Android.App;
 using Android.Content;
 using Android.OS;
@@ -31,9 +33,19 @@ namespace keepass2android
 {
   public class SynchronizeCachedDatabase : OperationWithFinishHandler
   {
+    private sealed class SyncGate
+    {
+      public readonly SemaphoreSlim Semaphore = new SemaphoreSlim(1, 1);
+      public int ActiveUsers;
+    }
+
+    private static readonly object SyncGatesLock = new object();
+    private static readonly Dictionary<string, SyncGate> SyncGates = new Dictionary<string, SyncGate>(StringComparer.Ordinal);
+
     private readonly IKp2aApp _app;
     private IDatabaseModificationWatcher _modificationWatcher;
     private readonly Database _database;
+    private long _syncToken;
 
     //how often we start again if another device changes the source file while we are synchronizing
     private const int MaxRetries = 3;
@@ -50,7 +62,130 @@ namespace keepass2android
 
     public override void Run()
     {
-      Run(MaxRetries);
+      string iocKey = _database?.Ioc?.Path ?? string.Empty;
+      EnsureSyncStarted();
+
+      SyncGate gate = null;
+      try
+      {
+        gate = AcquireSyncGate(iocKey);
+        Run(MaxRetries);
+      }
+      catch (Java.Lang.InterruptedException e)
+      {
+        OnInterrupted();
+        Kp2aLog.LogUnexpectedError(e);
+        //no Finish()
+      }
+      catch (Java.IO.InterruptedIOException e)
+      {
+        OnInterrupted();
+        Kp2aLog.LogUnexpectedError(e);
+        //no Finish()
+      }
+      catch (Exception e)
+      {
+        EndSyncRunning();
+        Kp2aLog.LogUnexpectedError(e);
+        Finish(false, ExceptionUtil.GetErrorMessage(e));
+      }
+      finally
+      {
+        if (gate != null)
+          ReleaseSyncGate(iocKey, gate);
+      }
+    }
+
+    private static SyncGate AcquireSyncGate(string iocKey)
+    {
+      SyncGate gate;
+      lock (SyncGatesLock)
+      {
+        if (!SyncGates.TryGetValue(iocKey, out gate))
+        {
+          gate = new SyncGate();
+          SyncGates[iocKey] = gate;
+        }
+        gate.ActiveUsers++;
+      }
+
+      bool acquired = false;
+      try
+      {
+        while (true)
+        {
+          ThrowIfInterrupted();
+          if (gate.Semaphore.Wait(TimeSpan.FromMilliseconds(100)))
+          {
+            acquired = true;
+            ThrowIfInterrupted();
+            return gate;
+          }
+        }
+      }
+      catch
+      {
+        if (acquired)
+          gate.Semaphore.Release();
+        DecrementGateUsers(iocKey, gate);
+        throw;
+      }
+    }
+
+    private static void ReleaseSyncGate(string iocKey, SyncGate gate)
+    {
+      gate.Semaphore.Release();
+      DecrementGateUsers(iocKey, gate);
+    }
+
+    private static void DecrementGateUsers(string iocKey, SyncGate gate)
+    {
+      bool shouldDispose = false;
+      lock (SyncGatesLock)
+      {
+        gate.ActiveUsers--;
+        if (gate.ActiveUsers <= 0)
+        {
+          if (SyncGates.TryGetValue(iocKey, out var current) && ReferenceEquals(current, gate))
+            SyncGates.Remove(iocKey);
+          shouldDispose = true;
+        }
+      }
+
+      if (shouldDispose)
+        gate.Semaphore.Dispose();
+    }
+
+    private static void ThrowIfInterrupted()
+    {
+      if (Java.Lang.Thread.Interrupted())
+        throw new Java.Lang.InterruptedException();
+    }
+
+    private void EnsureSyncStarted()
+    {
+      if (_syncToken == 0)
+        _syncToken = _database.BeginSynchronization();
+    }
+
+    private void EndSyncRunning()
+    {
+      if (_syncToken != 0)
+        _database.EndSynchronization(_syncToken);
+    }
+
+    private void CompleteSyncSuccess(Database reloaded = null)
+    {
+      DateTime now = DateTime.Now;
+      if (reloaded != null && !ReferenceEquals(reloaded, _database))
+      {
+        reloaded.LastSyncTime = now;
+        EndSyncRunning();
+      }
+      else
+      {
+        _database.CompleteSynchronization(_syncToken, now);
+      }
     }
 
     protected override void Finish(bool result, string message, bool importantMessage = false, Exception exception = null)
@@ -64,7 +199,7 @@ namespace keepass2android
     /// </summary>
     private void OnInterrupted()
     {
-      _database.SynchronizationRunning = false;
+      EndSyncRunning();
       ForgetThatKeyWasEntered();
     }
 
@@ -121,7 +256,9 @@ namespace keepass2android
     {
       try
       {
-        _database.SynchronizationRunning = true;
+        EnsureSyncStarted();
+        ThrowIfInterrupted();
+
         IOConnectionInfo ioc = _database.Ioc;
         IFileStorage fileStorage = _app.GetFileStorage(ioc);
         if (!(fileStorage is CachingFileStorage))
@@ -135,9 +272,11 @@ namespace keepass2android
         // Wait (interruptibly) for any in-flight non-blocking local save on this database so we
         // compare and upload the latest cached state rather than racing with an unfinished write.
         _app.WaitForPendingSaves(ioc, interruptible: true);
+        ThrowIfInterrupted();
 
         _database.OtherVersion.Unreadable = UnreadableVersion.None;
         MergeUnmergedCopies(cachingFileStorage, ioc);
+        ThrowIfInterrupted();
 
         //download file from remote location and calculate hash:
         StatusLogger.UpdateSubMessage(_app.GetResourceString(UiStringKey.DownloadingRemoteFile));
@@ -156,6 +295,8 @@ namespace keepass2android
           return;
         }
 
+        ThrowIfInterrupted();
+
         //check if remote file was modified:
         var baseVersionHash = cachingFileStorage.GetBaseVersionHash(ioc);
         Kp2aLog.Log("Checking for file change. baseVersionHash = " + baseVersionHash);
@@ -171,7 +312,7 @@ namespace keepass2android
           {
             //the app asks for the password afterwards and synchronizes again
             _database.OtherVersion.Unreadable = UnreadableVersion.SourceFile;
-            _database.SynchronizationRunning = false;
+            EndSyncRunning();
             Finish(false, _app.GetResourceString(UiStringKey.master_password_changed_not_synchronized));
             return;
           }
@@ -179,6 +320,7 @@ namespace keepass2android
           ForgetAnswerIfAllIsReadable();
           if (cachingFileStorage.HasLocalChanges(ioc) || _app.HasPendingOrFailedSave(ioc) || needsMerge)
           {
+            ThrowIfInterrupted();
             //conflict! need to merge
             //This includes that another device replaced our last upload without having seen it.
             bool origFileChanged = false;
@@ -188,15 +330,23 @@ namespace keepass2android
                 {
                   if (!success)
                   {
-                    _database.SynchronizationRunning = false;
+                    EndSyncRunning();
                     Finish(false, result);
                   }
                   else if (_saveDb.OrigFileChangedDuringSave)
                   {
                     origFileChanged = true;
                   }
+                  else if (_saveDb.RemoteSaveException != null)
+                  {
+                    // Local cache persisted the merged DB cleanly, but uploading to remote failed.
+                    _app.MarkExternalSaveSucceeded(_database);
+                    EndSyncRunning();
+                    Finish(false, ExceptionUtil.GetErrorMessage(_saveDb.RemoteSaveException), exception: _saveDb.RemoteSaveException);
+                  }
                   else
                   {
+                    CompleteSyncSuccess();
                     _app.MarkExternalSaveSucceeded(_database);
                     Finish(true, _app.GetResourceString(UiStringKey.SynchronizedDatabaseSuccessfully));
                   }
@@ -207,13 +357,22 @@ namespace keepass2android
             //a synchronization merges without a question, so this returns when it has finished
             _saveDb.Run();
 
+            if (_saveDb.WasInterrupted)
+            {
+              OnInterrupted();
+              return;
+            }
+
             _database.UpdateGlobals();
 
             _app.MarkAllGroupsAsDirty();
 
             //in this thread, so that it can still be interrupted
             if (origFileChanged)
+            {
+              ThrowIfInterrupted();
               Retry(retriesLeft);
+            }
           }
           else
           {
@@ -242,7 +401,7 @@ namespace keepass2android
                 // A full lock can also occur right after SeedLocalCacheIfUnchanged; LoadDatabase
                 // with ReplaceOpenDatabaseOnly refuses to re-add the closed database.
                 closedInTheMeantime |= !_app.OpenDatabases.Any(db => db.Ioc.IsSameFileAs(ioc));
-                _database.SynchronizationRunning = false;
+                EndSyncRunning();
                 Finish(false, closedInTheMeantime ? "" : result);
               }
               else
@@ -251,15 +410,15 @@ namespace keepass2android
                 if (reloaded != null)
                   reloaded.OtherVersion = _database.OtherVersion;
 
+                CompleteSyncSuccess(reloaded);
+
                 new Handler(Looper.MainLooper).Post(() =>
                             {
-                              _database.UpdateGlobals();
+                              (reloaded ?? _database).UpdateGlobals();
 
                               _app.MarkAllGroupsAsDirty();
                               Finish(true, _app.GetResourceString(UiStringKey.SynchronizedDatabaseSuccessfully));
                             });
-                _database.LastSyncTime = DateTime.Now;
-
               }
             });
             //remoteData comes from the source file, so no further sync is required afterwards
@@ -273,7 +432,10 @@ namespace keepass2android
 
             //the open database is still the one with the new change, so merge it
             if (savedInTheMeantime)
+            {
+              ThrowIfInterrupted();
               Retry(retriesLeft);
+            }
 
           }
         }
@@ -284,6 +446,7 @@ namespace keepass2android
 
           if (cachingFileStorage.HasLocalChanges(ioc))
           {
+            ThrowIfInterrupted();
             //but we have local changes -> upload:
             StatusLogger.UpdateSubMessage(_app.GetResourceString(UiStringKey.UploadingFile));
             try
@@ -293,16 +456,17 @@ namespace keepass2android
             }
             catch (SourceFileChangedException)
             {
+              ThrowIfInterrupted();
               Retry(retriesLeft);
               return;
             }
             StatusLogger.UpdateSubMessage("");
-            _database.LastSyncTime = DateTime.Now;
+            CompleteSyncSuccess();
             Finish(true, _app.GetResourceString(UiStringKey.SynchronizedDatabaseSuccessfully));
           }
           else
           {
-            _database.LastSyncTime = DateTime.Now;
+            CompleteSyncSuccess();
             //files are in sync: just set the result
             Finish(true, _app.GetResourceString(UiStringKey.FilesInSync));
           }
@@ -322,7 +486,7 @@ namespace keepass2android
       }
       catch (Exception e)
       {
-        _database.SynchronizationRunning = false;
+        EndSyncRunning();
         Kp2aLog.LogUnexpectedError(e);
         Finish(false, ExceptionUtil.GetErrorMessage(e));
       }
@@ -422,7 +586,7 @@ namespace keepass2android
         Run(retriesLeft - 1);
         return;
       }
-      _database.SynchronizationRunning = false;
+      EndSyncRunning();
       Finish(false, _app.GetResourceString(UiStringKey.source_file_keeps_changing));
     }
 
@@ -431,35 +595,58 @@ namespace keepass2android
       if (!_app.OpenDatabases.Any(db => db.Ioc.IsSameFileAs(ioc)))
       {
         //locked in the meantime
-        _database.SynchronizationRunning = false;
+        EndSyncRunning();
         Finish(false, _app.GetResourceString(UiStringKey.source_file_missing_not_restored));
         return;
       }
+      string iocKey = ioc?.Path ?? string.Empty;
       _app.AskYesNoCancel(UiStringKey.source_file_missing_title, UiStringKey.source_file_missing_message,
           UiStringKey.source_file_missing_restore,
           UiStringKey.no,
           (sender, args) => RunInWorkerThread(() =>
           {
-            StatusLogger.UpdateSubMessage(_app.GetResourceString(UiStringKey.RestoringRemoteFile));
+            SyncGate gate = null;
             try
             {
-              cachingFileStorage.UpdateRemoteFile(ioc,
-                  _app.GetBooleanPreference(PreferenceKey.UseFileTransactions), IConditionalReplace.NoFile);
+              gate = AcquireSyncGate(iocKey);
+              ThrowIfInterrupted();
+              StatusLogger.UpdateSubMessage(_app.GetResourceString(UiStringKey.RestoringRemoteFile));
+              try
+              {
+                cachingFileStorage.UpdateRemoteFile(ioc,
+                    _app.GetBooleanPreference(PreferenceKey.UseFileTransactions), IConditionalReplace.NoFile);
+              }
+              catch (SourceFileChangedException)
+              {
+                //the file is back
+                ThrowIfInterrupted();
+                Retry(retriesLeft);
+                return;
+              }
+              CompleteSyncSuccess();
+              Finish(true, _app.GetResourceString(UiStringKey.SynchronizedDatabaseSuccessfully));
             }
-            catch (SourceFileChangedException)
+            catch (Java.Lang.InterruptedException e)
             {
-              //the file is back
-              Retry(retriesLeft);
-              return;
+              OnInterrupted();
+              Kp2aLog.LogUnexpectedError(e);
             }
-            _database.LastSyncTime = DateTime.Now;
-            Finish(true, _app.GetResourceString(UiStringKey.SynchronizedDatabaseSuccessfully));
+            catch (Java.IO.InterruptedIOException e)
+            {
+              OnInterrupted();
+              Kp2aLog.LogUnexpectedError(e);
+            }
+            finally
+            {
+              if (gate != null)
+                ReleaseSyncGate(iocKey, gate);
+            }
           }),
           null,
           //also called if the app is locked before the user answers
           (sender, args) =>
           {
-            _database.SynchronizationRunning = false;
+            EndSyncRunning();
             Finish(false, _app.GetResourceString(UiStringKey.source_file_missing_not_restored));
           });
     }
@@ -474,7 +661,7 @@ namespace keepass2android
         }
         catch (Exception e)
         {
-          _database.SynchronizationRunning = false;
+          EndSyncRunning();
           Kp2aLog.LogUnexpectedError(e);
           Finish(false, ExceptionUtil.GetErrorMessage(e));
         }

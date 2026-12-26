@@ -980,6 +980,184 @@ namespace Kp2aModern.Tests
       Assert.Equal(new[] { "from desktop", "from phone", "shared" }, OnServer);
     }
 
+    [Fact]
+    public void ConflictMergeRemoteUploadFailureReportsFailureAndKeepsLocalChanges()
+    {
+      // Bug 2: when a conflict merge writes to local cache but the remote SFTP upload throws a
+      // non-conflict exception, SynchronizeCachedDatabase must fail with that error (not report
+      // "Synchronized database successfully") while preserving the merged DB in cache for retry.
+      EditOffline("from phone");
+      _server.Content = Text("shared", "from desktop");
+      _server.BeforeReplace = () => throw new IOException("SFTP connection reset during upload");
+
+      var failedResult = Sync();
+
+      Assert.False(failedResult.Success);
+      Assert.Contains("SFTP connection reset during upload", failedResult.Message);
+      Assert.DoesNotContain(nameof(UiStringKey.SynchronizedDatabaseSuccessfully), failedResult.Message);
+      Assert.False(_app.Database.SynchronizationRunning);
+      Assert.Equal(DateTime.MaxValue, _app.Database.LastSyncTime);
+      Assert.True(_app.Storage().HasLocalChanges(_app.Database.Ioc));
+      Assert.Equal(1, _app.ExternalSaveSucceededCount);
+      Assert.Equal(new[] { "from desktop", "from phone", "shared" }, _app.Database.Lines);
+      Assert.Equal(new[] { "shared", "from desktop" }, OnServer);
+
+      // Once connectivity returns, a retry uploads the merged local cache cleanly.
+      _server.BeforeReplace = () => { };
+      var retryResult = Sync();
+      Assert.True(retryResult.Success);
+      Assert.False(_app.Storage().HasLocalChanges(_app.Database.Ioc));
+      Assert.NotEqual(DateTime.MaxValue, _app.Database.LastSyncTime);
+      Assert.Equal(new[] { "from desktop", "from phone", "shared" }, OnServer);
+    }
+
+    [Fact]
+    public void ReloadOnlySyncSetsLastSyncTimeOnReloadedDatabase()
+    {
+      // Bug 4: when remote-only changes reload the database into a fresh Database instance,
+      // LastSyncTime must be recorded on the reloaded instance rather than only the discarded one.
+      Database original = _app.Database;
+      _server.Content = Text("shared", "from desktop");
+
+      var result = Sync();
+
+      Assert.True(result.Success);
+      Assert.NotSame(original, _app.Database);
+      Assert.NotEqual(DateTime.MaxValue, _app.Database.LastSyncTime);
+      Assert.False(_app.Database.SynchronizationRunning);
+      Assert.False(original.SynchronizationRunning);
+    }
+
+    [Fact]
+    public void OverlappingSyncsForSameIocSerializeAndSupersededInterruptDoesNotClearNewerSyncRunning()
+    {
+      // Bug 4: if CancelAll() interrupts Sync #1 while it is still inside remote I/O and Sync #2
+      // starts immediately for the same IOC, Sync #2 must wait for Sync #1 to exit rather than
+      // running concurrently, and Sync #1's OnInterrupted() must not clear Sync #2's SynchronizationRunning.
+      _server.Content = Text("shared", "from desktop");
+
+      using var sync1InRead = new ManualResetEventSlim(false);
+      using var releaseSync1 = new ManualResetEventSlim(false);
+      using var sync2EnteredRun = new ManualResetEventSlim(false);
+      using var sync2Done = new ManualResetEventSlim(false);
+
+      int activeReads = 0;
+      int maxConcurrentReads = 0;
+      int readCalls = 0;
+      bool sync1FinishedCallbackCalled = false;
+      bool sync2Success = false;
+      bool syncRunningObservedWhileSync2Waits = false;
+      bool syncRunningObservedAfterSync1Interrupted = false;
+
+      _server.BeforeRead = () =>
+      {
+        int current = Interlocked.Increment(ref activeReads);
+        int previousMax;
+        do
+        {
+          previousMax = maxConcurrentReads;
+          if (current <= previousMax) break;
+        } while (Interlocked.CompareExchange(ref maxConcurrentReads, current, previousMax) != previousMax);
+
+        try
+        {
+          int call = Interlocked.Increment(ref readCalls);
+          if (call == 1)
+          {
+            sync1InRead.Set();
+            Assert.True(releaseSync1.Wait(TimeSpan.FromSeconds(10)));
+            // Simulate CancelAll() interrupting Sync #1 while inside remote I/O
+            Java.Lang.Thread.InterruptCurrent();
+            throw new Java.IO.InterruptedIOException();
+          }
+          else
+          {
+            syncRunningObservedAfterSync1Interrupted = _app.Database.SynchronizationRunning;
+          }
+        }
+        finally
+        {
+          Interlocked.Decrement(ref activeReads);
+        }
+      };
+
+      var sync1Thread = new System.Threading.Thread(() =>
+      {
+        new SynchronizeCachedDatabase(_app, _app.Database, new ActionOnOperationFinished(_app, (_, _, _) =>
+        {
+          sync1FinishedCallbackCalled = true;
+        }), new BackgroundDatabaseModificationLocker(_app)).Run();
+      });
+      sync1Thread.Start();
+
+      Assert.True(sync1InRead.Wait(TimeSpan.FromSeconds(10)));
+
+      var sync2Thread = new System.Threading.Thread(() =>
+      {
+        sync2EnteredRun.Set();
+        new SynchronizeCachedDatabase(_app, _app.Database, new ActionOnOperationFinished(_app, (success, _, _) =>
+        {
+          sync2Success = success;
+          sync2Done.Set();
+        }), new BackgroundDatabaseModificationLocker(_app)).Run();
+      });
+      sync2Thread.Start();
+
+      Assert.True(sync2EnteredRun.Wait(TimeSpan.FromSeconds(10)));
+      // Give Sync #2 time to call BeginSynchronization() and block on the per-IOC sync gate
+      System.Threading.Thread.Sleep(150);
+      Assert.Equal(1, Volatile.Read(ref readCalls));
+      syncRunningObservedWhileSync2Waits = _app.Database.SynchronizationRunning;
+
+      // Let Sync #1 unwind with InterruptedIOException; Sync #2 must then proceed cleanly
+      releaseSync1.Set();
+      Assert.True(sync1Thread.Join(TimeSpan.FromSeconds(10)));
+      Assert.True(sync2Done.Wait(TimeSpan.FromSeconds(10)));
+      Assert.True(sync2Thread.Join(TimeSpan.FromSeconds(10)));
+
+      Assert.Equal(1, maxConcurrentReads);
+      Assert.Equal(2, readCalls);
+      Assert.False(sync1FinishedCallbackCalled);
+      Assert.True(syncRunningObservedWhileSync2Waits);
+      Assert.True(syncRunningObservedAfterSync1Interrupted);
+      Assert.True(sync2Success);
+      Assert.False(_app.Database.SynchronizationRunning);
+    }
+
+    [Fact]
+    public void SyncMergeInterruptedAfterLockReleaseSkipsRemoteUpload()
+    {
+      // Bug 4: if a sync merge SaveDb is interrupted right after releasing the modification lock,
+      // it must exit without uploading to remote storage or reporting success.
+      EditOffline("from phone");
+      _server.Content = Text("shared", "from desktop");
+
+      int replaceCalls = 0;
+      _server.BeforeReplace = () => Interlocked.Increment(ref replaceCalls);
+
+      bool finishCalled = false;
+      var interruptingWatcher = new InterruptAfterMergeWatcher(new BackgroundDatabaseModificationLocker(_app));
+      new SynchronizeCachedDatabase(_app, _app.Database, new ActionOnOperationFinished(_app, (_, _, _) =>
+      {
+        finishCalled = true;
+      }), interruptingWatcher).Run();
+
+      Assert.Equal(0, replaceCalls);
+      Assert.False(finishCalled);
+      Assert.False(_app.Database.SynchronizationRunning);
+      Assert.Equal(new[] { "shared", "from desktop" }, OnServer);
+    }
+
+    private sealed class InterruptAfterMergeWatcher(IDatabaseModificationWatcher inner) : IDatabaseModificationWatcher
+    {
+      public void BeforeModifyDatabases() => inner.BeforeModifyDatabases();
+      public void AfterModifyDatabases()
+      {
+        inner.AfterModifyDatabases();
+        Java.Lang.Thread.InterruptCurrent();
+      }
+    }
+
     private sealed class App : IKp2aApp, ICacheSupervisor
     {
       private readonly Context _context;
@@ -1033,7 +1211,8 @@ namespace Kp2aModern.Tests
       public void CloseDatabase(Database database) => IsLocked = true;
       public bool HasPendingOrFailedSave(IOConnectionInfo ioc) => false;
       public void WaitForPendingSaves(IOConnectionInfo? ioc = null, bool interruptible = false) { }
-      public void MarkExternalSaveSucceeded(Database db) { }
+      public int ExternalSaveSucceededCount { get; private set; }
+      public void MarkExternalSaveSucceeded(Database db) => ExternalSaveSucceededCount++;
 
       public int Warnings { get; private set; }
       public int Questions { get; private set; }

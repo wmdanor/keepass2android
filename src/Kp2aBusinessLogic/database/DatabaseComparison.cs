@@ -51,7 +51,7 @@ namespace keepass2android
         PwEntry otherEntry = entries[entry.Uuid].FirstOrDefault();
         if (otherEntry == null
               ? !WasDeleted(entry.Uuid, entry.LastModificationTime)
-              : !HasVersion(otherEntry, entry.LastModificationTime)
+              : !HasVersion(otherEntry, entry)
                 || IsNewer(entry.LocationChanged, otherEntry.LocationChanged))
           return false;
       }
@@ -59,10 +59,26 @@ namespace keepass2android
       return true;
     }
 
-    private static bool HasVersion(PwEntry entry, DateTime lastModification)
+    private static bool HasVersion(PwEntry otherEntry, PwEntry ownEntry)
     {
-      return InSeconds(entry.LastModificationTime) == InSeconds(lastModification)
-             || entry.History.Any(version => InSeconds(version.LastModificationTime) == InSeconds(lastModification));
+      long ownSeconds = InSeconds(ownEntry.LastModificationTime);
+      long otherSeconds = InSeconds(otherEntry.LastModificationTime);
+
+      if (otherSeconds == ownSeconds
+          && PwEntryMergeUtil.EqualsContentAtSecondPrecision(otherEntry, ownEntry))
+        return true;
+
+      foreach (PwEntry version in otherEntry.History)
+      {
+        if (!PwEntryMergeUtil.EqualsContentAtSecondPrecision(version, ownEntry))
+          continue;
+
+        long versionSeconds = InSeconds(version.LastModificationTime);
+        if (versionSeconds == ownSeconds || (otherSeconds >= ownSeconds && versionSeconds < ownSeconds))
+          return true;
+      }
+
+      return false;
     }
 
     private static bool IsNewer(DateTime own, DateTime other)

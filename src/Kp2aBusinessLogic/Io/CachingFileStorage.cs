@@ -620,6 +620,12 @@ namespace keepass2android.Io
     /// </summary>
     public bool SourceFileChangedBeforeWrite { get; private set; }
 
+    /// <summary>
+    /// Non-conflict exception from the last remote write attempt in <see cref="TryUpdateRemoteFile"/>,
+    /// or null if the remote write succeeded or failed due to a version conflict.
+    /// </summary>
+    public Exception LastRemoteSaveException { get; private set; }
+
     private string GetKnownRemoteVersion(IOConnectionInfo ioc)
     {
       if (_knownRemoteVersion != null)
@@ -630,6 +636,7 @@ namespace keepass2android.Io
 
     private bool TryUpdateRemoteFile(Stream cachedData, IOConnectionInfo ioc, bool useFileTransaction, string hash, string expectedRemoteHash)
     {
+      LastRemoteSaveException = null;
       try
       {
         UpdateRemoteFile(cachedData, ioc, useFileTransaction, hash, expectedRemoteHash);
@@ -643,6 +650,7 @@ namespace keepass2android.Io
       }
       catch (Exception e)
       {
+        LastRemoteSaveException = e;
         Kp2aLog.Log("couldn't save to remote " + GetDisplayName(ioc));
         Kp2aLog.Log(e.ToString());
         //notify the supervisor so it might display a warning or schedule a retry
@@ -664,6 +672,7 @@ namespace keepass2android.Io
     protected void UpdateRemoteFile(Stream cachedData, IOConnectionInfo ioc, bool useFileTransaction, string hash, string expectedRemoteHash = null)
     {
       SourceFileChangedBeforeWrite = false;
+      LastRemoteSaveException = null;
       if (expectedRemoteHash != null && _cachedStorage.SupportsConditionalReplace)
       {
         MemoryStream data = new MemoryStream();

@@ -106,123 +106,147 @@ public class OperationRunner
     Java.Lang.Thread workerThread = null!;
     workerThread = new Java.Lang.Thread(() =>
     {
-      while (true)
+      try
       {
-        OperationWithMetadata activeTask;
-
-        lock (_taskQueueLock)
-        {
-          if (!ReferenceEquals(_thread, workerThread))
-          {
-            // Superseded by CancelAll(): exit without touching the new worker's state.
-            return;
-          }
-
-          if (!_taskQueue.Any())
-          {
-            _thread = null;
-            _statusLogger?.EndLogging();
-            break;
-          }
-
-          activeTask = _taskQueue.Dequeue();
-          _currentlyRunningTask = activeTask;
-        }
-
-        var currentOperation = activeTask.Operation;
-        bool isBlocking = activeTask.RunBlocking;
-
-        if (isBlocking)
-        {
-          app.UiThreadHandler.Post(
-                      () =>
-                      {
-                        //the operation may already be finished (e.g. a very quick one). Then its
-                        //dismiss has been posted before, so a dialog created now would never be closed.
-                        if (IsRunningBlocking(currentOperation))
-                          TrySetupProgressDialog();
-                      });
-          // Let any in-flight non-blocking local save finish writing on the affected database(s)
-          // before blocking operations touch them, without stalling on an unrelated database prompt.
-          foreach (var targetIoc in currentOperation.TargetDatabaseIocs)
-          {
-            if (targetIoc != null)
-              app.WaitForPendingSaves(targetIoc);
-          }
-        }
-        else
-        {
-          //Set up the progress ui for this task as well, don't just keep what the previous one
-          //used: the progress dialog of a preceding blocking task is dismissed when that task
-          //finishes, so a non-blocking task dequeued afterwards (e.g. the synchronization which
-          //SaveDb starts once the cache is written) would run without any visible progress at
-          //all until the active context happens to change.
-          app.UiThreadHandler.Post(
-                      () =>
-                      {
-                        Context? context = app.ActiveContext;
-                        if (context == null || context.ApplicationContext == context)
-                        {
-                          //No activity to show progress in. Keep whatever the progress ui is,
-                          //like SetNewActiveContext does for the application context, so that
-                          //returning to the foreground restores it instead of finding nothing.
-                          return;
-                        }
-                        SetProgressUiFromActiveContext(app);
-                      });
-        }
-
-        bool taskFinished = false;
-        var originalFinishedHandler = currentOperation.operationFinishedHandler;
-        currentOperation.operationFinishedHandler = new ActionOnOperationFinished(app, (
-                    (success, message, context) =>
-                    {
-                      bool shouldDismissDialog = false;
-                      //mark the task as finished before posting the dismiss: a progress dialog setup
-                      //which runs later on the UI thread sees this and does not create a new dialog.
-                      lock (_taskQueueLock)
-                      {
-                        taskFinished = true;
-                        if (ReferenceEquals(_thread, workerThread)
-                            && _currentlyRunningTask is { } running
-                            && ReferenceEquals(running.Operation, currentOperation))
-                        {
-                          shouldDismissDialog = running.RunBlocking;
-                          _currentlyRunningTask = null;
-                        }
-                      }
-                      if (shouldDismissDialog)
-                      {
-                        app.UiThreadHandler.Post(() =>
-                                {
-                                  _progressDialog?.Dismiss();
-                                }
-                                    );
-                      }
-
-                    }), originalFinishedHandler);
-        currentOperation.Run();
-
         while (true)
         {
+          OperationWithMetadata activeTask;
+
           lock (_taskQueueLock)
           {
-            if (taskFinished || !ReferenceEquals(_thread, workerThread))
+            if (!ReferenceEquals(_thread, workerThread))
+            {
+              // Superseded by CancelAll(): exit without touching the new worker's state.
+              return;
+            }
+
+            if (!_taskQueue.Any())
+            {
+              _thread = null;
+              _statusLogger?.EndLogging();
               break;
+            }
+
+            activeTask = _taskQueue.Dequeue();
+            _currentlyRunningTask = activeTask;
           }
 
-          try
+          var currentOperation = activeTask.Operation;
+          bool isBlocking = activeTask.RunBlocking;
+
+          if (isBlocking)
           {
-            Thread.Sleep(100);
+            app.UiThreadHandler.Post(
+                        () =>
+                        {
+                          //the operation may already be finished (e.g. a very quick one). Then its
+                          //dismiss has been posted before, so a dialog created now would never be closed.
+                          if (IsRunningBlocking(currentOperation))
+                            TrySetupProgressDialog();
+                        });
+            // Let any in-flight non-blocking local save finish writing on the affected database(s)
+            // before blocking operations touch them, without stalling on an unrelated database prompt.
+            foreach (var targetIoc in currentOperation.TargetDatabaseIocs)
+            {
+              if (targetIoc != null)
+                app.WaitForPendingSaves(targetIoc);
+            }
           }
-          catch (Exception)
+          else
           {
-            Kp2aLog.Log("Thread interrupted.");
+            //Set up the progress ui for this task as well, don't just keep what the previous one
+            //used: the progress dialog of a preceding blocking task is dismissed when that task
+            //finishes, so a non-blocking task dequeued afterwards (e.g. the synchronization which
+            //SaveDb starts once the cache is written) would run without any visible progress at
+            //all until the active context happens to change.
+            app.UiThreadHandler.Post(
+                        () =>
+                        {
+                          Context? context = app.ActiveContext;
+                          if (context == null || context.ApplicationContext == context)
+                          {
+                            //No activity to show progress in. Keep whatever the progress ui is,
+                            //like SetNewActiveContext does for the application context, so that
+                            //returning to the foreground restores it instead of finding nothing.
+                            return;
+                          }
+                          SetProgressUiFromActiveContext(app);
+                        });
+          }
+
+          bool taskFinished = false;
+          var originalFinishedHandler = currentOperation.operationFinishedHandler;
+          currentOperation.operationFinishedHandler = new ActionOnOperationFinished(app, (
+                      (success, message, context) =>
+                      {
+                        bool shouldDismissDialog = false;
+                        //mark the task as finished before posting the dismiss: a progress dialog setup
+                        //which runs later on the UI thread sees this and does not create a new dialog.
+                        lock (_taskQueueLock)
+                        {
+                          taskFinished = true;
+                          if (ReferenceEquals(_thread, workerThread)
+                              && _currentlyRunningTask is { } running
+                              && ReferenceEquals(running.Operation, currentOperation))
+                          {
+                            shouldDismissDialog = running.RunBlocking;
+                            _currentlyRunningTask = null;
+                          }
+                        }
+                        if (shouldDismissDialog)
+                        {
+                          app.UiThreadHandler.Post(() =>
+                                  {
+                                    _progressDialog?.Dismiss();
+                                  }
+                                      );
+                        }
+
+                      }), originalFinishedHandler);
+
+          lock (_taskQueueLock)
+          {
+            if (!isBlocking && !ReferenceEquals(_thread, workerThread))
+              return;
+          }
+
+          currentOperation.Run();
+
+          while (true)
+          {
+            lock (_taskQueueLock)
+            {
+              if (taskFinished || !ReferenceEquals(_thread, workerThread))
+                break;
+            }
+
+            try
+            {
+              Thread.Sleep(100);
+            }
+            catch (Exception)
+            {
+              Kp2aLog.Log("Thread interrupted.");
+            }
           }
         }
       }
-
-      app.StopBackgroundSyncServiceIfIdle();
+      finally
+      {
+        bool wasCurrentWorker = false;
+        lock (_taskQueueLock)
+        {
+          if (ReferenceEquals(_thread, workerThread))
+          {
+            _thread = null;
+            _currentlyRunningTask = null;
+            _statusLogger?.EndLogging();
+            wasCurrentWorker = true;
+          }
+        }
+        if (wasCurrentWorker || !HasActiveWork)
+          app.StopBackgroundSyncServiceIfIdle();
+      }
     });
     _thread = workerThread;
     workerThread.Start();

@@ -133,22 +133,63 @@ namespace keepass2android
       }
     }
 
+    private byte[] _renderedEntryDigest;
+    private bool _recreateRequested;
+
+    private static byte[] ComputeDisplayedEntryDigest(PwEntry entry)
+    {
+      App.Kp2a.DatabasesBackgroundModificationLock.EnterReadLock();
+      try
+      {
+        return PwEntryMergeUtil.ComputeRenderFingerprint(entry);
+      }
+      finally
+      {
+        App.Kp2a.DatabasesBackgroundModificationLock.ExitReadLock();
+      }
+    }
+
     private void OnDataUpdated()
     {
-      if (Entry == null)
+      if (_recreateRequested || IsFinishing || IsDestroyed)
+        return;
+
+      var db = App.Kp2a.CurrentDb;
+      if (db == null || Entry == null)
       {
         return;
       }
 
       var entryUId = Entry.Uuid;
-      if (!App.Kp2a.CurrentDb.EntriesById.ContainsKey(entryUId))
+      if (!db.EntriesById.TryGetValue(entryUId, out var currentEntry) || currentEntry == null)
       {
         Finish();
         return;
       }
-      var newEntry = App.Kp2a.CurrentDb.EntriesById[entryUId];
-      if (!newEntry.EqualsEntry(Entry, PwCompareOptions.None, MemProtCmpMode.Full))
+
+      PwEntry targetEntry = currentEntry;
+      bool instanceReplaced;
+      if (_historyIndex >= 0)
       {
+        if (_historyIndex >= currentEntry.History.UCount)
+        {
+          Finish();
+          return;
+        }
+        targetEntry = currentEntry.History.GetAt((uint)_historyIndex);
+        instanceReplaced = !ReferenceEquals(currentEntry, _historyParentEntry);
+      }
+      else
+      {
+        instanceReplaced = !ReferenceEquals(currentEntry, Entry);
+      }
+
+      byte[] currentDigest = ComputeDisplayedEntryDigest(targetEntry);
+      if (instanceReplaced
+          || _renderedEntryDigest == null
+          || !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(_renderedEntryDigest, currentDigest))
+      {
+        _recreateRequested = true;
         Recreate();
       }
 
@@ -1062,6 +1103,7 @@ namespace keepass2android
 
     protected void FillData()
     {
+      _renderedEntryDigest = ComputeDisplayedEntryDigest(Entry);
       _protectedTextViews = new List<ProtectedTextviewGroup>();
       ImageView iv = (ImageView)FindViewById(Resource.Id.icon);
       if (iv != null)
@@ -1203,6 +1245,7 @@ namespace keepass2android
 
     protected override void OnDestroy()
     {
+      _renderedEntryDigest = null;
       NotifyPluginsOnClose();
       if (_pluginActionReceiver != null)
         UnregisterReceiver(_pluginActionReceiver);

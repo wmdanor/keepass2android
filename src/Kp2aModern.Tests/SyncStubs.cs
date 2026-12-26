@@ -349,12 +349,83 @@ namespace keepass2android
     public CompositeKey MasterKey { get; set; } = new CompositeKey("");
     public OtherVersionState OtherVersion { get; set; } = new OtherVersionState();
     public int MasterKeyChanged { get; set; }
-    public bool SynchronizationRunning { get; set; }
+    private readonly object _syncStateLock = new object();
+    private long _syncGeneration;
+    private long _activeSyncGeneration;
+    private DateTime _lastSyncTime = DateTime.MaxValue;
+
+    public bool SynchronizationRunning
+    {
+      get
+      {
+        lock (_syncStateLock)
+          return _activeSyncGeneration != 0;
+      }
+      set
+      {
+        lock (_syncStateLock)
+        {
+          if (value)
+          {
+            if (_activeSyncGeneration == 0)
+              _activeSyncGeneration = ++_syncGeneration;
+          }
+          else
+          {
+            _activeSyncGeneration = 0;
+          }
+        }
+      }
+    }
+
     public bool UseFileTransaction { get; set; } = true;
 
     public DateTime LastSyncTime
     {
-      set => SynchronizationRunning = false;
+      get
+      {
+        lock (_syncStateLock)
+          return _lastSyncTime;
+      }
+      set
+      {
+        lock (_syncStateLock)
+        {
+          _lastSyncTime = value;
+          _activeSyncGeneration = 0;
+        }
+      }
+    }
+
+    public long BeginSynchronization()
+    {
+      lock (_syncStateLock)
+      {
+        _activeSyncGeneration = ++_syncGeneration;
+        return _activeSyncGeneration;
+      }
+    }
+
+    public void EndSynchronization(long generation)
+    {
+      if (generation == 0)
+        return;
+
+      lock (_syncStateLock)
+      {
+        if (_activeSyncGeneration == generation)
+          _activeSyncGeneration = 0;
+      }
+    }
+
+    public void CompleteSynchronization(long generation, DateTime syncTime)
+    {
+      lock (_syncStateLock)
+      {
+        _lastSyncTime = syncTime;
+        if (_activeSyncGeneration == generation)
+          _activeSyncGeneration = 0;
+      }
     }
 
     public void UpdateGlobals()
@@ -449,6 +520,8 @@ namespace keepass2android
     public bool DoNotSetStatusLoggerMessage { get; set; }
     public bool SyncInBackground { get; set; }
     public bool OrigFileChangedDuringSave { get; private set; }
+    public Exception? RemoteSaveException { get; private set; }
+    public bool WasInterrupted { get; private set; }
 
     public override void Run()
     {
@@ -462,6 +535,7 @@ namespace keepass2android
       }
       catch (Java.Lang.InterruptedException)
       {
+        WasInterrupted = true;
         return;
       }
       try
@@ -473,12 +547,19 @@ namespace keepass2android
         _watcher.AfterModifyDatabases();
       }
 
+      if (_original != null && Java.Lang.Thread.Interrupted())
+      {
+        WasInterrupted = true;
+        return;
+      }
+
       var storage = (CachingFileStorage)_app.GetFileStorage(_db.Ioc);
       storage.SetKnownRemoteVersion(hash);
+      if (_original != null)
+        storage.WarnWhenSaveToRemoteFails = false;
       _db.SaveData(storage);
       OrigFileChangedDuringSave = storage.SourceFileChangedBeforeWrite;
-      if (!OrigFileChangedDuringSave)
-        _db.LastSyncTime = DateTime.Now;
+      RemoteSaveException = storage.LastRemoteSaveException;
       Finish(true);
     }
   }

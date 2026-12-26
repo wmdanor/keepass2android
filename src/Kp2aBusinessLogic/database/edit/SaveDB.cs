@@ -92,6 +92,17 @@ namespace keepass2android
     /// </summary>
     public bool OrigFileChangedDuringSave { get; private set; }
 
+    /// <summary>
+    /// Non-conflict remote upload exception when the local cache write succeeded but uploading
+    /// to remote storage failed.
+    /// </summary>
+    public Exception RemoteSaveException { get; private set; }
+
+    /// <summary>
+    /// True when a cancellable sync merge save was interrupted before writing to storage.
+    /// </summary>
+    public bool WasInterrupted { get; private set; }
+
     private Java.Lang.Thread _workerThread;
 
     public SaveDb(IKp2aApp app, Database db, OnOperationFinishedHandler operationFinishedHandler, bool dontSave, IDatabaseModificationWatcher modificationWatcher)
@@ -364,7 +375,7 @@ namespace keepass2android
           OperationRunner.Instance.Run(_app, syncTask);
         }
       }
-      else if (!OrigFileChangedDuringSave && !SavedAfterLock)
+      else if (!OrigFileChangedDuringSave && !SavedAfterLock && RemoteSaveException == null && _streamForOrigFile == null)
       {
         (_liveDb ?? _db).LastSyncTime = DateTime.Now;
       }
@@ -377,12 +388,14 @@ namespace keepass2android
       //in the hashing function would solve this but increases complexity. I currently assume the files are 
       //small.
 
+      bool isCancellableSync = _streamForOrigFile != null;
       try
       {
         _modificationWatcher.BeforeModifyDatabases();
       }
       catch (Java.Lang.InterruptedException)
       {
+        WasInterrupted = true;
         // leave without Finish()
         return;
       }
@@ -405,6 +418,20 @@ namespace keepass2android
       {
         _modificationWatcher.AfterModifyDatabases();
 
+      }
+
+      if (isCancellableSync && Java.Lang.Thread.Interrupted())
+      {
+        WasInterrupted = true;
+        if (_liveDb == null || ReferenceEquals(_liveDb, _db))
+        {
+          new Handler(Looper.MainLooper).Post(() =>
+          {
+            _db.UpdateGlobals();
+          });
+        }
+        // leave without Finish() or remote upload; local merged state remains in memory
+        return;
       }
 
       PerformSaveWithoutCheck(fileStorage, ioc);
@@ -553,8 +580,11 @@ namespace keepass2android
       CachingFileStorage cachingFileStorage = fileStorage as CachingFileStorage;
       if (_origFileHash != null)
         cachingFileStorage?.SetKnownRemoteVersion(_origFileHash);
+      if (_streamForOrigFile != null && cachingFileStorage != null)
+        cachingFileStorage.WarnWhenSaveToRemoteFails = false;
       _db.SaveData(fileStorage);
       OrigFileChangedDuringSave = cachingFileStorage?.SourceFileChangedBeforeWrite == true;
+      RemoteSaveException = cachingFileStorage?.LastRemoteSaveException;
       _db.LastFileVersion = fileStorage.GetCurrentFileVersionFast(ioc);
       if (_liveDb != null && !ReferenceEquals(_liveDb, _db) && (!MergedOtherVersion || _mergedIntoLiveDb))
       {

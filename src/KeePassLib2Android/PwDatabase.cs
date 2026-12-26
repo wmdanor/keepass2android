@@ -877,25 +877,79 @@ namespace KeePassLib
           const PwCompareOptions cmpOpt = (PwCompareOptions.IgnoreParentGroup |
                     PwCompareOptions.IgnoreLastAccess | PwCompareOptions.IgnoreHistory |
                     PwCompareOptions.NullEmptyEquivStd);
-          bool bEquals = peLocal.EqualsEntry(pe, cmpOpt, MemProtCmpMode.None);
-
-          bool bOrgBackup = !bEquals;
-          if (mm != PwMergeMethod.OverwriteExisting)
-            bOrgBackup &= (TimeUtil.CompareLastMod(pe, peLocal, true) > 0);
-          bOrgBackup &= !pe.HasBackupOfData(peLocal, false, true);
-          if (bOrgBackup) peLocal.CreateBackup(null); // Maintain at end
-
-          bool bSrcBackup = !bEquals && (mm != PwMergeMethod.OverwriteExisting);
-          bSrcBackup &= (TimeUtil.CompareLastMod(peLocal, pe, true) > 0);
-          bSrcBackup &= !peLocal.HasBackupOfData(pe, false, true);
-          if (bSrcBackup) pe.CreateBackup(null); // Maintain at end
 
           if (mm == PwMergeMethod.OverwriteExisting)
-            peLocal.AssignProperties(pe, false, false, false);
-          else if ((mm == PwMergeMethod.OverwriteIfNewer) ||
-                    (mm == PwMergeMethod.Synchronize))
           {
-            peLocal.AssignProperties(pe, true, false, false);
+            bool bEquals = peLocal.EqualsEntry(pe, cmpOpt, MemProtCmpMode.None);
+            bool bOrgBackup = !bEquals && !PwEntryMergeUtil.HasBackupWithContent(pe, peLocal, requireSameSecond: true);
+            if (bOrgBackup)
+            {
+              DateTime backupTime = PwEntryMergeUtil.FindDistinctBackupTime(
+                  peLocal.LastModificationTime, peLocal.History, pe.History, allowExactSecond: true);
+              peLocal.History.Add(PwEntryMergeUtil.CreateBackupCopyAt(peLocal, backupTime)); // Maintain at end
+            }
+            peLocal.AssignProperties(pe, false, false, false);
+          }
+          else
+          {
+            int modCmpSec = PwEntryMergeUtil.CompareUtcSeconds(pe.LastModificationTime, peLocal.LastModificationTime, true);
+            bool bContentEquals = PwEntryMergeUtil.EqualsContentAtSecondPrecision(peLocal, pe);
+
+            if (modCmpSec > 0)
+            {
+              if (!bContentEquals && !PwEntryMergeUtil.HasBackupWithContent(pe, peLocal, requireSameSecond: true))
+              {
+                DateTime backupTime = PwEntryMergeUtil.FindDistinctBackupTime(
+                    peLocal.LastModificationTime, peLocal.History, pe.History, allowExactSecond: true);
+                peLocal.History.Add(PwEntryMergeUtil.CreateBackupCopyAt(peLocal, backupTime)); // Maintain at end
+              }
+
+              if ((mm == PwMergeMethod.OverwriteIfNewer) || (mm == PwMergeMethod.Synchronize))
+                peLocal.AssignProperties(pe, false, false, false);
+            }
+            else if (modCmpSec < 0)
+            {
+              if (!bContentEquals && !PwEntryMergeUtil.HasBackupWithContent(peLocal, pe, requireSameSecond: true))
+              {
+                DateTime backupTime = PwEntryMergeUtil.FindDistinctBackupTime(
+                    pe.LastModificationTime, peLocal.History, pe.History, allowExactSecond: true);
+                peLocal.History.Add(PwEntryMergeUtil.CreateBackupCopyAt(pe, backupTime)); // Maintain at end
+              }
+            }
+            else if (!bContentEquals)
+            {
+              // Same UTC second with differing content (KDBX4 has 1-second timestamp precision).
+              // Break the tie deterministically by canonical content digest so both merge directions
+              // converge to the same winner, and preserve the losing version in History at a distinct second.
+              bool srcWins = false;
+              if ((mm == PwMergeMethod.OverwriteIfNewer) || (mm == PwMergeMethod.Synchronize))
+              {
+                byte[] localDigest = PwEntryMergeUtil.ComputeContentDigest(peLocal);
+                byte[] srcDigest = PwEntryMergeUtil.ComputeContentDigest(pe);
+                srcWins = PwEntryMergeUtil.CompareDigestsUnsigned(srcDigest, localDigest) > 0;
+              }
+
+              DateTime backupTime = PwEntryMergeUtil.FindDistinctBackupTime(
+                  peLocal.LastModificationTime, peLocal.History, pe.History, allowExactSecond: false);
+
+              if (srcWins)
+              {
+                if (!PwEntryMergeUtil.HasBackupWithContent(pe, peLocal, requireSameSecond: false)
+                    && !PwEntryMergeUtil.HasBackupWithContent(peLocal, peLocal, requireSameSecond: false))
+                {
+                  peLocal.History.Add(PwEntryMergeUtil.CreateBackupCopyAt(peLocal, backupTime)); // Maintain at end
+                }
+                peLocal.AssignProperties(pe, false, false, false);
+              }
+              else
+              {
+                if (!PwEntryMergeUtil.HasBackupWithContent(peLocal, pe, requireSameSecond: false)
+                    && !PwEntryMergeUtil.HasBackupWithContent(pe, pe, requireSameSecond: false))
+                {
+                  peLocal.History.Add(PwEntryMergeUtil.CreateBackupCopyAt(pe, backupTime)); // Maintain at end
+                }
+              }
+            }
           }
           // else if(mm == PwMergeMethod.KeepExisting) ...
 
